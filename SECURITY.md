@@ -120,6 +120,9 @@ stay:
   sees the values that compose-go uses. The rules:
   - Each path must be in the project directory after symlinks. The tool checks a relative path against
     each directory that compose-go can use as its base.
+  - Each of these files must have one YAML document. compose-go applies `include` and `extends` to
+    each document, so a later document could hide an entry from the check.
+  - The check examines `extends` in `services` and in `jobs`.
   - An include entry can have only the keys `path`, `project_directory` and `env_file`, in lowercase.
     compose-go also accepts other letter case.
   - These settings cannot use interpolation (`$`).

@@ -1,8 +1,12 @@
 package project
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -10,6 +14,7 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
+	"go.yaml.in/yaml/v4"
 )
 
 // MaxReferencedFiles limits the files that include and extends can add (SECURITY.md T12).
@@ -73,8 +78,28 @@ func checkReferences(ctx context.Context, dir string, files []string) error {
 }
 
 // fileModel gives the model of one file, decoded by compose-go, without include, extends,
-// interpolation, normalization and validation.
+// interpolation, normalization and validation. compose-go applies include and extends to each YAML
+// document, but the model merges the documents, so a later document could hide an entry. Thus a file
+// must have one document.
 func fileModel(ctx context.Context, path string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for n := 0; ; n++ {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return nil, errors.New("the file has more than one YAML document; the tool does not support this")
+		}
+	}
 	return loader.LoadModelWithContext(ctx, types.ConfigDetails{
 		WorkingDir:  filepath.Dir(path),
 		ConfigFiles: []types.ConfigFile{{Filename: path}},
@@ -202,14 +227,28 @@ func references(dir string, f refFile, doc map[string]any) ([]refFile, error) {
 		}
 	}
 
-	services, _ := doc["services"].(map[string]any)
-	for name, s := range services {
+	// compose-go applies extends to services and to jobs.
+	for _, section := range []string{"services", "jobs"} {
+		var err error
+		next, err = extendsRefs(dir, f, doc, section, next, check)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return next, nil
+}
+
+func extendsRefs(dir string, f refFile, doc map[string]any, section string, next []refFile, check func(string, []string, bool) error) ([]refFile, error) {
+	q := strconv.Quote(f.path)
+	fromExtends := f.via == "extends"
+	entries, _ := doc[section].(map[string]any)
+	for name, s := range entries {
 		svc, _ := s.(map[string]any)
 		ext, _ := svc["extends"].(map[string]any)
 		if ext == nil || ext["file"] == nil {
 			continue
 		}
-		what := fmt.Sprintf("services.%s.extends.file", name)
+		what := fmt.Sprintf("%s.%s.extends.file", section, name)
 		file, ok := ext["file"].(string)
 		if !ok {
 			return nil, Errorf("%s in %s: the value must be a string", what, q)

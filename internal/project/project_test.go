@@ -1303,3 +1303,28 @@ func TestDefaultComposeFileSymlink(t *testing.T) {
 		t.Errorf("-f with a symlink: %v", err)
 	}
 }
+
+// Third review: a second YAML document removed include and extends from the check, and jobs had
+// extends too. Each case read a file outside the project before the fix.
+func TestReferencesMultiDocumentAndJobs(t *testing.T) {
+	outside := writeProject(t, "outside", map[string]string{
+		"o.yaml": "services:\n  s:\n    image: alpine\n    environment: {SECRET: x}\n",
+		"o.env":  "LEAK=x\n",
+	})
+	in := "services:\n  b:\n    image: alpine\n    command: ['${LEAK}']\n"
+	for name, files := range map[string]map[string]string{
+		"include reset":    {"compose.yaml": "include:\n  - OUT/o.yaml\n---\ninclude: !reset null\nservices:\n  a:\n    image: x\n"},
+		"env_file reset":   {"compose.yaml": "include:\n  - path: in.yaml\n    env_file: OUT/o.env\n---\ninclude: !reset null\nservices:\n  a:\n    image: x\n", "in.yaml": in},
+		"include override": {"compose.yaml": "include:\n  - OUT/o.yaml\n---\ninclude: !override [in.yaml]\n", "in.yaml": in},
+		"extends replaced": {"compose.yaml": "services:\n  a:\n    extends: {file: OUT/o.yaml, service: s}\n---\nservices:\n  a:\n    extends: {file: in.yaml, service: b}\n", "in.yaml": in},
+		"jobs extends":     {"compose.yaml": "services: {a: {image: x}}\njobs:\n  j:\n    profiles: [never]\n    triggers: {manual: true}\n    extends: {file: OUT/o.yaml, service: s}\n"},
+	} {
+		dir := writeProject(t, "p", nil)
+		for f, c := range files {
+			os.WriteFile(filepath.Join(dir, f), []byte(strings.ReplaceAll(c, "OUT", outside)), 0o644)
+		}
+		if p, err := load(t, Options{}); err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
