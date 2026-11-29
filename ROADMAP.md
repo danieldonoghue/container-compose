@@ -81,12 +81,31 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
 - [x] Diagnostics: the last log lines after a failure, `--debug` with secrets hidden, a warning for an
   untested runtime version
 
+## ✅ Milestone 5.1: More Compose settings
+
+- [x] `host.docker.internal`, `host.containers.internal` and `extra_hosts: host-gateway` (the gateway of
+  the first network)
+- [x] `cpus`, `mem_limit` and `deploy.resources.limits` (the size of the VM)
+- [x] `hostname` (through the container name `<hostname>.<project>-<service>-1`)
+- [x] `user`, `labels`, `label_file`, `cap_add`, `cap_drop`, `init`, `read_only`, `ulimits`, `platform`
+  (also `linux/amd64` through Rosetta), `shm_size`
+- [x] `stop_signal` and `stop_grace_period` (labels, so `stop` and `down` use them without the file)
+- [x] `secrets` and `configs` (read-only file mounts; values from `environment` or `content` in files
+  with HMAC names)
+
 ## 🔜 Milestone 6: Security and release
 
 - Full review against SECURITY.md. Fuzz tests of the validators, the hosts file and the argv builder
 - All dangerous fixtures in the test suite
 - `govulncheck` and `staticcheck` in CI. Reproducible release build, `SHA256SUMS`, provenance
 - Documentation for installation, upgrade and removal
+
+## ⬜ Later
+
+- A DNS container for each project (CoreDNS with the `hosts` plugin and `reload`, or similar). The tool
+  updates its hosts file through a mounted directory, so a restarted service does not make its
+  dependents again, and each service can resolve each other service. A test must first confirm the
+  reload through a directory mount and the cost of the extra VM.
 
 ## Known limits (now)
 
@@ -97,12 +116,16 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
 - The root of a runtime volume has `lost+found`. Programs that need an empty directory fail, for
   example PostgreSQL at its default data path. Use a subdirectory, for example
   `PGDATA=/var/lib/postgresql/data/pgdata` (APPLE_CONTAINER.md §5).
-- No restart policies, `hostname`, `network_mode`, `privileged`, `secrets`, `configs`, `deploy`,
-  `build`, `user`, `labels`, resource limits and others. They give findings; `config` shows them.
+- No restart policies (no daemon), `network_mode`, `privileged`, `devices`, `pid`, `ipc`, `sysctls` and
+  some others; external secrets and configs; `uid`, `gid` and `mode` of secrets and configs. They give
+  findings; `config` shows them.
+- The runtime gives whole CPUs (a fractional `cpus` is rounded up) and at least 200 MiB of memory to the
+  VM of a container, and it adds one CPU and some memory for itself.
+- A `hostname` with dots: only its first label is the hostname.
 - A value with a line break in `environment` is not supported (the env file of the runtime has one
   line for each variable).
-- A container can reach a service on the Mac only at the gateway address of its network, and only if
-  the service listens on that address. The tool does not supply `host.docker.internal`.
+- `host.docker.internal` is the gateway address of the network of the container. It reaches only a
+  service on the Mac that listens on that address (or on all addresses), not one on 127.0.0.1 only.
 - A service that depends on a one-shot service waits until the one-shot service completes, also with
   the condition `service_started`.
 - `down` with only `-p` (no Compose file) removes the containers in reverse name sequence, and it keeps

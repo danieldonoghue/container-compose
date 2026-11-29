@@ -86,11 +86,13 @@ local development only. It does not replace Docker Compose.
 
 ## Current status
 
-- **Complete:** Milestones 1 to 5. compose-go loads the project (`internal/project`, the field tables in
+- **Complete:** Milestones 1 to 5, and 5.1 (more Compose settings: `process.go`, `resources.go`,
+  `files.go` in `internal/project`). compose-go loads the project (`internal/project`, the field tables in
   `fields.go` and `build.go`). `internal/plan` makes the plan. The executor in `internal/orchestrate/up.go`
   handles `depends_on`, one-shot services, health checks (also from the image, `internal/imagehealth`),
   builds, networks, volumes, the env file (D15) and generated hosts files (`hosts.go`). `logs.go` has
   logs, exec, pull, build and attached up. All commands operate; `--debug` logs each runtime call.
+- **Later:** a DNS container for each project (ROADMAP.md).
 - **Next:** Milestone 6: full review against SECURITY.md, fuzz tests, the dangerous fixtures of §9,
   `staticcheck` and `govulncheck` in CI, a reproducible release build, documentation.
 - Global options go before the command (`TraverseChildren`), so a command can reuse a short option,
