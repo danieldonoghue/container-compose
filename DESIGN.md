@@ -49,6 +49,7 @@ runtime has and does not have. [SECURITY.md](SECURITY.md) gives the security mod
 | D14 | We keep state (generated files) in `~/Library/Application Support/container-compose/`, mode `0700` | It is for each user. It is outside the project directory. A Compose file cannot control the path |
 | D15 | Secret values go to `container` through the **process environment** (`-e KEY`), not argv | Then values do not appear in `ps` output or in our debug logs. Open question 1 in APPLE_CONTAINER.md must confirm this |
 | D16 | The path of the `container` binary is fixed (`/usr/local/bin/container`). You can change it only with an absolute path in `--container-bin` or `CONTAINER_COMPOSE_BIN` | No `$PATH` search, so a dangerous directory in `$PATH` cannot supply a different binary |
+| D17 | Until Milestone 3, a temporary loader reads `name`, `services.<name>.image` and `services.<name>.command` (list) with `go.yaml.in/yaml/v4` (pinned to **v4.0.0-rc.4**). Each other key gives an error | compose-go v2.16.2 needs this exact module and version. Thus Milestone 3 adds no other YAML parser. The version was 10 months old at the time of selection |
 
 ## 3. Package layout
 
