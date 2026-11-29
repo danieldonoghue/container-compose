@@ -1,5 +1,22 @@
+# Build and test output
 /dist/
 *.test
 *.out
 /testdata/fuzz-cache/
+
+# macOS
 .DS_Store
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+.fseventsd
+Icon?
+
+# VS Code (keep only the shared extension recommendations)
+.vscode/*
+!.vscode/extensions.json
+.history/
+*.code-workspace
+*.vsix
