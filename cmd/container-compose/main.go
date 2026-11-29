@@ -42,8 +42,15 @@ func warnPluginPermissions(argv0 string) {
 
 func pluginWarnings(argv0 string) []string {
 	var out []string
-	bin := filepath.Clean(argv0)
-	for _, p := range []string{bin, filepath.Dir(bin), filepath.Dir(filepath.Dir(bin))} {
+	// Each directory above the binary counts: the owner of a parent can rename and replace its children.
+	var paths []string
+	for p := filepath.Clean(argv0); ; p = filepath.Dir(p) {
+		paths = append(paths, p)
+		if p == filepath.Dir(p) {
+			break
+		}
+	}
+	for _, p := range paths {
 		fi, err := os.Lstat(p)
 		if err != nil {
 			continue

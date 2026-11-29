@@ -182,8 +182,9 @@ are:
   start `container` with `sudo` (for example `sudo container system dns create`). If the user can write
   to the plugin directory, each process of the user can put code there. A later `sudo container <name>`
   then runs this code as root.
-- In plugin mode (we find it from `argv[0]`), the plugin binary examines its own file, its directory and
-  the directory above it at the start. If root does not own them, or the group or others can write to them, it shows a warning.
+- In plugin mode (we find it from `argv[0]`), the plugin binary examines its own file and each directory
+  above it, up to `/`, at the start. The owner of a parent directory can rename and replace the
+  directories in it. If root does not own them, or the group or others can write to them, it shows a warning.
 - To upgrade, install again. To uninstall, remove the `compose` directory. There are no scripts after
   installation.
 
