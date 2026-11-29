@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/danieldonoghue/container-compose/internal/imagehealth"
 	"github.com/danieldonoghue/container-compose/internal/orchestrate"
 	"github.com/danieldonoghue/container-compose/internal/plan"
 	"github.com/danieldonoghue/container-compose/internal/project"
@@ -255,6 +256,9 @@ func (e *env) upCmd() *cobra.Command {
 			}
 			o.Env = d
 			o.Hosts = d
+			o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
+				return imagehealth.Lookup(ctx, o.RT, d, image)
+			}
 			uo.Services = args
 			return o.Up(cmd.Context(), p, uo)
 		},

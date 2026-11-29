@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
 )
 
@@ -22,10 +23,13 @@ type EnvWriter interface {
 }
 
 type Orchestrator struct {
-	RT          runtime.Runtime
-	Env         EnvWriter   // needed only for services with environment values
-	Hosts       HostsWriter // nil: no generated hosts files
-	Progress    io.Writer   // lines such as "Container web-app-1  Started"
+	RT    runtime.Runtime
+	Env   EnvWriter   // needed only for services with environment values
+	Hosts HostsWriter // nil: no generated hosts files
+	// ImageHealth gives the HEALTHCHECK of an image, or nil. up uses it only for a service_healthy
+	// dependency without a check in the Compose file.
+	ImageHealth func(ctx context.Context, image string) (*project.HealthCheck, error)
+	Progress    io.Writer // lines such as "Container web-app-1  Started"
 	Version     string
 	StopTimeout time.Duration
 

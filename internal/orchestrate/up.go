@@ -130,6 +130,10 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		specs[st.Service] = c
 	}
 
+	if err := o.imageChecks(ctx, pl, specs); err != nil {
+		return err
+	}
+
 	// Find conflicts before the first change.
 	createNetworks, err := o.checkNetworks(ctx, p, specs)
 	if err != nil {
@@ -208,6 +212,31 @@ func (o *Orchestrator) removeUnusedHosts(ctx context.Context, proj string) error
 		}
 	}
 	return o.Hosts.RemoveHostsFiles(keep)
+}
+
+// imageChecks gives a check from the image to each service that a dependent waits for with
+// service_healthy and that has no check in the Compose file.
+func (o *Orchestrator) imageChecks(ctx context.Context, pl *plan.Plan, specs map[string]container) error {
+	for _, st := range pl.Steps {
+		c := specs[st.Service]
+		if !st.NeedsHealth || c.health != nil {
+			continue
+		}
+		var hc *project.HealthCheck
+		if o.ImageHealth != nil {
+			var err error
+			if hc, err = o.ImageHealth(ctx, c.spec.Image); err != nil {
+				return fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err)
+			}
+		}
+		if hc == nil {
+			return project.Errorf("service %s: a dependent waits with service_healthy, but neither the Compose file nor the image %s has a healthcheck", strconv.Quote(st.Service), strconv.Quote(c.spec.Image))
+		}
+		c.health = hc
+		specs[st.Service] = c
+		o.say("Container", c.spec.Name, "Health check from the image")
+	}
+	return nil
 }
 
 // checkNetworks finds the networks that the selected services use, and gives the networks to make.

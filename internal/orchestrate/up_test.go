@@ -662,3 +662,28 @@ func TestHostsFiles(t *testing.T) {
 		t.Errorf("down left %d hosts files", len(entries))
 	}
 }
+
+func TestHealthCheckFromImage(t *testing.T) {
+	p := healthProject(nil) // no check in the file
+	rt := fake.New()
+	o, out := newOrch(rt)
+	if err := o.Up(context.Background(), p, UpOptions{}); err == nil || !strings.Contains(err.Error(), "neither the Compose file nor the image") {
+		t.Fatalf("without ImageHealth: %v", err)
+	}
+	var asked []string
+	o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
+		asked = append(asked, image)
+		return fastCheck(), nil
+	}
+	rt.SetExecResults("hp-db-1", 1)
+	if err := o.Up(context.Background(), p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{"postgres:17"}) || !strings.Contains(out.String(), "hp-db-1  Health check from the image") {
+		t.Errorf("asked %q, output %q", asked, out.String())
+	}
+	o.ImageHealth = func(context.Context, string) (*project.HealthCheck, error) { return nil, nil }
+	if err := o.Up(context.Background(), healthProject(nil), UpOptions{}); err == nil {
+		t.Error("an image without a check was accepted")
+	}
+}

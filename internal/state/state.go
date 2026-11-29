@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -235,6 +236,28 @@ func (d *Dir) RemoveHostsFiles(keep map[string]bool) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// TempFile gives a path for a file that another process writes (container image save), a function
+// that opens it through the root, and a function that removes it.
+func (d *Dir) TempFile() (path string, open func() (io.ReadCloser, error), remove func(), err error) {
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return "", nil, nil, err
+	}
+	name := "image-" + hex.EncodeToString(rnd[:])
+	open = func() (io.ReadCloser, error) {
+		// The file must be a regular file. A symlink must not send the read elsewhere.
+		fi, err := d.root.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("state file %s is not a regular file", strconv.Quote(name))
+		}
+		return d.root.Open(name)
+	}
+	return filepath.Join(d.path, name), open, func() { d.root.Remove(name) }, nil
 }
 
 func (d *Dir) ReadFile(name string) ([]byte, error) {

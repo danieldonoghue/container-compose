@@ -412,7 +412,6 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err := checkPorts(p.Services); err != nil {
 		return nil, err
 	}
-	checkHealthDependencies(p)
 	return p, nil
 }
 

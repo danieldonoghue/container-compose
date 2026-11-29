@@ -724,7 +724,6 @@ services:
 
 func TestHealthCheckRejects(t *testing.T) {
 	for name, content := range map[string]string{
-		"no check":     "services: {a: {image: alpine, depends_on: {b: {condition: service_healthy}}}, b: {image: alpine}}",
 		"option first": "services: {a: {image: alpine, healthcheck: {test: [CMD, --x]}}}",
 		"interval 0":   "services: {a: {image: alpine, healthcheck: {test: [CMD, 'true'], interval: 0s}}}",
 		"interval 2h":  "services: {a: {image: alpine, healthcheck: {test: [CMD, 'true'], interval: 2h}}}",
@@ -776,5 +775,37 @@ func TestHostsInjection(t *testing.T) {
 		if err == nil && p.Err() == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// A service_healthy dependency without a check in the file is accepted. up looks in the image.
+func TestHealthyWithoutCheckInFile(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine, depends_on: {b: {condition: service_healthy}}}, b: {image: alpine}}"})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Errorf("got %v, %v", err, p.Err())
+	}
+}
+
+func TestHealthFromImage(t *testing.T) {
+	hc, err := HealthFromImage([]string{"CMD-SHELL", "test -f /ready"}, 3*time.Second, 0, 0, 0, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &HealthCheck{Test: []string{"/bin/sh", "-c", "test -f /ready"}, Interval: 3 * time.Second,
+		Timeout: DefaultHealthTimeout, Retries: 4, StartInterval: DefaultHealthStartInterval}
+	if !reflect.DeepEqual(hc, want) {
+		t.Errorf("got %+v", hc)
+	}
+	if hc, err := HealthFromImage([]string{"NONE"}, 0, 0, 0, 0, 0); hc != nil || err != nil {
+		t.Errorf("NONE: %+v, %v", hc, err)
+	}
+	for _, bad := range [][]string{{"CMD", "--x"}, {"BAD", "x"}, {"CMD", "a\x00b"}} {
+		if _, err := HealthFromImage(bad, 0, 0, 0, 0, 0); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if _, err := HealthFromImage([]string{"CMD", "true"}, 2*time.Hour, 0, 0, 0, 0); err == nil {
+		t.Error("accepted an interval of 2h")
 	}
 }

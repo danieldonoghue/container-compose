@@ -1,7 +1,6 @@
 package project
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -87,17 +86,25 @@ func normaliseHealth(h *types.HealthCheckConfig, find func(Severity, string, str
 	return hc, nil
 }
 
-// checkHealthDependencies: a service_healthy dependency needs a check in the Compose file.
-func checkHealthDependencies(p *Project) {
-	for _, s := range p.Services {
-		for _, d := range s.DependsOn {
-			if d.Condition != ConditionHealthy {
-				continue
-			}
-			if dep, ok := p.Service(d.Service); ok && dep.Health == nil {
-				p.Findings = append(p.Findings, Finding{Severity: Failure, Service: s.Name, Field: "depends_on",
-					Message: fmt.Sprintf("%s: condition service_healthy needs a healthcheck with a test in the Compose file for %s", strconv.Quote(d.Service), strconv.Quote(d.Service))})
-			}
+// HealthFromImage changes the Healthcheck of an image config into a check, with the same rules as a
+// check from the Compose file. The image is untrusted input. A duration of 0 means the default.
+func HealthFromImage(test []string, interval, timeout, startPeriod, startInterval time.Duration, retries int) (*HealthCheck, error) {
+	h := &types.HealthCheckConfig{Test: test}
+	for _, d := range []struct {
+		v   time.Duration
+		out **types.Duration
+	}{{interval, &h.Interval}, {timeout, &h.Timeout}, {startPeriod, &h.StartPeriod}, {startInterval, &h.StartInterval}} {
+		if d.v != 0 {
+			v := types.Duration(d.v)
+			*d.out = &v
 		}
 	}
+	if retries != 0 {
+		if retries < 0 {
+			return nil, Errorf("healthcheck retries %d: it must be from 1 to %d", retries, maxHealthRetries)
+		}
+		r := uint64(retries)
+		h.Retries = &r
+	}
+	return normaliseHealth(h, func(Severity, string, string) {})
 }
