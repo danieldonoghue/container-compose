@@ -315,12 +315,30 @@ behavior, because an update of the runtime can change it.
   `127.0.0.1:18081`. A connection to the LAN address of the Mac failed. A connection to 127.0.0.1
   reached the process in the container.
 
-### Connection from a container to the host [src]
+### Connection from a container to the host [src, run]
 
 The docs give only one procedure: `sudo container system dns create host.container.internal --localhost <ip>`
 (`docs/host-integration.md:52-88`). This procedure adds packet-filter rules. It is a change to the host
-that needs an administrator, so it is out of scope. The docs do not say if the gateway IP address gives
-access to services on the host. See the open questions.
+that needs an administrator, so it is out of scope.
+
+Test [run]: a small HTTP server on the Mac, bound to one address at a time, and `wget` in a container.
+
+| Server on the Mac listens on | Container on | Result |
+|---|---|---|
+| `192.168.64.1` (gateway of `default`) | `default` | Connects |
+| the gateway of a custom network | that network | Connects |
+| the gateway of an `--internal` network | that network | Connects |
+| `192.168.64.1` | a custom network | Time-out (networks are isolated) |
+| `127.0.0.1` | `default`, to `192.168.64.1` | Time-out |
+
+- **A container can reach a service on the Mac at the gateway address of its own network**, if the
+  service listens on that address (or on all addresses). A service that listens only on 127.0.0.1 is
+  not reachable.
+- The Mac has an interface with the gateway address (for example `bridge100`). The interface of a new
+  network exists only while a container uses the network.
+- The gateway address of a network can change when the network is made again. The tool does not
+  supply `host.docker.internal`. A user can use `extra_hosts` with the gateway address that
+  `container network list` shows.
 
 ---
 
@@ -449,7 +467,5 @@ We will do a test for each question in the milestone that needs the answer:
 
 2. With `[dns] domain` set: do `<id>.<domain>` and fully qualified aliases resolve between containers on a
    custom network? Does `--dns-search <project>.<domain>` make bare service names resolve? (Milestone 4)
-4. Can a container connect to a service on the host through the gateway IP address of its network?
-   (Milestone 4)
 6. Does `container build` accept a build context outside the current directory? Does it accept
    `--build-arg` values that contain `=`? (Milestone 5)
