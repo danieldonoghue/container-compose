@@ -116,7 +116,7 @@ must know how the user started it only to show the correct name in the help text
 |---|---|
 | `run` / `create` | `create` makes a stopped container. `run -d` shows the ID |
 | `start` | Detached by default. With `-a` or `-i`, it attaches and **gives the exit code of the process**. It fails if the source of a bind mount is not there |
-| `stop` | `-s` signal (default SIGTERM), `-t` seconds (default 5), `--all` |
+| `stop` | `-s` signal (default SIGTERM), `-t` seconds (default 5), `--all`. If the process ignores the signal, the runtime kills it after `-t` seconds (see below) |
 | `kill` | `-s` (default KILL) |
 | `delete` / `rm` | `-f/--force`, `--all` |
 | `exec` | `-i -t -d -e -u -w`. **It gives the exit code of the process**. It gives 127 if the process cannot start |
@@ -131,6 +131,29 @@ must know how the user started it only to show the correct name in the help text
 Each container is a small VM. By default, a container gets 4 CPUs and 1 GiB of memory (see
 `container system property list`, section `[container]`). The first start of an image can take tens of
 seconds. We saw 35 s for the first start of `alpine`. After that, a start took approximately 1 s.
+
+### `stop -t` when the process ignores SIGTERM [run]
+
+Test: two `ccprobe-` containers from `alpine:3.20`. One ran `trap "" TERM` and a loop. The other ran
+`trap "exit 0" TERM` and a loop. We did `container stop -t 3` on each.
+
+- The process that ignores SIGTERM exited with code **137** (SIGKILL) approximately 3 s after the stop
+  command. The process that obeys SIGTERM exited with code 0 at once. The runtime log
+  (`container system logs`) shows the exit codes (`init process exited [status=…]`).
+- Thus the runtime sends SIGKILL after the `-t` time limit. The orchestrator does not need its own kill
+  step. `down` uses `-t 10`, the Compose default.
+- On this system, both stop commands then failed with exit code 1 and
+  `VZErrorDomain Code=1 "The virtual machine stopped unexpectedly"`, and `list` still showed the containers
+  as `running`. `delete --force` removed them. At the same time, `network create` did not complete (see
+  the note at the end of §4). We think that the runtime was in a bad condition, and that this failure is
+  not the normal behavior. Thus `down` continues after a failed `stop`, and the forced delete stops the
+  container.
+
+### Errors for resources that do not exist [run]
+
+`inspect`, `start`, `stop` and `delete` give exit code 1 and a message that contains `not found`, for
+example `notFound: "container with ID x not found"`. The adapter changes these errors into
+`runtime.ErrNotFound`.
 
 ### Container JSON (`list --format json`, `inspect`) [both]
 
@@ -192,6 +215,14 @@ not contain `=`.
   error was `cannot delete subnet … with referring containers`.]
 - `--network <name>[,mac=…][,mtu=…][,alias=NAME]…` attaches a container to a network. Published ports go
   to the interface on the **first** network.
+- `network delete` of a network that does not exist gives only
+  `failed to delete one or more networks: ["<name>"]`. The message does not tell why. Thus the tool
+  reads `network list` first. [run]
+- Note [run]: on 2026-11-29, one `network create ccprobe-net` did not complete in 5 minutes. The vmnet
+  helper of the network stopped after the log line `starting vmnet network`. After we stopped the
+  command, `network list` did not show the network, but `network delete` failed and the helper process
+  continued to run. The cause is not known. Every runtime call of the tool has a time limit for this
+  reason (SECURITY.md T12).
 
 ### IP addresses [run]
 
@@ -340,7 +371,5 @@ We will do a test for each question in the milestone that needs the answer:
    If we disconnect, does the container continue to run? (Milestone 3 or 4)
 4. Can a container connect to a service on the host through the gateway IP address of its network?
    (Milestone 4)
-5. What does `stop -t` do if the process ignores SIGTERM? Does the runtime kill it after the time limit?
-   (Milestone 2)
 6. Does `container build` accept a build context outside the current directory? Does it accept
    `--build-arg` values that contain `=`? (Milestone 5)
