@@ -97,14 +97,25 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service) (container,
 		spec.Entrypoint = s.Entrypoint[0]
 		spec.Command = append(append([]string{}, s.Entrypoint[1:]...), s.Command...)
 	}
+	hash := configHash(spec, s.Environment)
+	if s.StopSignal != "" || s.StopTimeout > 0 {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00stop:%s:%v", hash, s.StopSignal, s.StopTimeout)))
+		hash = hex.EncodeToString(sum[:])
+	}
 	spec.Labels = map[string]string{
 		LabelProject:    proj,
 		LabelService:    s.Name,
-		LabelConfigHash: configHash(spec, s.Environment),
+		LabelConfigHash: hash,
 		LabelVersion:    o.Version,
 	}
 	if s.ContainerName != "" || s.Hostname != "" {
 		spec.Labels[LabelContainerName] = name
+	}
+	if s.StopSignal != "" {
+		spec.Labels[LabelStopSignal] = s.StopSignal
+	}
+	if s.StopTimeout > 0 {
+		spec.Labels[LabelStopTimeout] = strconv.Itoa(int((s.StopTimeout + time.Second - 1) / time.Second))
 	}
 	return container{spec: spec, env: s.Environment, health: s.Health, svc: s}, nil
 }
@@ -593,7 +604,7 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 		}
 		// The configuration changed. The runtime cannot change a container in place.
 		if c.State == runtime.StateRunning {
-			if err := o.RT.Stop(ctx, spec.Name, o.stopTimeout()); err != nil {
+			if err := o.stopContainer(ctx, *c, 0); err != nil {
 				return err
 			}
 		}

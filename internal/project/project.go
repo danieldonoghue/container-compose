@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/loader"
@@ -80,8 +81,10 @@ type Service struct {
 	Health        *HealthCheck      `json:"healthcheck,omitempty"`
 	Build         *Build            `json:"build,omitempty"`
 	Process       Process           `json:"process,omitzero"`
-	CPUs          int               `json:"cpus,omitempty"`       // 0: the runtime default
-	MemoryMiB     int               `json:"memory_mib,omitempty"` // 0: the runtime default
+	StopSignal    string            `json:"stop_signal,omitempty"`
+	StopTimeout   time.Duration     `json:"stop_grace_period,omitempty"` // 0: the default (10 s)
+	CPUs          int               `json:"cpus,omitempty"`              // 0: the runtime default
+	MemoryMiB     int               `json:"memory_mib,omitempty"`        // 0: the runtime default
 	// Aliases by network name, and ExtraHosts, go into the generated hosts files (DESIGN.md §8).
 	Aliases    map[string][]string `json:"aliases,omitempty"`
 	ExtraHosts []HostEntry         `json:"extra_hosts,omitempty"`
@@ -605,6 +608,19 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		out.Environment[k] = *v
 	}
 	normaliseResources(s, &out, find)
+	if s.StopSignal != "" {
+		if err := validate.Signal(s.StopSignal); err != nil {
+			return Service{}, nil, Errorf("%s: %v", where("stop_signal"), err)
+		}
+		out.StopSignal = s.StopSignal
+	}
+	if s.StopGracePeriod != nil {
+		d := time.Duration(*s.StopGracePeriod)
+		if d < 0 || d > time.Hour {
+			return Service{}, nil, Errorf("%s: %v must be from 0 to 1h", where("stop_grace_period"), d)
+		}
+		out.StopTimeout = d
+	}
 	proc, err := normaliseProcess(s, find)
 	if err != nil {
 		return Service{}, nil, Errorf("%s: %v", where("process settings"), err)

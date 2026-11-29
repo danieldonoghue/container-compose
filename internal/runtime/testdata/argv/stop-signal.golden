@@ -1,0 +1,5 @@
+"stop"
+"--signal=SIGQUIT"
+"--time"
+"30"
+"p-s-1"

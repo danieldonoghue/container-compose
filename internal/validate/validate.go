@@ -95,6 +95,16 @@ func ContainerID(s string) error {
 		"letters, digits, '_', '.' and '-', starting with a letter or digit")
 }
 
+var reSignal = regexp.MustCompile(`^((SIG)?[A-Z][A-Z0-9+-]{0,12}|[0-9]{1,2})$`)
+
+// Signal checks a signal name such as SIGQUIT or QUIT, or a number.
+func Signal(s string) error {
+	if !reSignal.MatchString(s) {
+		return fail("signal", s, "must be a name such as SIGQUIT, or a number")
+	}
+	return nil
+}
+
 func NetworkName(s string) error {
 	return checkName("network name", s, reNetwork, MaxNetworkName,
 		"lowercase letters, digits, '.', '_' and '-', starting and ending with a letter or digit")

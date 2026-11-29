@@ -29,6 +29,7 @@ type Runtime struct {
 	exits      map[string]attachedResult
 	images     map[string]fakeImage
 	builds     int
+	signals    []string
 	execs      map[string][]attachedResult
 	logs       map[string]string
 	now        time.Time
@@ -352,6 +353,24 @@ func (f *Runtime) Logs(ctx context.Context, id string, opts runtime.LogOptions, 
 		<-ctx.Done()
 	}
 	return nil
+}
+
+// StopSignal records the call as "stop <id>" and keeps the signal and the time limit for tests.
+func (f *Runtime) StopSignal(ctx context.Context, id string, timeout time.Duration, signal string) error {
+	if _, err := runtime.StopSignalArgs(id, timeout, signal); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.signals = append(f.signals, fmt.Sprintf("%s %s %v", id, signal, timeout))
+	f.mu.Unlock()
+	return f.Stop(ctx, id, timeout)
+}
+
+// Signals gives "<id> <signal> <timeout>" for each StopSignal call.
+func (f *Runtime) Signals() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.signals)
 }
 
 func (f *Runtime) Stop(ctx context.Context, id string, timeout time.Duration) error {

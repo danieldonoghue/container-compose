@@ -1036,3 +1036,29 @@ func TestHostname(t *testing.T) {
 		t.Errorf("down left %+v", cs)
 	}
 }
+
+func TestStopSettings(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	p := &project.Project{Name: "ss", Services: []project.Service{
+		{Name: "db", Image: "postgres:17", StopSignal: "SIGINT", StopTimeout: 90 * time.Second},
+		{Name: "web", Image: "alpine"},
+	}}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Down(ctx, "ss", DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.Signals(); !slices.Equal(got, []string{"ss-db-1 SIGINT 1m30s"}) {
+		t.Errorf("signals %q", got)
+	}
+	_ = o.Up(ctx, p, UpOptions{})
+	if err := o.Stop(ctx, "ss", []string{"db"}, nil, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.Signals(); got[len(got)-1] != "ss-db-1 SIGINT 5s" {
+		t.Errorf("stop -t did not replace the time limit: %q", got)
+	}
+}

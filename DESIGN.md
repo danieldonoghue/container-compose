@@ -134,6 +134,7 @@ Labels. The keys obey the stricter rule for network labels. The values never con
 | `dev.container-compose.hosts-hash` | sha256 of the hosts file of the container. The tool uses it to find stale name resolution |
 | `dev.container-compose.version` | tool version |
 | `dev.container-compose.container-name` | the `container_name` from the file (only if it is set) |
+| `dev.container-compose.stop-signal` / `.stop-timeout` | `stop_signal` and `stop_grace_period` (seconds), so `stop` and `down` use them also without the file |
 | `dev.container-compose.network-name` | the `name:` of a network from the file (only if it is set and the network is not external) |
 | `dev.container-compose.volume-name` | the `name:` of a volume from the file (only if it is set and the volume is not external) |
 

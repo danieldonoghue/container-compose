@@ -99,6 +99,7 @@ func TestArgvGolden(t *testing.T) {
 	checkGolden(t, "start-attached", must(StartAttachedArgs("p-s-1")))
 	checkGolden(t, "exec", must(ExecArgs("p-s-1", []string{"/bin/sh", "-c", "pg_isready -U postgres || exit 1"})))
 	checkGolden(t, "stop", must(StopArgs("p-s-1", 1500*time.Millisecond)))
+	checkGolden(t, "stop-signal", must(StopSignalArgs("p-s-1", 30*time.Second, "SIGQUIT")))
 	checkGolden(t, "delete-force", must(DeleteArgs("p-s-1", true)))
 	checkGolden(t, "delete", must(DeleteArgs("p-s-1", false)))
 	checkGolden(t, "network-list", NetworkListArgs())
@@ -175,6 +176,14 @@ func TestArgvRejects(t *testing.T) {
 	}
 	if _, err := NetworkCreateArgs(NetworkSpec{Name: "Upper"}); err == nil {
 		t.Error("NetworkCreateArgs accepted an uppercase name")
+	}
+}
+
+func TestStopSignalRejects(t *testing.T) {
+	for _, sig := range []string{"", "--x", "sig quit", "SIG;KILL"} {
+		if _, err := StopSignalArgs("p-s-1", time.Second, sig); err == nil {
+			t.Errorf("accepted %q", sig)
+		}
 	}
 }
 

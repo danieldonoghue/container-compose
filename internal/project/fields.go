@@ -118,8 +118,8 @@ var serviceFields = map[string]rule{
 	"Secrets":           errorNever(),
 	"SecurityOpt":       errorNever(),
 	"ShmSize":           sup(),
-	"StopGracePeriod":   warnUntil("Milestone 5"),
-	"StopSignal":        warnUntil("Milestone 5"),
+	"StopGracePeriod":   orch(), // a label; stop and down use it
+	"StopSignal":        orch(), // a label; stop and down use it
 	"StorageOpt":        warnNever(),
 	"Sysctls":           errorNever(),
 	"Tmpfs":             sup(),

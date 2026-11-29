@@ -253,6 +253,17 @@ func StopArgs(id string, timeout time.Duration) ([]string, error) {
 	return []string{"stop", "--time", strconv.Itoa(secs), id}, nil
 }
 
+func StopSignalArgs(id string, timeout time.Duration, signal string) ([]string, error) {
+	args, err := StopArgs(id, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.Signal(signal); err != nil {
+		return nil, err
+	}
+	return append([]string{"stop", "--signal=" + signal}, args[1:]...), nil
+}
+
 func DeleteArgs(id string, force bool) ([]string, error) {
 	if err := validate.ContainerID(id); err != nil {
 		return nil, err

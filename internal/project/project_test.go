@@ -996,3 +996,18 @@ func TestProcessRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestStopSettingsLoad(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine, stop_signal: SIGINT, stop_grace_period: 1m30s}}"})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	if a, _ := p.Service("a"); a.StopSignal != "SIGINT" || a.StopTimeout != 90*time.Second {
+		t.Errorf("got %q %v", a.StopSignal, a.StopTimeout)
+	}
+	writeProject(t, "q", map[string]string{"compose.yaml": "services: {a: {image: alpine, stop_signal: 'SIG;KILL'}}"})
+	if _, err := load(t, Options{}); err == nil {
+		t.Error("accepted a bad signal")
+	}
+}

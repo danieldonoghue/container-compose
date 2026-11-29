@@ -46,6 +46,21 @@ func (o *Orchestrator) say(kind, name, what string) {
 	}
 }
 
+// stopContainer uses the stop_signal and stop_grace_period of the container (from its labels). A
+// timeout more than 0 replaces the time limit (stop -t).
+func (o *Orchestrator) stopContainer(ctx context.Context, c runtime.Container, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = o.stopTimeout()
+		if secs, err := strconv.Atoi(c.Labels[LabelStopTimeout]); err == nil && secs >= 0 && secs <= 3600 {
+			timeout = time.Duration(secs) * time.Second
+		}
+	}
+	if sig := c.Labels[LabelStopSignal]; sig != "" {
+		return o.RT.StopSignal(ctx, c.ID, timeout, sig)
+	}
+	return o.RT.Stop(ctx, c.ID, timeout)
+}
+
 func (o *Orchestrator) stopTimeout() time.Duration {
 	if o.StopTimeout > 0 {
 		return o.StopTimeout
@@ -95,12 +110,9 @@ func (o *Orchestrator) Stop(ctx context.Context, proj string, services, order []
 		}
 	}
 	sortForStop(run, order)
-	if timeout <= 0 {
-		timeout = o.stopTimeout()
-	}
 	var errs []error
 	for _, c := range run {
-		if err := o.RT.Stop(ctx, c.ID, timeout); err != nil {
+		if err := o.stopContainer(ctx, c, timeout); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -129,7 +141,7 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 	for _, c := range owned {
 		if c.State == runtime.StateRunning || c.State == runtime.StateStopping {
 			// If the stop fails, the forced delete below stops the container.
-			if err := o.RT.Stop(ctx, c.ID, o.stopTimeout()); err != nil {
+			if err := o.stopContainer(ctx, c, 0); err != nil {
 				o.say("Container", c.ID, "Stop failed: "+strconv.Quote(err.Error()))
 			} else {
 				o.say("Container", c.ID, "Stopped")

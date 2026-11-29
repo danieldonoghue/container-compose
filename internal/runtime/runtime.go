@@ -153,6 +153,8 @@ type Runtime interface {
 	// out. If the context is cancelled, the client sends SIGTERM to the process (APPLE_CONTAINER.md §2).
 	RunAttached(ctx context.Context, id string, out io.Writer) (exitCode int, err error)
 	Stop(ctx context.Context, id string, timeout time.Duration) error
+	// StopSignal is Stop with another signal than SIGTERM (stop_signal).
+	StopSignal(ctx context.Context, id string, timeout time.Duration, signal string) error
 	// Logs writes the output of the container to out. The runtime gives stderr after stdout, not in
 	// time sequence (APPLE_CONTAINER.md §2). With Follow, it returns when ctx ends.
 	Logs(ctx context.Context, id string, opts LogOptions, out io.Writer) error

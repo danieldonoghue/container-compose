@@ -25,6 +25,9 @@ const (
 	LabelConfigHash = LabelPrefix + "config-hash"
 	LabelVersion    = LabelPrefix + "version"
 	LabelHostsHash  = LabelPrefix + "hosts-hash"
+	// stop_signal and stop_grace_period (seconds), so stop and down know them without the file.
+	LabelStopSignal  = LabelPrefix + "stop-signal"
+	LabelStopTimeout = LabelPrefix + "stop-timeout"
 	// LabelContainerName is set only for a container_name from the file.
 	LabelContainerName = LabelPrefix + "container-name"
 	LabelVolume        = LabelPrefix + "volume"

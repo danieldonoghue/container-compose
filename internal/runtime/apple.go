@@ -296,6 +296,15 @@ func (a *Apple) Stop(ctx context.Context, id string, timeout time.Duration) erro
 	return err
 }
 
+func (a *Apple) StopSignal(ctx context.Context, id string, timeout time.Duration, signal string) error {
+	args, err := StopSignalArgs(id, timeout, signal)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, args)
+	return err
+}
+
 func (a *Apple) Delete(ctx context.Context, id string, force bool) error {
 	args, err := DeleteArgs(id, force)
 	if err != nil {

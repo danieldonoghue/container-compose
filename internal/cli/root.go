@@ -300,7 +300,7 @@ func (e *env) attach(cmd *cobra.Command, o *orchestrate.Orchestrator, p *project
 		started = append(started, st.Service)
 	}
 	ctx := context.WithoutCancel(cmd.Context())
-	return o.Stop(ctx, p.Name, started, stopOrder(p), orchestrate.DefaultStopTimeout)
+	return o.Stop(ctx, p.Name, started, stopOrder(p), 0)
 }
 
 // upOrchestrator opens the state directory of the project (SECURITY.md §3) and gives an orchestrator
@@ -484,7 +484,7 @@ func (e *env) stopCmd() *cobra.Command {
 			return e.stop(cmd, args, timeout)
 		},
 	}
-	cmd.Flags().DurationVarP(&timeout, "timeout", "t", orchestrate.DefaultStopTimeout, "Time to wait before the runtime kills the process")
+	cmd.Flags().DurationVarP(&timeout, "timeout", "t", 0, "Time to wait before the runtime kills the process (default: stop_grace_period of the service, else 10s)")
 	return cmd
 }
 
@@ -544,7 +544,7 @@ func (e *env) restartCmd() *cobra.Command {
 			return e.start(cmd, args)
 		},
 	}
-	cmd.Flags().DurationVarP(&timeout, "timeout", "t", orchestrate.DefaultStopTimeout, "Time to wait before the runtime kills the process")
+	cmd.Flags().DurationVarP(&timeout, "timeout", "t", 0, "Time to wait before the runtime kills the process (default: stop_grace_period of the service, else 10s)")
 	return cmd
 }
 
