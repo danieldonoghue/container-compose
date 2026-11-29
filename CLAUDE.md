@@ -45,6 +45,7 @@ local development only. It does not replace Docker Compose.
   code does not show clearly, for example the reason, a runtime fact or a security limit. Do not repeat
   the code.
 - **Small commits.** Each commit contains one discrete change. Do not put unrelated changes in one commit.
+  One change can include many files. For example, a change of style in all documents is one commit.
 - **Do not push without explicit consent.** Get consent for each push. Consent for one push does not
   apply to the next push or to the rest of the session.
 
