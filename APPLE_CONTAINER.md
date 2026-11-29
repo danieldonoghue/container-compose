@@ -209,8 +209,8 @@ start it attached (`start -a`, or `run` without `-d`). Then we read the exit sta
 | Container label | `k=v`. The parser splits with `maxSplits: 2`. Thus **it rejects a value that contains `=`** | `Parser.swift:311-328` |
 
 If a container name contains a dot, the runtime uses the full name as its DNS name
-(`Utility.swift:285-294`). Thus we do not put dots in container names. The hostname of a container is
-the first DNS label of its ID.
+(`Utility.swift:285-294`). The hostname of a container is the first DNS label of its ID. Thus the tool
+puts a dot in a container name only for `hostname:` (`<hostname>.<project>-<service>-1`, DESIGN.md §6).
 
 **Projects:** The runtime has no project concept. We put labels on resources and filter the JSON output
 of `list` ourselves. Our label keys must obey the stricter rule for network labels. Our label values must
@@ -306,8 +306,8 @@ gives `NXDOMAIN` [run].
   Mac it had only `network.subnet`.
 
 **Conclusion:** By default, the runtime does **not** resolve Compose service names. `container-compose`
-must supply this function (see DESIGN.md §8). Users who set a domain can use the built-in DNS as an
-optional mode.
+must supply this function (see DESIGN.md §8). The built-in DNS needs an administrator step, so it is
+not an option for the tool (the test below, D8).
 
 ### Mount of a generated `/etc/hosts` [run]
 
@@ -355,9 +355,9 @@ Test [run]: a small HTTP server on the Mac, bound to one address at a time, and 
   not reachable.
 - The Mac has an interface with the gateway address (for example `bridge100`). The interface of a new
   network exists only while a container uses the network.
-- The gateway address of a network can change when the network is made again. The tool does not
-  supply `host.docker.internal`. A user can use `extra_hosts` with the gateway address that
-  `container network list` shows.
+- The gateway address of a network can change when the network is made again. The tool writes
+  `host.docker.internal` with the gateway address of the first network of the container into each
+  hosts file (DESIGN.md §8).
 
 ---
 
@@ -411,7 +411,6 @@ Dockerfile outside the context (`-f`), `--build-arg 'WITH_EQ=a=b=c'` and `--buil
 - `--build-arg KEY` without a value does **not** take the value from the environment: the value was
   empty. Thus each build argument value is in argv. For secrets, `--secret id=<id>,env=<VAR>` or
   `src=<path>` exists.
-- `container build` starts the builder VM (`buildkit`), which continues to run.
 
 ## 7. Health checks [src, run]
 
@@ -496,8 +495,8 @@ values: a container started correctly after the tool deleted the file.
 |---|---|---|
 | Embedded DNS for service names | Not by default. Optional global domain | We supply name resolution (a generated hosts file) |
 | Stable IP addresses after a restart | No | Hosts files become stale. We make the dependent containers again (DESIGN.md §8) |
-| `--add-host`, `--hostname` | No | `extra_hosts` goes into the generated hosts file. We do not support `hostname` |
-| Network aliases | Fully qualified names only, with a domain | `aliases` only in DNS mode |
+| `--add-host`, `--hostname` | No | `extra_hosts` goes into the generated hosts file. `hostname` goes into the container name |
+| Network aliases | Fully qualified names only, with a domain | `aliases` go into the generated hosts files |
 | Health checks | No | The orchestrator does them with `exec` |
 | Restart policies | No | We report each `restart` value other than `no` as not supported |
 | Label filters | No | We filter the output of `list --format json` ourselves |
@@ -505,13 +504,12 @@ values: a container started correctly after the tool deleted the file.
 | `wait` | No | Same as the row above |
 | Default port binding | 0.0.0.0 | We use 127.0.0.1 if the file does not give a host IP |
 | Shared kernel | No (one VM for each container) | More memory. The first start is slower |
-| `network_mode`, `ipc`, `pid`, `devices`, `privileged`, `secrets`, `configs`, `deploy` | No equivalent | We report them as not supported |
-| Connection to the host (`host.docker.internal`) | Only with a DNS setup that needs an administrator | We do not supply it. The documentation tells the user |
+| `network_mode`, `ipc`, `pid`, `devices`, `privileged` | No equivalent | We report them as not supported |
+| `secrets`, `configs`, `deploy` resources | No equivalent | Secrets and configs are read-only file mounts. `deploy.resources.limits` becomes `--cpus` and `--memory` |
+| Connection to the host (`host.docker.internal`) | Only with a DNS setup that needs an administrator | The hosts file gives the gateway address of the network |
 
 ---
 
 ## Open questions
-
-We will do a test for each question in the milestone that needs the answer:
 
 (No open questions remain. The answered questions keep their numbers, because other documents refer to them.)
