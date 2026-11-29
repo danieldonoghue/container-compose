@@ -264,6 +264,9 @@ func TestSecretFiles(t *testing.T) {
 	if p1 != p2 || p1 == p3 {
 		t.Errorf("names: %s %s %s", p1, p2, p3)
 	}
+	if fi, err := os.Stat(p1); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", fi.Mode().Perm(), err)
+	}
 	sum := sha256.Sum256([]byte("hunter2"))
 	if strings.Contains(p1, hex.EncodeToString(sum[:])) {
 		t.Error("the name is a plain hash of the value")

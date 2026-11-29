@@ -310,8 +310,8 @@ func (d *Dir) TempFile() (path string, open func() (io.ReadCloser, error), remov
 
 // WriteSecretFile writes the value of a secret or a config (from environment or content). The name is
 // an HMAC of the value with a random key of the project, so the same value gives the same file (no new
-// container at each up), and the name does not help to guess a weak secret. Mode 0644: a user in the
-// container must read it; the state directory has mode 0700.
+// container at each up), and the name does not help to guess a weak secret. Mode 0600: a file bind
+// mount does not keep the host permissions, so each user in the container can read it anyway.
 func (d *Dir) WriteSecretFile(content []byte) (string, error) {
 	key, err := d.hmacKey()
 	if err != nil {
@@ -324,7 +324,7 @@ func (d *Dir) WriteSecretFile(content []byte) (string, error) {
 		if !fi.Mode().IsRegular() {
 			return "", fmt.Errorf("state file %s is not a regular file", strconv.Quote(name))
 		}
-	} else if err := d.WriteFile(name, content, 0o644); err != nil {
+	} else if err := d.WriteFile(name, content, 0o600); err != nil {
 		return "", err
 	}
 	return filepath.Join(d.path, name), nil
