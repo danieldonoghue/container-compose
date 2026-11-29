@@ -69,14 +69,19 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
   name resolution after a restart
 - [x] Open questions 1, 2 and 4
 
-## 🔜 Milestone 5: Developer experience
+## ✅ Milestone 5: Developer experience
 
-- `logs` (lines from all services, `-f`, `-n`), `exec`, `build` (open question 6), `pull`, attached `up`
-- `start`, `stop` and `restart` in dependency sequence
-- Better diagnostics: the last log lines after a failure, `--debug` with secrets hidden, a check of the
-  runtime version
+- [x] `logs` (a service prefix on each line, `-f`, `-n`, colors on a terminal), `exec` (`-T`, `-u`,
+  `-w`, `-e` through an env file, the exit code of the command), `pull`
+- [x] `build` and `up --build` (open question 6): the T8 checks for the context and the Dockerfile, the
+  image digest in the config hash. Build argument values are in argv (SECURITY.md T6)
+- [x] Attached `up`: logs until Ctrl-C or until all containers exit; Ctrl-C stops the services
+- [x] `start`, `stop` and `restart` in dependency sequence; `start` makes stale dependents again. `down`
+  removes dependents first
+- [x] Diagnostics: the last log lines after a failure, `--debug` with secrets hidden, a warning for an
+  untested runtime version
 
-## ⬜ Milestone 6: Security and release
+## 🔜 Milestone 6: Security and release
 
 - Full review against SECURITY.md. Fuzz tests of the validators, the hosts file and the argv builder
 - All dangerous fixtures in the test suite
@@ -100,10 +105,13 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
   the service listens on that address. The tool does not supply `host.docker.internal`.
 - A service that depends on a one-shot service waits until the one-shot service completes, also with
   the condition `service_started`.
-- `down` stops the containers in reverse name sequence, not in reverse dependency sequence
-  (Milestone 5).
-- `up` operates only with `-d`. `start`, `stop`, `restart`, `logs`, `exec`, `build` and `pull` are not
-  implemented yet. `--debug` is not implemented yet.
+- `down` with only `-p` (no Compose file) removes the containers in reverse name sequence, and it keeps
+  the hosts files until the next `up`.
+- Build secrets (`build.secrets`), `ssh`, `additional_contexts` and cache settings are not supported.
+  Build argument values are visible in the process list during a build.
+- `logs` shows the stderr lines of a container after its stdout lines, without timestamps (a limit of
+  the runtime).
+- The global options (`-f`, `-p`, `--profile` and others) go before the command, as in Docker Compose.
 - The size limit of 4 MiB does not apply to the files of `include` and `extends` (SECURITY.md §4a).
 - To register `container compose`, an administrator must do one step, because root owns the plugin
   directory of the runtime.

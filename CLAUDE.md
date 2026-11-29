@@ -86,13 +86,15 @@ local development only. It does not replace Docker Compose.
 
 ## Current status
 
-- **Complete:** Milestones 1 to 4. compose-go loads the project (`internal/project`, the field table
-  in `fields.go`). `internal/plan` makes the plan. The executor in `internal/orchestrate/up.go` handles
-  `depends_on`, one-shot services, health checks (also from the image, `internal/imagehealth`),
-  networks, volumes, the env file (D15) and generated hosts files (`hosts.go`). `make integration` runs
-  six scenarios on the runtime.
-- **Next:** Milestone 5: `logs`, `exec`, `build` (open question 6), `pull`, attached `up`, `start`/
-  `stop`/`restart` in dependency sequence, better diagnostics.
+- **Complete:** Milestones 1 to 5. compose-go loads the project (`internal/project`, the field tables in
+  `fields.go` and `build.go`). `internal/plan` makes the plan. The executor in `internal/orchestrate/up.go`
+  handles `depends_on`, one-shot services, health checks (also from the image, `internal/imagehealth`),
+  builds, networks, volumes, the env file (D15) and generated hosts files (`hosts.go`). `logs.go` has
+  logs, exec, pull, build and attached up. All commands operate; `--debug` logs each runtime call.
+- **Next:** Milestone 6: full review against SECURITY.md, fuzz tests, the dangerous fixtures of §9,
+  `staticcheck` and `govulncheck` in CI, a reproducible release build, documentation.
+- Global options go before the command (`TraverseChildren`), so a command can reuse a short option,
+  for example `logs -f`.
 - If `network create` does not complete, read the vmnet note in APPLE_CONTAINER.md §4 before you
   restart anything.
 - The runtime keeps the values of `~/.config/container/config.toml` after the file is deleted
