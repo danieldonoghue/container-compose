@@ -1,5 +1,6 @@
-# Checks for each push and pull request. Integration tests need Apple container on a Mac with
-# virtualization, so they stay local (make integration). Each action is pinned to a commit.
+# Checks for each pull request, each push to master and each v* tag. A tag also makes a draft release.
+# Integration tests need Apple container on a Mac with virtualization, so they stay local
+# (make integration). Each action is pinned to a commit.
 name: CI
 
 on:
