@@ -816,3 +816,96 @@ func TestDiscoveryHosts(t *testing.T) {
 		t.Errorf("discovery hosts: %v %v", err, p.Err())
 	}
 }
+
+func TestEachBuildFieldHasAGroup(t *testing.T) {
+	seen := map[string]bool{}
+	walkFields(reflect.ValueOf(types.BuildConfig{}), func(f reflect.StructField, _ reflect.Value) {
+		seen[f.Name] = true
+		if _, ok := buildFields[f.Name]; !ok {
+			t.Errorf("build field %s (%s) has no group", f.Name, yamlName(f))
+		}
+	})
+	for name := range buildFields {
+		if !seen[name] {
+			t.Errorf("buildFields has %s, but types.BuildConfig does not", name)
+		}
+	}
+}
+
+func TestBuild(t *testing.T) {
+	dir := writeProject(t, "Shop", map[string]string{
+		"compose.yaml": `
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile: docker/Dockerfile.dev
+      target: dev
+      args: {VERSION: "1.2", FROM_ENV: null, API_TOKEN: x}
+      no_cache: true
+  web:
+    image: registry.local/web:1
+    build: ./web
+`,
+	})
+	for _, d := range []string{"api/docker", "web"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"api/docker/Dockerfile.dev", "web/Dockerfile"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("FROM alpine\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := load(t, Options{Environ: []string{"FROM_ENV=env"}})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	canonical, _ := filepath.EvalSymlinks(dir)
+	api, _ := p.Service("api")
+	want := &Build{Context: filepath.Join(canonical, "api"), Dockerfile: filepath.Join(canonical, "api/docker/Dockerfile.dev"),
+		Args: map[string]string{"VERSION": "1.2", "FROM_ENV": "env", "API_TOKEN": "x"}, Target: "dev", NoCache: true}
+	if api.Image != "shop-api" || !reflect.DeepEqual(api.Build, want) {
+		t.Errorf("api image %q build %+v", api.Image, api.Build)
+	}
+	if web, _ := p.Service("web"); web.Image != "registry.local/web:1" || web.Build.Dockerfile != filepath.Join(canonical, "web/Dockerfile") {
+		t.Errorf("web %+v", web)
+	}
+	var warned bool
+	for _, f := range p.Findings {
+		warned = warned || (f.Field == "build.args" && strings.Contains(f.Message, "API_TOKEN"))
+	}
+	if !warned {
+		t.Errorf("no warning for a secret-like build argument: %v", p.Findings)
+	}
+}
+
+func TestBuildRejects(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(home, ".ssh", "Dockerfile"), []byte("FROM alpine\n"), 0o600)
+	os.WriteFile(filepath.Join(home, "Dockerfile"), []byte("FROM alpine\n"), 0o600)
+	for name, build := range map[string]string{
+		"home context":  "{context: " + home + "}",
+		"ssh context":   "{context: " + filepath.Join(home, ".ssh") + "}",
+		"remote":        "{context: 'https://github.com/x/y.git'}",
+		"ssh agent":     "{context: ., ssh: [default]}",
+		"no dockerfile": "{context: ., dockerfile: nothere}",
+		"privileged":    "{context: ., privileged: true}",
+		"platform":      "{context: ., platforms: [linux/amd64]}",
+		"bad target":    "{context: ., target: 'a b'}",
+		"bad arg":       "{context: ., args: {'A B': x}}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {build: " + build + "}}", "Dockerfile": "FROM alpine\n"})
+			p, err := load(t, Options{})
+			if err == nil && p.Err() == nil {
+				t.Error("accepted")
+			}
+		})
+	}
+}

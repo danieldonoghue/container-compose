@@ -99,6 +99,8 @@ func TestArgvGolden(t *testing.T) {
 	checkGolden(t, "network-create-internal", must(NetworkCreateArgs(NetworkSpec{Name: "web_back", Internal: true})))
 	checkGolden(t, "volume-list", VolumeListArgs())
 	checkGolden(t, "image-list", ImageListArgs())
+	checkGolden(t, "build", must(BuildArgs(BuildSpec{Tag: "shop-api", Context: "/src/shop/api", Dockerfile: "/src/shop/api/Dockerfile",
+		Args: map[string]string{"VERSION": "1.2", "EQ": "a=b"}, Target: "dev", NoCache: true, Pull: true})))
 	checkGolden(t, "image-inspect", must(ImageInspectArgs("postgres:17")))
 	checkGolden(t, "image-pull", must(ImagePullArgs("postgres:17")))
 	checkGolden(t, "image-save", must(ImageSaveArgs("postgres:17", "/Users/x/state/projects/0123/image-abc")))
@@ -177,6 +179,24 @@ func TestExecInteractiveRejects(t *testing.T) {
 		"command":     {Argv: []string{"-x"}},
 	} {
 		if args, err := ExecInteractiveArgs("p-s-1", s); err == nil {
+			t.Errorf("%s: accepted %q", name, args)
+		}
+	}
+}
+
+func TestBuildArgsReject(t *testing.T) {
+	ok := BuildSpec{Tag: "x", Context: "/c", Dockerfile: "/c/Dockerfile"}
+	for name, mutate := range map[string]func(*BuildSpec){
+		"tag option":   func(s *BuildSpec) { s.Tag = "--x" },
+		"relative ctx": func(s *BuildSpec) { s.Context = "c" },
+		"ctx dotdot":   func(s *BuildSpec) { s.Context = "/a/../c" },
+		"arg name":     func(s *BuildSpec) { s.Args = map[string]string{"A B": "x"} },
+		"arg newline":  func(s *BuildSpec) { s.Args = map[string]string{"A": "x\ny"} },
+		"target":       func(s *BuildSpec) { s.Target = "--x" },
+	} {
+		s := ok
+		mutate(&s)
+		if args, err := BuildArgs(s); err == nil {
 			t.Errorf("%s: accepted %q", name, args)
 		}
 	}

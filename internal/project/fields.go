@@ -135,7 +135,7 @@ var serviceFields = map[string]rule{
 	"WorkingDir":        sup(),
 
 	// WorkloadSpec
-	"Build":       errorUntil("Milestone 5"),
+	"Build":       sup(), // the build table in build.go
 	"DependsOn":   orch(),
 	"Dockerfile":  errorUntil("Milestone 5"),
 	"Expose":      harmless(), // containers on one network can connect to all ports
@@ -149,6 +149,17 @@ type setField struct {
 	goName   string
 	yamlName string
 	value    reflect.Value
+}
+
+// setStructFields gives the fields of any struct that are not empty.
+func setStructFields(v any) []setField {
+	var out []setField
+	walkFields(reflect.ValueOf(v), func(f reflect.StructField, fv reflect.Value) {
+		if !isEmpty(fv) {
+			out = append(out, setField{goName: f.Name, yamlName: yamlName(f), value: fv})
+		}
+	})
+	return out
 }
 
 // setFields gives the fields of a service that are not zero, with the embedded structs flattened.

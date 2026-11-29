@@ -77,6 +77,17 @@ type ExecSpec struct {
 	EnvNames    []string // -e KEY: the value comes from the environment of the tool
 }
 
+// BuildSpec: Context and Dockerfile are absolute paths. Args values are in argv (APPLE_CONTAINER.md §6).
+type BuildSpec struct {
+	Tag        string
+	Context    string
+	Dockerfile string
+	Args       map[string]string
+	Target     string
+	NoCache    bool
+	Pull       bool
+}
+
 type LogOptions struct {
 	Follow bool
 	Tail   int // the last Tail lines; 0 or less means all
@@ -139,6 +150,8 @@ type Runtime interface {
 	// ImageDigest gives the digest of a local image (sha256:<hex>), or ErrNotFound.
 	ImageDigest(ctx context.Context, ref string) (string, error)
 	ImagePull(ctx context.Context, ref string) error
+	// Build builds an image for linux/arm64. The build output goes to out.
+	Build(ctx context.Context, spec BuildSpec, out io.Writer) error
 	// ImageDigests gives the digests of all local images.
 	ImageDigests(ctx context.Context) ([]string, error)
 	// ImageSave writes the image for linux/arm64 as an OCI tar to the absolute path.

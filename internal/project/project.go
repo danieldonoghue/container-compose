@@ -77,6 +77,7 @@ type Service struct {
 	Mounts        []Mount           `json:"mounts,omitempty"`
 	Networks      []string          `json:"networks,omitempty"` // final names; the first gets the ports
 	Health        *HealthCheck      `json:"healthcheck,omitempty"`
+	Build         *Build            `json:"build,omitempty"`
 	// Aliases by network name, and ExtraHosts, go into the generated hosts files (DESIGN.md §8).
 	Aliases    map[string][]string `json:"aliases,omitempty"`
 	ExtraHosts []HostEntry         `json:"extra_hosts,omitempty"`
@@ -394,7 +395,7 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	mc := mountContext{projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, volumes: tp.Volumes, networks: netByKey}
+	mc := mountContext{project: tp.Name, projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, volumes: tp.Volumes, networks: netByKey}
 	for _, name := range sortedKeys(tp.Services) {
 		s, findings, err := normaliseService(tp.Services[name], mc)
 		if err != nil {
@@ -506,7 +507,20 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		}
 		out.Image = s.Image
 	case s.Build == nil:
-		return Service{}, nil, Errorf("%s: image is necessary", where("image"))
+		return Service{}, nil, Errorf("%s: image or build is necessary", where("image"))
+	}
+	if s.Build != nil {
+		b, err := normaliseBuild(s.Build, mc, find)
+		if err != nil {
+			return Service{}, nil, Errorf("%s: %v", where("build"), err)
+		}
+		out.Build = b
+		if out.Image == "" {
+			out.Image = DefaultImage(mc.project, s.Name)
+			if err := validate.ImageRef(out.Image); err != nil {
+				return Service{}, nil, Errorf("%s: %v", where("build"), err)
+			}
+		}
 	}
 	for _, field := range []struct {
 		name string

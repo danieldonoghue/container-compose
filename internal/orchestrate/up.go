@@ -3,6 +3,8 @@ package orchestrate
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -28,6 +30,8 @@ type UpOptions struct {
 	Services    []string // empty: all services
 	Parallel    int      // the maximum number of services that do runtime work at the same time
 	WaitTimeout time.Duration
+	// Build builds each image with a build section before the start, also if the image exists.
+	Build bool
 	// OnlyExisting is for start and restart: a service without a container is an error, and a changed
 	// configuration is not applied. A stale hosts file still makes the container again.
 	OnlyExisting bool
@@ -142,6 +146,9 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		specs[st.Service] = c
 	}
 
+	if err := o.buildImages(ctx, p, pl, specs, opts); err != nil {
+		return err
+	}
 	if err := o.imageChecks(ctx, pl, specs); err != nil {
 		return err
 	}
@@ -258,6 +265,34 @@ func (o *Orchestrator) runningDependents(ctx context.Context, p *project.Project
 		}
 	}
 	return out, nil
+}
+
+// buildImages builds a missing image (or each image with opts.Build), one at a time. The image digest
+// goes into the config hash, so a new build makes the container again.
+func (o *Orchestrator) buildImages(ctx context.Context, p *project.Project, pl *plan.Plan, specs map[string]container, opts UpOptions) error {
+	for _, st := range pl.Steps {
+		c := specs[st.Service]
+		if c.svc.Build == nil {
+			continue
+		}
+		digest, err := o.RT.ImageDigest(ctx, c.spec.Image)
+		if opts.Build || errors.Is(err, runtime.ErrNotFound) {
+			if opts.OnlyExisting {
+				return fmt.Errorf("service %s: image %s does not exist; use up or build", strconv.Quote(st.Service), strconv.Quote(c.spec.Image))
+			}
+			if err := o.build(ctx, c.svc, false, false); err != nil {
+				return fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err)
+			}
+			digest, err = o.RT.ImageDigest(ctx, c.spec.Image)
+		}
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256([]byte(c.spec.Labels[LabelConfigHash] + "\x00" + digest))
+		c.spec.Labels[LabelConfigHash] = hex.EncodeToString(sum[:])
+		specs[st.Service] = c
+	}
+	return nil
 }
 
 // imageChecks gives a check from the image to each service that a dependent waits for with

@@ -138,10 +138,8 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
 	e := &env{opts: opts, deps: deps}
-	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd(), e.startCmd(), e.stopCmd(), e.restartCmd())
-	for _, c := range []struct{ use, short string }{
-		{"build [SERVICE...]", "Build service images"},
-	} {
+	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd(), e.startCmd(), e.stopCmd(), e.restartCmd(), e.buildCmd())
+	for _, c := range []struct{ use, short string }{} {
 		root.AddCommand(&cobra.Command{
 			Use:   c.use,
 			Short: c.short,
@@ -262,6 +260,7 @@ func (e *env) upCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.BoolVarP(&detach, "detach", "d", false, "Start the containers in the background")
 	f.BoolVar(&dryRun, "dry-run", false, "Show the plan and change nothing")
+	f.BoolVar(&uo.Build, "build", false, "Build the images before the start, also if they exist")
 	f.IntVar(&uo.Parallel, "parallel", orchestrate.DefaultParallel, "Maximum number of services that start at the same time")
 	f.DurationVar(&uo.WaitTimeout, "wait-timeout", orchestrate.DefaultWaitTimeout, "Time limit for a one-shot service to complete")
 	return cmd
@@ -521,6 +520,31 @@ func (e *env) restartCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().DurationVarP(&timeout, "timeout", "t", orchestrate.DefaultStopTimeout, "Time to wait before the runtime kills the process")
+	return cmd
+}
+
+func (e *env) buildCmd() *cobra.Command {
+	var noCache, pull bool
+	cmd := &cobra.Command{
+		Use:   "build [SERVICE...]",
+		Short: "Build the images of the services that have a build section",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := e.check(); err != nil {
+				return err
+			}
+			p, err := e.load(cmd.Context(), cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			o, err := e.orchestrator(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			return o.Build(cmd.Context(), p, args, noCache, pull)
+		},
+	}
+	cmd.Flags().BoolVar(&noCache, "no-cache", false, "Do not use the build cache")
+	cmd.Flags().BoolVar(&pull, "pull", false, "Pull the newest base images")
 	return cmd
 }
 

@@ -28,6 +28,7 @@ type Runtime struct {
 	failures   map[string]error
 	exits      map[string]attachedResult
 	images     map[string]fakeImage
+	builds     int
 	execs      map[string][]attachedResult
 	logs       map[string]string
 	now        time.Time
@@ -483,6 +484,22 @@ func (f *Runtime) DeleteImage(ref string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.images, ref)
+}
+
+// Build makes a local image with a new digest at each build.
+func (f *Runtime) Build(ctx context.Context, spec runtime.BuildSpec, out io.Writer) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("build", spec.Tag); err != nil {
+		return err
+	}
+	if _, err := runtime.BuildArgs(spec); err != nil {
+		return err
+	}
+	f.builds++
+	f.images[spec.Tag] = fakeImage{digest: fmt.Sprintf("sha256:%064x", f.builds)}
+	io.WriteString(out, "built "+spec.Tag+"\n")
+	return nil
 }
 
 func (f *Runtime) ImagePull(ctx context.Context, ref string) error {

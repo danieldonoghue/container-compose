@@ -118,7 +118,7 @@ compose files + .env + environment
 | Container | `<project>-<service>-<n>` | It must obey the runtime rule and be 63 characters or less. **No dots.** If it is too long, the tool gives an error |
 | Network | `<project>_<network>` (lowercase) | It must obey the runtime rule for networks |
 | Volume | `<project>_<volume>`, or the `name:` of an `external` or named volume | It must obey the runtime rule for volumes |
-| Image that we build | `<project>-<service>:latest`, if `image:` is not set | |
+| Image that we build | `<project>-<service>` (tag `latest`), if `image:` is not set | `up` builds it if it does not exist, or with `--build`. Builds run one at a time. The context and the Dockerfile get the T8 checks |
 
 The tool accepts `container_name:` only if it passes the same validation. With `container_name:`, `n`
 cannot be more than 1 (no scaling).
@@ -130,7 +130,7 @@ Labels. The keys obey the stricter rule for network labels. The values never con
 | `dev.container-compose.project` | project name |
 | `dev.container-compose.service` | service name (containers) |
 | `dev.container-compose.network` / `.volume` | Compose key (networks and volumes) |
-| `dev.container-compose.config-hash` | sha256 of the normalised service model. `up` uses it to find changes |
+| `dev.container-compose.config-hash` | sha256 of the normalised service model, and of the image digest for a service with `build`. `up` uses it to find changes |
 | `dev.container-compose.hosts-hash` | sha256 of the hosts file of the container. The tool uses it to find stale name resolution |
 | `dev.container-compose.version` | tool version |
 | `dev.container-compose.container-name` | the `container_name` from the file (only if it is set) |

@@ -297,6 +297,22 @@ func (a *Apple) ImageDigests(ctx context.Context) ([]string, error) {
 	return ParseImageDigests(out)
 }
 
+// Build has no call time limit: a build can take a long time. The caller sets the limit with ctx.
+func (a *Apple) Build(ctx context.Context, spec BuildSpec, out io.Writer) error {
+	args, err := BuildArgs(spec)
+	if err != nil {
+		return err
+	}
+	code, err := a.runStreaming(ctx, args, out, "build")
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return &RunError{Verb: "build", ExitCode: code, Err: fmt.Errorf("exit code %d", code)}
+	}
+	return nil
+}
+
 func (a *Apple) ImagePull(ctx context.Context, ref string) error {
 	args, err := ImagePullArgs(ref)
 	if err != nil {

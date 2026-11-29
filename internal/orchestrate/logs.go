@@ -186,11 +186,12 @@ func (o *Orchestrator) Exec(ctx context.Context, proj, service string, opts Exec
 	return -1, fmt.Errorf("service %s of project %s has no container", strconv.Quote(service), strconv.Quote(proj))
 }
 
-// Pull pulls the image of each selected service, each image one time, sorted.
+// Pull pulls the image of each selected service, each image one time, sorted. A service with a build
+// section has a local image, so pull skips it.
 func (o *Orchestrator) Pull(ctx context.Context, p *project.Project, services []string) error {
 	images := map[string]bool{}
 	for _, s := range p.Services {
-		if (len(services) == 0 || contains(services, s.Name)) && s.Image != "" {
+		if (len(services) == 0 || contains(services, s.Name)) && s.Image != "" && s.Build == nil {
 			images[s.Image] = true
 		}
 	}
@@ -209,4 +210,44 @@ func (o *Orchestrator) Pull(ctx context.Context, p *project.Project, services []
 		o.say("Image", strconv.Quote(img), "Pulled")
 	}
 	return errors.Join(errs...)
+}
+
+// Build builds the images of the selected services that have a build section, one at a time: one
+// builder VM does all builds (DESIGN.md §7).
+func (o *Orchestrator) Build(ctx context.Context, p *project.Project, services []string, noCache, pull bool) error {
+	for _, n := range services {
+		if _, ok := p.Service(n); !ok {
+			return project.Errorf("no such service: %s", strconv.Quote(n))
+		}
+	}
+	for _, s := range p.Services {
+		if s.Build == nil || (len(services) > 0 && !contains(services, s.Name)) {
+			continue
+		}
+		if err := o.build(ctx, s, noCache, pull); err != nil {
+			return fmt.Errorf("service %s: %w", strconv.Quote(s.Name), err)
+		}
+	}
+	return nil
+}
+
+func (o *Orchestrator) build(ctx context.Context, s project.Service, noCache, pull bool) error {
+	o.say("Image", strconv.Quote(s.Image), "Building")
+	var mu sync.Mutex
+	w := &prefixWriter{out: o.progressWriter(), mu: &mu, prefix: []byte(s.Name + " | ")}
+	spec := runtime.BuildSpec{Tag: s.Image, Context: s.Build.Context, Dockerfile: s.Build.Dockerfile,
+		Args: s.Build.Args, Target: s.Build.Target, NoCache: s.Build.NoCache || noCache, Pull: s.Build.Pull || pull}
+	err := errors.Join(o.RT.Build(ctx, spec, w), w.Flush())
+	if err != nil {
+		return err
+	}
+	o.say("Image", strconv.Quote(s.Image), "Built")
+	return nil
+}
+
+func (o *Orchestrator) progressWriter() io.Writer {
+	if o.Progress == nil {
+		return io.Discard
+	}
+	return o.Progress
 }

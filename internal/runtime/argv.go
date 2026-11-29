@@ -270,6 +270,48 @@ func ImageSaveArgs(ref, path string) ([]string, error) {
 	return []string{"image", "save", "--platform", Platform, "--output=" + path, ref}, nil
 }
 
+var reTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+func BuildArgs(s BuildSpec) ([]string, error) {
+	if err := validate.ImageRef(s.Tag); err != nil {
+		return nil, err
+	}
+	for _, p := range []string{s.Context, s.Dockerfile} {
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.ContainsFunc(p, unicode.IsControl) {
+			return nil, fmt.Errorf("invalid build path %s", strconv.Quote(p))
+		}
+	}
+	args := []string{"build", "--progress", "plain", "--platform", Platform, "--tag=" + s.Tag, "--file=" + s.Dockerfile}
+	keys := make([]string, 0, len(s.Args))
+	for k := range s.Args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if err := validate.EnvName(k); err != nil {
+			return nil, err
+		}
+		if strings.ContainsAny(s.Args[k], "\x00\r\n") {
+			return nil, fmt.Errorf("build arg %s: the value has a NUL byte or a line break", strconv.Quote(k))
+		}
+		args = append(args, "--build-arg="+k+"="+s.Args[k])
+	}
+	if s.Target != "" {
+		if !reTarget.MatchString(s.Target) {
+			return nil, fmt.Errorf("invalid build target %s", strconv.Quote(s.Target))
+		}
+		args = append(args, "--target="+s.Target)
+	}
+	if s.NoCache {
+		args = append(args, "--no-cache")
+	}
+	if s.Pull {
+		args = append(args, "--pull")
+	}
+	// The context is the only positional argument. It is absolute, so it starts with '/'.
+	return append(args, s.Context), nil
+}
+
 func VolumeListArgs() []string { return []string{"volume", "list", "--format", "json"} }
 
 func VolumeCreateArgs(s VolumeSpec) ([]string, error) {

@@ -894,3 +894,78 @@ func TestStartServiceMakesRunningDependentsAgain(t *testing.T) {
 		t.Errorf("the stopped dependent app was started: %q", calls)
 	}
 }
+
+func buildProject() *project.Project {
+	b := &project.Build{Context: "/src/b/api", Dockerfile: "/src/b/api/Dockerfile", Args: map[string]string{"V": "1"}}
+	return &project.Project{Name: "bp", Services: []project.Service{
+		{Name: "api", Image: "bp-api", Build: b},
+		{Name: "db", Image: "postgres:17"},
+	}}
+}
+
+func countCalls(calls []string, prefix string) int {
+	n := 0
+	for _, c := range calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestUpBuilds(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, out := newOrch(rt)
+	if err := o.Up(ctx, buildProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if countCalls(rt.Calls(), "build bp-api") != 1 || !strings.Contains(out.String(), "api | built bp-api") {
+		t.Errorf("calls %q\noutput %q", rt.Calls(), out.String())
+	}
+	// The image exists: no build, no new container.
+	before := len(rt.Calls())
+	if err := o.Up(ctx, buildProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
+		t.Errorf("second up: %q", got)
+	}
+	// --build makes a new image, so the container is made again.
+	before = len(rt.Calls())
+	if err := o.Up(ctx, buildProject(), UpOptions{Build: true}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()[before:]
+	if countCalls(calls, "build bp-api") != 1 || !slices.Contains(calls, "create bp-api-1") || slices.Contains(calls, "create bp-db-1") {
+		t.Errorf("up --build: %q", calls)
+	}
+}
+
+func TestBuildCommandAndPull(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetImage("postgres:17", "sha256:"+strings.Repeat("c", 64), nil, true)
+	o, _ := newOrch(rt)
+	if err := o.Build(ctx, buildProject(), nil, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Pull(ctx, buildProject(), nil); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()
+	if countCalls(calls, "build ") != 1 || slices.Contains(calls, "image pull bp-api") || !slices.Contains(calls, "image pull postgres:17") {
+		t.Errorf("calls %q", calls)
+	}
+	if err := o.Build(ctx, buildProject(), []string{"nothere"}, false, false); err == nil {
+		t.Error("accepted an unknown service")
+	}
+}
+
+func TestStartNeedsBuiltImage(t *testing.T) {
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	if err := o.Up(context.Background(), buildProject(), UpOptions{OnlyExisting: true}); err == nil || !strings.Contains(err.Error(), "use up or build") {
+		t.Errorf("got %v", err)
+	}
+}

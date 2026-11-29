@@ -41,6 +41,7 @@ type Volume struct {
 var sensitiveInHome = []string{".ssh", ".gnupg", ".aws", ".config/gcloud", "Library/Keychains"}
 
 type mountContext struct {
+	project        string
 	projectDir     string // canonical
 	home           string // canonical
 	allowSensitive bool

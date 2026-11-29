@@ -29,7 +29,7 @@ func newOrch(rt runtime.Runtime) (*Orchestrator, *bytes.Buffer) {
 func mutating(calls []string) []string {
 	var out []string
 	for _, c := range calls {
-		if !strings.HasPrefix(c, "list") && !strings.HasPrefix(c, "network list") && !strings.HasPrefix(c, "volume list") && !strings.HasPrefix(c, "inspect") {
+		if !strings.HasPrefix(c, "list") && !strings.HasPrefix(c, "network list") && !strings.HasPrefix(c, "volume list") && !strings.HasPrefix(c, "image inspect") && !strings.HasPrefix(c, "image list") && !strings.HasPrefix(c, "inspect") {
 			out = append(out, strings.TrimSpace(c))
 		}
 	}
