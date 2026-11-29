@@ -27,8 +27,9 @@ local development only. It does not replace Docker Compose.
    Quote rejected values in error messages (`strconv.Quote`).
 5. **Never ignore a Compose setting silently.** Put each setting into one group: supported,
    orchestrator, ignored-harmless or unsupported (finding).
-6. **No secrets in argv or logs.** Environment values go through the environment of the child process
-   (`-e KEY`). The debug output hides secrets.
+6. **No secrets in argv or logs.** Environment values go to the runtime in an env file (mode 0600,
+   random name, deleted after `create`; D15). Never put them in argv or in the environment of the
+   `container` process. The debug output hides secrets.
 7. **Ports bind to 127.0.0.1**, if the Compose file does not give a host IP.
 8. **Never change macOS networking or DNS. No daemons. No `sudo` for normal use.** Only
    `make install-plugin` needs an administrator. Root owns the plugin files (SECURITY.md §6).
@@ -88,9 +89,9 @@ local development only. It does not replace Docker Compose.
 - **Complete:** Milestones 1, 2 and 3. compose-go loads the project (`internal/project`, the field
   table in `fields.go`). `internal/plan` makes the plan. The executor in `internal/orchestrate/up.go`
   handles `depends_on`, one-shot services and parallel work. `config` and `up --dry-run` operate.
-- **Next:** Milestone 4: ports, volumes, bind mounts (T8), environment (`-e KEY`, open question 1),
-  health checks, name resolution. Before `env_file`, `include` or `extends` values reach a container,
-  limit their paths to the project directory (SECURITY.md §4a).
+- **In progress:** Milestone 4. Done: `environment` and `env_file` (env file, D15), the path check for
+  `env_file` and `label_file` (SECURITY.md §4a), open question 1. Next: ports, volumes and bind mounts
+  (T8), named networks, health checks, name resolution.
 - If `network create` does not complete, read the vmnet note in APPLE_CONTAINER.md §4 before you
   restart anything.
 
