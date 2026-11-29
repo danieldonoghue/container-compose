@@ -292,7 +292,7 @@ func (e *env) upCmd() *cobra.Command {
 	f.BoolVar(&dryRun, "dry-run", false, "Show the plan and change nothing")
 	f.BoolVar(&uo.Build, "build", false, "Build the images before the start, also if they exist")
 	f.IntVar(&uo.Parallel, "parallel", orchestrate.DefaultParallel, "Maximum number of services that start at the same time")
-	f.DurationVar(&uo.WaitTimeout, "wait-timeout", orchestrate.DefaultWaitTimeout, "Time limit for a one-shot service to complete")
+	f.DurationVar(&uo.WaitTimeout, "wait-timeout", orchestrate.DefaultWaitTimeout, "Time limit for a one-shot service to complete, or for a service to become healthy")
 	return cmd
 }
 
@@ -771,7 +771,7 @@ func (e *env) configCmd() *cobra.Command {
 			return p.Err()
 		},
 	}
-	cmd.Flags().BoolVar(&showSecrets, "show-secrets", false, "Show the environment values (they are hidden by default)")
+	cmd.Flags().BoolVar(&showSecrets, "show-secrets", false, "Show the environment and build argument values (they are hidden by default)")
 	return cmd
 }
 

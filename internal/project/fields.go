@@ -79,7 +79,7 @@ var serviceFields = map[string]rule{
 	"DNS":               errorNever(),
 	"DNSOpts":           errorNever(),
 	"DNSSearch":         errorNever(),
-	"DomainName":        orch(), // a warning in normaliseService
+	"DomainName":        warnNever(),
 	"Entrypoint":        sup(),
 	"Environment":       sup(),
 	"EnvFiles":          sup(),  // read after the path check (SECURITY.md §4a)

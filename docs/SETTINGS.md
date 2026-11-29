@@ -32,7 +32,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `cpu_rt_period` | Not supported: warning |
 | `cpu_rt_runtime` | Not supported: warning |
 | `cpu_shares` | Not supported: warning |
-| `cpus` | Supported. Whole CPUs only. Also `deploy.resources.limits.cpus` |
+| `cpus` | Supported. The runtime gives whole CPUs: a fraction is rounded up, with a warning. Also `deploy.resources.limits.cpus` |
 | `cpuset` | Not supported: warning |
 | `credential_spec` | Not supported: warning |
 | `depends_on` | Supported (the tool does it). `service_started`, `service_healthy` and `service_completed_successfully` |
@@ -44,7 +44,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `dns_search` | Not supported: error, `up` stops |
 | `dns` | Not supported: error, `up` stops |
 | `dockerfile` | Not supported: error, `up` stops (a later version) |
-| `domainname` | Supported (the tool does it). Gives a warning |
+| `domainname` | Not supported: warning |
 | `entrypoint` | Supported |
 | `env_file` | Supported. Each file must be in the project directory |
 | `environment` | Supported. The values go to the runtime in an env file, never in argv |
@@ -67,12 +67,12 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `log_opt` | Not supported: warning |
 | `logging` | Not supported: warning |
 | `mac_address` | Not supported: warning |
-| `mem_limit` | Supported. 200 MiB or more. Also `deploy.resources.limits.memory` |
+| `mem_limit` | Supported. Less than 200 MiB becomes 200 MiB, with a warning. Also `deploy.resources.limits.memory` |
 | `mem_reservation` | Not supported: warning |
 | `mem_swappiness` | Not supported: warning |
 | `memswap_limit` | Not supported: warning |
 | `models` | Not supported: error, `up` stops |
-| `name` | Supported |
+| `name` | Supported. The key of the service in `services`. Letters, digits, `_` and `-` only (no `.`) |
 | `net` | Not supported: error, `up` stops |
 | `network_mode` | Not supported: error, `up` stops |
 | `networks` | Supported (the tool does it). Aliases go into the generated hosts files |
@@ -114,7 +114,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `volumes_from` | Not supported: error, `up` stops |
 | `volumes` | Supported. Bind sources must be in the project directory, unless you use `--allow-outside-mounts` |
 | `working_dir` | Supported |
-| `x-*` | Ignored (no effect on a local stack). `x-*` keys |
+| `x-*` | Ignored (no effect on a local stack) |
 
 ## Build settings (`build:`)
 

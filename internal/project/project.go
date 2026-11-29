@@ -696,9 +696,6 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		}
 		out.Hostname = s.Hostname
 	}
-	if s.DomainName != "" {
-		find(Warning, "domainname", "not supported")
-	}
 	if s.Restart != "" && s.Restart != "no" {
 		find(Warning, "restart", fmt.Sprintf("restart policy %s is not supported; the runtime has none (D12)", strconv.Quote(s.Restart)))
 	}
