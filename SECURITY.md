@@ -111,22 +111,24 @@ stay:
   service name. A Compose file can only name a secret of its own directory. The value goes into a file
   with an HMAC name, the same as an `environment` secret. `/usr/bin/security` gets only the service and
   the account in argv, never a value.
-- **`include` and `extends`** can also name files outside the project directory. **The tool does not
-  check these paths.** This is weaker than the rule for `env_file`. The reasons:
-  - compose-go reads them through its internal loader. It makes a relative path absolute only inside
-    that loader, relative to the file that contains it. A hook from outside cannot see the final path
-    of a nested `include` or `extends`, so a check there would not be reliable.
-  - These files can only add Compose YAML. A file that is not a valid Compose file (for example a
-    credentials file) fails the schema check, and the load stops. The values from these files reach a
-    container only through the supported settings, the same as values from the main file. Their
-    `env_file` and `label_file` entries get the check above, because the check runs after the merge.
-  - The error message of a failed load can show a part of such a file on the terminal of the user.
-    It does not go to a container.
+- **`include` and `extends`** can name a file, a `project_directory` or an `env_file` outside the
+  project directory. An `include` also reads the `.env` file of its project directory. Each of these
+  could bring values from another project into a container. compose-go reads them with its internal
+  loader, so a hook cannot see all final paths. Thus the tool reads the `include` and `extends`
+  entries of each file itself before compose-go loads them (`internal/project/references.go`), also in
+  nested files. Each path must be in the project directory after symlinks. The tool checks a relative
+  path against each directory that compose-go can use as its base. These settings cannot use
+  interpolation (`$`), so the check sees the same value as compose-go. Each of these files gets the
+  size limit, to a maximum of 256 files.
+- **`.env` files.** The `.env` file that compose-go finds itself must be in its directory after
+  symlinks. A `COMPOSE_FILE` in a `.env` file can name only files in the directory of that `.env` file.
+  Otherwise a cloned repository could choose the Compose file, and thus the directory, of another
+  project (D20). A file from `--env-file` or a variable from the shell is the choice of the user.
 - **Interpolation can use each variable of the calling shell,** for example `${AWS_SECRET_ACCESS_KEY}`
   in a `command`. Docker Compose has the same behavior, because the format needs it. Milestone 4 adds
   a warning for variable names that look like secrets.
-- **The size limit of 4 MiB applies only to the files from `-f` (or the default search) and to the
-  `.env` files.** compose-go reads the files of `include` and `extends` without our limit.
+- **The size limit of 4 MiB applies to each Compose file and `.env` file,** also to the files of
+  `include` and `extends`.
 - **Its messages can contain parts of the file.** We escape them (T13). Its warnings go through a
   logrus hook into the findings (D19).
 - **Its dependencies can be old.** We require newer versions in `go.mod` when `make vuln` finds a

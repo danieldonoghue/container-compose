@@ -272,6 +272,14 @@ func loadCompose(ctx context.Context, opts Options, loadOpts ...func(*loader.Opt
 	if err := checkFiles(o.EnvFiles); err != nil {
 		return nil, err
 	}
+	if len(opts.EnvFiles) == 0 {
+		// The .env file that compose-go finds itself can be a symlink that points out of the project.
+		for _, f := range o.EnvFiles {
+			if err := insideDir(filepath.Dir(f), f); err != nil {
+				return nil, Errorf("%s", quoteMsg(err.Error()))
+			}
+		}
+	}
 	// compose-go must not read env_file and label_file. The tool reads them itself after the path
 	// check (SECURITY.md §4a).
 	steps := []cli.ProjectOptionsFn{cli.WithDotEnv, cli.WithConfigFileEnv, composeFileFromDotEnv(opts), cli.WithDefaultConfigPath,
@@ -291,6 +299,13 @@ func loadCompose(ctx context.Context, opts Options, loadOpts ...func(*loader.Opt
 		return nil, Errorf("no Compose file found (tried %s in this directory and its parents)", strings.Join(cli.DefaultFileNames, ", "))
 	}
 	if err := checkFiles(o.ConfigPaths); err != nil {
+		return nil, err
+	}
+	wd, err := o.GetWorkingDir()
+	if err != nil {
+		return nil, Errorf("%s", quoteMsg(err.Error()))
+	}
+	if err := checkReferences(wd, o.ConfigPaths); err != nil {
 		return nil, err
 	}
 	tp, err := o.LoadProject(ctx)

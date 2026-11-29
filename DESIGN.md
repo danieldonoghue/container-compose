@@ -53,6 +53,7 @@ runtime has and does not have. [SECURITY.md](SECURITY.md) gives the security mod
 | D18 | `make vuln` runs `govulncheck` (`golang.org/x/vuln`, pinned to **v1.9.0**) with `go run`. It is not part of `make check` | The Go team makes it. It reports only vulnerabilities in code that we can call, also in the standard library. `go run` with a version checks the download against the checksum database and adds nothing to `go.mod`. The scan needs the network, so it stays out of `make check`. Milestone 6 runs it in CI |
 | D19 | `internal/project` imports `github.com/sirupsen/logrus` (the version that compose-go needs) only to catch the warnings of compose-go. They become findings. Our own logs use `log/slog` (D5) | compose-go writes warnings through the global logrus logger. Without the hook they would go to stderr without escapes (SECURITY.md T13), and not with the other findings. compose-go already brings the module, so the binary gets no new code |
 | D20 | External secrets (`secrets: {x: {external: true}}`) come from the macOS login keychain: a generic password with the service `container-compose <canonical project directory>` and the secret name (or `name:`) as the account. `container-compose secret set NAME` and `secret rm NAME` manage them; `/usr/bin/security` (a fixed path) asks for the value, so it is never in argv. The call is in `internal/runtime`, so rule 2 stays true | The keychain is the secret store of a Mac. The project directory scopes the names, like a Kubernetes namespace: a Compose file cannot choose its own directory, so a cloned file in another directory cannot read the secrets of other projects. The login keychain needs no extra password. Limit: each process of the user that runs `security` can read items that `security` made |
+| D21 | `internal/project` imports `go.yaml.in/yaml/v4` (**v4.0.0-rc.4**, the version that compose-go needs) to read the `include` and `extends` entries of each file before compose-go loads them | compose-go reads these files with its internal loader, and a hook cannot see all final paths (SECURITY.md §4a). Our own read sees all of them. compose-go already brings the module, so the binary gets no new code. The version is a release candidate because compose-go uses it |
 
 ## 3. Package layout
 
@@ -98,7 +99,8 @@ compose files + .env + environment
   `compose.yaml`, `compose.yml`, `docker-compose.yaml` and `docker-compose.yml` in the working directory
   (the default search of compose-go). `--project-directory`, `--env-file`, `--profile`,
   `-p/--project-name`, `COMPOSE_PROJECT_NAME`, `COMPOSE_PROFILES` and `COMPOSE_FILE` obey the Compose
-  specification through compose-go.
+  specification through compose-go. Exception: a `COMPOSE_FILE` from a `.env` file can name only files
+  in the directory of that `.env` file (SECURITY.md §4a).
 - compose-go gives a `types.Project`. Then `project.Normalise` makes our own `Model`. Each field of
   `types.ServiceConfig` goes into one of four groups. One table in the code holds the groups. A test
   makes sure that each new compose-go field goes into a group.

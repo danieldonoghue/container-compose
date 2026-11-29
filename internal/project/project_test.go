@@ -1106,3 +1106,63 @@ func TestComposeFileFromDotEnv(t *testing.T) {
 		t.Errorf("refused COMPOSE_FILE from the environment: %v", err)
 	}
 }
+
+func TestReferencesMustBeInTheProject(t *testing.T) {
+	outside := writeProject(t, "outside", map[string]string{
+		"compose.yaml": "services:\n  v:\n    image: alpine\n",
+		"creds":        "AWS_SECRET_ACCESS_KEY=x\n",
+		".env":         "X=1\n",
+	})
+	base := "services:\n  a:\n    image: alpine\n"
+	inc := "services:\n  i:\n    image: alpine\n"
+	// OUT is the absolute path of the outside directory, REL is the relative path to it.
+	for name, files := range map[string]map[string]string{
+		"include path":      {"compose.yaml": base + "include: [OUT/compose.yaml]\n"},
+		"include relative":  {"compose.yaml": base + "include: [REL/compose.yaml]\n"},
+		"include env_file":  {"compose.yaml": base + "include: [{path: inc.yaml, env_file: REL/creds}]\n", "inc.yaml": inc},
+		"include proj dir":  {"compose.yaml": base + "include: [{path: inc.yaml, project_directory: REL}]\n", "inc.yaml": inc},
+		"include variable":  {"compose.yaml": base + "include:\n  - ${HOME}/x.yaml\n"},
+		"nested include":    {"compose.yaml": base + "include: [sub/inc.yaml]\n", "sub/inc.yaml": "include: [OUT/compose.yaml]\n" + inc},
+		"extends file":      {"compose.yaml": "services:\n  a:\n    extends: {file: REL/compose.yaml, service: v}\n"},
+		"nested extends":    {"compose.yaml": "services:\n  a:\n    extends: {file: base.yaml, service: b}\n", "base.yaml": "services:\n  b:\n    extends: {file: OUT/compose.yaml, service: v}\n"},
+		"include in a list": {"compose.yaml": base + "include: [{path: [inc.yaml, OUT/compose.yaml]}]\n", "inc.yaml": inc},
+	} {
+		dir := writeProject(t, "p", nil)
+		rel, _ := filepath.Rel(dir, outside)
+		for f, c := range files {
+			os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755)
+			c = strings.ReplaceAll(strings.ReplaceAll(c, "OUT", outside), "REL", rel)
+			os.WriteFile(filepath.Join(dir, f), []byte(c), 0o644)
+		}
+		if _, err := load(t, Options{}); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if !strings.Contains(err.Error(), "outside the project") && !strings.Contains(err.Error(), "interpolation") {
+			t.Errorf("%s: wrong error: %v", name, err)
+		}
+	}
+
+	// A .env symlink that points out, also the .env of an included directory.
+	dir := writeProject(t, "p", map[string]string{"compose.yaml": base})
+	os.Symlink(outside+"/creds", filepath.Join(dir, ".env"))
+	if _, err := load(t, Options{}); err == nil {
+		t.Error(".env symlink: accepted")
+	}
+	dir = writeProject(t, "p", map[string]string{"compose.yaml": base + "include: [sub/compose.yaml]\n"})
+	os.Mkdir(filepath.Join(dir, "sub"), 0o755)
+	os.WriteFile(filepath.Join(dir, "sub", "compose.yaml"), []byte("services:\n  s:\n    image: alpine\n"), 0o644)
+	os.Symlink(outside+"/creds", filepath.Join(dir, "sub", ".env"))
+	if _, err := load(t, Options{}); err == nil {
+		t.Error("included .env symlink: accepted")
+	}
+
+	writeProject(t, "p", map[string]string{
+		"compose.yaml": base + "  b:\n    extends: {file: base.yaml, service: b}\n    command: !reset []\n" +
+			"include: [{path: inc.yaml, env_file: inc.env}]\n",
+		"inc.yaml":  "services:\n  i:\n    image: alpine:${TAG}\n",
+		"inc.env":   "TAG=3.20\n",
+		"base.yaml": "services:\n  b:\n    image: alpine\n    command: [x]\n",
+	})
+	if p, err := load(t, Options{}); err != nil || len(p.Services) != 3 {
+		t.Errorf("refused include and extends inside the project: %v", err)
+	}
+}
