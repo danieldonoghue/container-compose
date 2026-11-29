@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danieldonoghue/container-compose/internal/runtime"
 	"github.com/danieldonoghue/container-compose/internal/runtime/fake"
@@ -255,5 +256,38 @@ func TestEscape(t *testing.T) {
 func TestSafe(t *testing.T) {
 	if safe("ok-1") != "ok-1" || safe("a\x1b[31mb") != `"a\x1b[31mb"` {
 		t.Error("safe does not quote control characters")
+	}
+}
+
+// Each command must build its flag set and show its help. A clash of short options panics here.
+func TestEachCommandHelp(t *testing.T) {
+	root := NewRoot("container-compose", &bytes.Buffer{}, &bytes.Buffer{})
+	for _, c := range root.Commands() {
+		var out bytes.Buffer
+		r := NewRoot("container-compose", &out, &out)
+		r.SetArgs([]string{c.Name(), "--help"})
+		if err := r.Execute(); err != nil {
+			t.Errorf("%s --help: %v", c.Name(), err)
+		}
+	}
+}
+
+func TestGlobalOptionsBeforeCommand(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "other.yaml"), []byte("name: g\nservices: {a: {image: alpine}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fake.New()
+	deps := testDeps(t, rt, t.TempDir(), nil)
+	if _, _, err := run(t, deps, "-f", filepath.Join(dir, "other.yaml"), "up", "-d"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	root := newRoot("container-compose", &out, &out, deps)
+	root.SetArgs([]string{"-p", "g", "logs", "-f", "-n", "1"})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := root.ExecuteContext(ctx); err != nil {
+		t.Errorf("logs -f: %v", err)
 	}
 }

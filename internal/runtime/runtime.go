@@ -66,6 +66,11 @@ type ContainerSpec struct {
 	Ports    []Port
 }
 
+type LogOptions struct {
+	Follow bool
+	Tail   int // the last Tail lines; 0 or less means all
+}
+
 type MountType string
 
 const (
@@ -108,6 +113,9 @@ type Runtime interface {
 	// out. If the context is cancelled, the client sends SIGTERM to the process (APPLE_CONTAINER.md §2).
 	RunAttached(ctx context.Context, id string, out io.Writer) (exitCode int, err error)
 	Stop(ctx context.Context, id string, timeout time.Duration) error
+	// Logs writes the output of the container to out. The runtime gives stderr after stdout, not in
+	// time sequence (APPLE_CONTAINER.md §2). With Follow, it returns when ctx ends.
+	Logs(ctx context.Context, id string, opts LogOptions, out io.Writer) error
 	// Exec runs a command in a running container and gives its exit code. The output goes to out. A
 	// command that cannot start gives exit code 1 (APPLE_CONTAINER.md §2).
 	Exec(ctx context.Context, id string, argv []string, out io.Writer) (exitCode int, err error)

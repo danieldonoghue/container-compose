@@ -109,7 +109,10 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	root.SetErr(stderr)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 
-	pf := root.PersistentFlags()
+	// Global options go before the command, as in Docker Compose (`-f x.yaml logs -f`). Thus a command
+	// can use the same short option for its own meaning.
+	root.TraverseChildren = true
+	pf := root.Flags()
 	pf.StringArrayVarP(&opts.Files, "file", "f", nil, "Compose file (repeatable)")
 	pf.StringVarP(&opts.ProjectName, "project-name", "p", "", "Project name")
 	pf.StringVar(&opts.ProjectDirectory, "project-directory", "", "Project directory (default: directory of the first Compose file)")
@@ -121,12 +124,11 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
 	e := &env{opts: opts, deps: deps}
-	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd())
+	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd())
 	for _, c := range []struct{ use, short string }{
 		{"start [SERVICE...]", "Start existing containers"},
 		{"stop [SERVICE...]", "Stop running containers"},
 		{"restart [SERVICE...]", "Restart containers"},
-		{"logs [SERVICE...]", "Show container output"},
 		{"exec SERVICE COMMAND [ARG...]", "Run a command in a running service container"},
 		{"build [SERVICE...]", "Build service images"},
 		{"pull [SERVICE...]", "Pull service images"},
@@ -310,6 +312,49 @@ func (e *env) downCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&do.Volumes, "volumes", "v", false, "Also remove the named volumes of the project (never external volumes)")
 	return cmd
+}
+
+func (e *env) logsCmd() *cobra.Command {
+	lo := orchestrate.LogsOptions{}
+	var noColor bool
+	cmd := &cobra.Command{
+		Use:   "logs [SERVICE...]",
+		Short: "Show the output of the containers of the project",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := e.check(); err != nil {
+				return err
+			}
+			if lo.Tail < 0 {
+				return usageError{fmt.Errorf("-n must be 0 or more")}
+			}
+			name, err := e.projectName(cmd.Context())
+			if err != nil {
+				return err
+			}
+			o, err := e.orchestrator(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			lo.Services = args
+			lo.Color = !noColor && isTerminal(cmd.OutOrStdout())
+			return o.Logs(cmd.Context(), name, lo, cmd.OutOrStdout())
+		},
+	}
+	f := cmd.Flags()
+	f.BoolVarP(&lo.Follow, "follow", "f", false, "Follow the output until Ctrl-C")
+	f.IntVarP(&lo.Tail, "tail", "n", 0, "Show only the last N lines of each container (0: all)")
+	f.BoolVar(&noColor, "no-color", false, "Do not color the service names")
+	return cmd
+}
+
+// isTerminal: a character device, for example a terminal. A pipe or a file gives false.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // configCmd shows the model and all findings. It gives exit code 2 if a finding stops `up`, so it can

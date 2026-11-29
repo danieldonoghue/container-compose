@@ -81,6 +81,8 @@ func TestArgvGolden(t *testing.T) {
 	checkGolden(t, "list-running", ListArgs(false))
 	checkGolden(t, "inspect", must(InspectArgs("p-s-1")))
 	checkGolden(t, "start", must(StartArgs("p-s-1")))
+	checkGolden(t, "logs-follow", must(LogsArgs("p-s-1", LogOptions{Follow: true, Tail: 20})))
+	checkGolden(t, "logs", must(LogsArgs("p-s-1", LogOptions{})))
 	checkGolden(t, "start-attached", must(StartAttachedArgs("p-s-1")))
 	checkGolden(t, "exec", must(ExecArgs("p-s-1", []string{"/bin/sh", "-c", "pg_isready -U postgres || exit 1"})))
 	checkGolden(t, "stop", must(StopArgs("p-s-1", 1500*time.Millisecond)))

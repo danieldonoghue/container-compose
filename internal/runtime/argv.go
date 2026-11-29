@@ -130,6 +130,20 @@ func ExecArgs(id string, argv []string) ([]string, error) {
 	return append([]string{"exec", id}, argv...), nil
 }
 
+func LogsArgs(id string, opts LogOptions) ([]string, error) {
+	if err := validate.ContainerName(id); err != nil {
+		return nil, err
+	}
+	args := []string{"logs"}
+	if opts.Follow {
+		args = append(args, "--follow")
+	}
+	if opts.Tail > 0 {
+		args = append(args, "-n", strconv.Itoa(opts.Tail))
+	}
+	return append(args, id), nil
+}
+
 func StopArgs(id string, timeout time.Duration) ([]string, error) {
 	if err := validate.ContainerName(id); err != nil {
 		return nil, err

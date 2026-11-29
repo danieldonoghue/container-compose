@@ -198,6 +198,22 @@ func (a *Apple) Exec(ctx context.Context, id string, argv []string, out io.Write
 	return a.runStreaming(ctx, args, out, "exec")
 }
 
+// Logs has no call time limit, because -f runs until the user stops it.
+func (a *Apple) Logs(ctx context.Context, id string, opts LogOptions, out io.Writer) error {
+	args, err := LogsArgs(id, opts)
+	if err != nil {
+		return err
+	}
+	code, err := a.runStreaming(ctx, args, out, "logs")
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return &RunError{Verb: "logs", ExitCode: code, Err: fmt.Errorf("exit code %d", code)}
+	}
+	return nil
+}
+
 func (a *Apple) Stop(ctx context.Context, id string, timeout time.Duration) error {
 	args, err := StopArgs(id, timeout)
 	if err != nil {

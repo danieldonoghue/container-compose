@@ -29,6 +29,7 @@ type Runtime struct {
 	exits      map[string]attachedResult
 	images     map[string]fakeImage
 	execs      map[string][]attachedResult
+	logs       map[string]string
 	now        time.Time
 }
 
@@ -55,6 +56,7 @@ func New() *Runtime {
 		exits:    map[string]attachedResult{},
 		images:   map[string]fakeImage{},
 		execs:    map[string][]attachedResult{},
+		logs:     map[string]string{},
 		now:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 }
@@ -301,6 +303,43 @@ func (f *Runtime) Exec(ctx context.Context, id string, argv []string, out io.Wri
 	f.mu.Unlock()
 	io.WriteString(out, r.output)
 	return r.code, ctx.Err()
+}
+
+// SetLogs sets the log output of a container.
+func (f *Runtime) SetLogs(id, output string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logs[id] = output
+}
+
+// Logs writes the log output. With Follow, it then waits until ctx ends, as the runtime does.
+func (f *Runtime) Logs(ctx context.Context, id string, opts runtime.LogOptions, out io.Writer) error {
+	f.mu.Lock()
+	if err := f.record("logs", id); err != nil {
+		f.mu.Unlock()
+		return err
+	}
+	if _, ok := f.containers[id]; !ok {
+		f.mu.Unlock()
+		return notFound("container", id)
+	}
+	text := f.logs[id]
+	f.mu.Unlock()
+	if opts.Tail > 0 {
+		lines := strings.SplitAfter(text, "\n")
+		if lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		if len(lines) > opts.Tail {
+			lines = lines[len(lines)-opts.Tail:]
+		}
+		text = strings.Join(lines, "")
+	}
+	io.WriteString(out, text)
+	if opts.Follow {
+		<-ctx.Done()
+	}
+	return nil
 }
 
 func (f *Runtime) Stop(ctx context.Context, id string, timeout time.Duration) error {

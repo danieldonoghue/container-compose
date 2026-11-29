@@ -687,3 +687,75 @@ func TestHealthCheckFromImage(t *testing.T) {
 		t.Error("an image without a check was accepted")
 	}
 }
+
+func TestLogs(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, testProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rt.SetLogs("web-app-1", "one\ntwo\nthree")
+	rt.SetLogs("web-db-1", "ready\n")
+	var out strings.Builder
+	if err := o.Logs(ctx, "web", LogsOptions{}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "app | one\napp | two\napp | three\ndb  | ready\n"
+	if out.String() != want {
+		t.Errorf("got:\n%q\nwant:\n%q", out.String(), want)
+	}
+	out.Reset()
+	_ = o.Logs(ctx, "web", LogsOptions{Services: []string{"app"}, Tail: 1}, &out)
+	if out.String() != "app | three\n" {
+		t.Errorf("tail: %q", out.String())
+	}
+	out.Reset()
+	_ = o.Logs(ctx, "web", LogsOptions{Services: []string{"db"}, Color: true}, &out)
+	if !strings.HasPrefix(out.String(), "\x1b[") || !strings.HasSuffix(out.String(), "ready\n") {
+		t.Errorf("color: %q", out.String())
+	}
+	// -f runs until the context ends.
+	fctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	var fout syncBuilder
+	if err := o.Logs(fctx, "web", LogsOptions{Follow: true}, &fout); err != nil {
+		t.Errorf("follow: %v", err)
+	}
+	if !strings.Contains(fout.String(), "db  | ready") || !strings.Contains(fout.String(), "app | three") {
+		t.Errorf("follow output %q", fout.String())
+	}
+	if err := o.Logs(ctx, "nothere", LogsOptions{}, &out); err == nil {
+		t.Error("no error for a project without containers")
+	}
+}
+
+type syncBuilder struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuilder) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuilder) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestPrefixWriterLongLine(t *testing.T) {
+	var out strings.Builder
+	var mu sync.Mutex
+	w := &prefixWriter{out: &out, mu: &mu, prefix: []byte("p | ")}
+	w.Write([]byte(strings.Repeat("x", maxLine+10)))
+	w.Write([]byte("\nnext"))
+	w.Flush()
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 3 || lines[2] != "p | next" || len(lines[0]) != len("p | ")+maxLine {
+		t.Errorf("got %d lines: %q", len(lines), lines[len(lines)-1])
+	}
+}

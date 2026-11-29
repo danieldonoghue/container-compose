@@ -1,0 +1,144 @@
+package orchestrate
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"sync"
+
+	"github.com/danieldonoghue/container-compose/internal/runtime"
+)
+
+type LogsOptions struct {
+	Services []string // empty: all services
+	Follow   bool
+	Tail     int
+	Color    bool // color the prefix; the lines of the container stay as they are (SECURITY.md T13)
+}
+
+var prefixColors = []string{"36", "33", "32", "35", "34", "91", "92", "93", "94", "95", "96"}
+
+// Logs writes the lines of each container of the project with the service name in front. Without
+// Follow, the containers come one after another, sorted by name. With Follow, all at the same time,
+// until ctx ends.
+func (o *Orchestrator) Logs(ctx context.Context, proj string, opts LogsOptions, out io.Writer) error {
+	cs, err := o.RT.ListContainers(ctx, true)
+	if err != nil {
+		return err
+	}
+	var owned []runtime.Container
+	for _, c := range cs {
+		svc := c.Labels[LabelService]
+		if ownsContainer(c, proj) && (len(opts.Services) == 0 || contains(opts.Services, svc)) {
+			owned = append(owned, c)
+		}
+	}
+	if len(owned) == 0 {
+		return fmt.Errorf("project %s has no containers", strconv.Quote(proj))
+	}
+	sort.Slice(owned, func(i, j int) bool { return owned[i].ID < owned[j].ID })
+	width := 0
+	for _, c := range owned {
+		width = max(width, len(c.Labels[LabelService]))
+	}
+
+	var mu sync.Mutex // one line at a time
+	writer := func(i int, svc string) *prefixWriter {
+		prefix := fmt.Sprintf("%-*s | ", width, svc)
+		if opts.Color {
+			prefix = "\x1b[" + prefixColors[i%len(prefixColors)] + "m" + prefix + "\x1b[0m"
+		}
+		return &prefixWriter{out: out, mu: &mu, prefix: []byte(prefix)}
+	}
+	ro := runtime.LogOptions{Follow: opts.Follow, Tail: opts.Tail}
+	if !opts.Follow {
+		var errs []error
+		for i, c := range owned {
+			w := writer(i, c.Labels[LabelService])
+			errs = append(errs, o.RT.Logs(ctx, c.ID, ro, w), w.Flush())
+		}
+		return errors.Join(errs...)
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, len(owned))
+	for i, c := range owned {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := writer(i, c.Labels[LabelService])
+			errs[i] = errors.Join(o.RT.Logs(ctx, c.ID, ro, w), w.Flush())
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil // Ctrl-C ends -f normally
+	}
+	return errors.Join(errs...)
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// prefixWriter writes each complete line with the prefix. It keeps a partial line until its end.
+type prefixWriter struct {
+	out    io.Writer
+	mu     *sync.Mutex
+	prefix []byte
+	buf    []byte
+}
+
+const maxLine = 64 << 10 // a longer line without a newline is written in parts
+
+func (w *prefixWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			if len(w.buf) < maxLine {
+				return len(p), nil
+			}
+			i = maxLine - 1
+		}
+		if err := w.emit(w.buf[:i+1]); err != nil {
+			return 0, err
+		}
+		w.buf = w.buf[i+1:]
+	}
+}
+
+func (w *prefixWriter) emit(line []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, err := w.out.Write(w.prefix); err != nil {
+		return err
+	}
+	if _, err := w.out.Write(line); err != nil {
+		return err
+	}
+	// line is part of buf, so an append to it could change the next bytes.
+	if line[len(line)-1] != '\n' {
+		_, err := w.out.Write([]byte{'\n'})
+		return err
+	}
+	return nil
+}
+
+// Flush writes a last line without a newline.
+func (w *prefixWriter) Flush() error {
+	if len(w.buf) == 0 {
+		return nil
+	}
+	err := w.emit(w.buf)
+	w.buf = nil
+	return err
+}
