@@ -761,6 +761,13 @@ func checkServiceFiles(projectDir string, s types.ServiceConfig) error {
 		paths = append(paths, f.Path)
 	}
 	paths = append(paths, s.LabelFiles...)
+	// compose-go also reads the files of pre_start hooks, before the finding for pre_start stops up.
+	for _, h := range s.PreStart {
+		for _, f := range h.EnvFiles {
+			paths = append(paths, f.Path)
+		}
+		paths = append(paths, h.LabelFiles...)
+	}
 	for _, p := range paths {
 		if err := insideDir(projectDir, p); err != nil {
 			return Errorf("service %s: %v", strconv.Quote(s.Name), err)

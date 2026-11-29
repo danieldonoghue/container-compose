@@ -100,7 +100,9 @@ stay:
 - **`env_file` and `label_file`** can name a file outside the project directory, for example
   `../../.aws/credentials`, or a symlink in a cloned repository that points out. The tool tells
   compose-go not to read these files. It refuses each path that is not in the project directory after
-  symlinks are resolved. The tool reads the files itself, after this check.
+  symlinks are resolved. The tool reads the files itself, after this check. The same check applies to
+  the `env_file` and `label_file` of `pre_start` hooks, because compose-go reads them before the
+  finding for `pre_start` stops `up`.
 - **`secrets` and `configs` with `file:`** get the same rule: the file must be in the project directory
   after symlinks. Values from `environment:` or `content:` go to files in the project state directory.
   Their names are an HMAC of the value with a random key of the project (`hmac-key`, mode 0600), so a

@@ -1331,3 +1331,14 @@ func TestReferencesMultiDocumentAndJobs(t *testing.T) {
 		}
 	}
 }
+
+// compose-go reads env_file and label_file of pre_start hooks (fourth review, F1).
+func TestPreStartFilesMustBeInTheProject(t *testing.T) {
+	outside := writeProject(t, "outside", map[string]string{"o.env": "LEAK=x\n"})
+	for _, key := range []string{"env_file", "label_file"} {
+		writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    pre_start:\n      - command: [\"true\"]\n        " + key + ": " + outside + "/o.env\n"})
+		if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "outside the project") {
+			t.Errorf("%s: got %v", key, err)
+		}
+	}
+}
