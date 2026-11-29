@@ -27,7 +27,7 @@ type peer struct {
 
 // renderHosts gives the same content for the same input. Each value is a validated type or name, so no
 // value can add a line (SECURITY.md T3).
-func renderHosts(self project.Service, selfContainer string, peers []peer) []byte {
+func renderHosts(self project.Service, selfContainer string, peers []peer, gateway netip.Addr) []byte {
 	var b strings.Builder
 	b.WriteString("127.0.0.1\tlocalhost\n")
 	b.WriteString("::1\tlocalhost ip6-localhost ip6-loopback\n")
@@ -38,7 +38,19 @@ func renderHosts(self project.Service, selfContainer string, peers []peer) []byt
 		fmt.Fprintf(&b, "%s\t%s\n", p.ip, strings.Join(names, " "))
 	}
 	for _, e := range self.ExtraHosts {
-		fmt.Fprintf(&b, "%s\t%s\n", e.IP, strings.Join(e.Hosts, " "))
+		ip := e.IP
+		if e.Gateway {
+			if !gateway.IsValid() {
+				continue
+			}
+			ip = gateway
+		}
+		fmt.Fprintf(&b, "%s\t%s\n", ip, strings.Join(e.Hosts, " "))
+	}
+	// The Mac, as in Docker. Only services that listen on the gateway address are reachable
+	// (APPLE_CONTAINER.md §4).
+	if gateway.IsValid() {
+		fmt.Fprintf(&b, "%s\thost.docker.internal host.containers.internal\n", gateway)
 	}
 	return []byte(b.String())
 }
@@ -100,5 +112,17 @@ func (o *Orchestrator) hostsFile(ctx context.Context, want container, all map[st
 			break
 		}
 	}
-	return o.Hosts.WriteHostsFile(renderHosts(want.svc, want.spec.Name, peers))
+	var gateway netip.Addr
+	if len(want.spec.Networks) > 0 {
+		nets, err := o.RT.ListNetworks(ctx)
+		if err != nil {
+			return "", "", err
+		}
+		for _, n := range nets {
+			if n.ID == want.spec.Networks[0] {
+				gateway = n.Gateway
+			}
+		}
+	}
+	return o.Hosts.WriteHostsFile(renderHosts(want.svc, want.spec.Name, peers, gateway))
 }

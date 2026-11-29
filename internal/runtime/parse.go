@@ -43,7 +43,8 @@ type jsonNetwork struct {
 		Labels map[string]string `json:"labels"`
 	} `json:"configuration"`
 	Status struct {
-		IPv4Subnet string `json:"ipv4Subnet"`
+		IPv4Subnet  string `json:"ipv4Subnet"`
+		IPv4Gateway string `json:"ipv4Gateway"`
 	} `json:"status"`
 }
 
@@ -133,6 +134,13 @@ func ParseNetworks(data []byte) ([]Network, error) {
 				return nil, fmt.Errorf("network %s: invalid subnet %s", strconv.Quote(r.ID), strconv.Quote(r.Status.IPv4Subnet))
 			}
 			n.Subnet = pfx
+		}
+		if r.Status.IPv4Gateway != "" {
+			gw, err := validate.IP(r.Status.IPv4Gateway)
+			if err != nil || !gw.Is4() {
+				return nil, fmt.Errorf("network %s: invalid gateway %s", strconv.Quote(r.ID), strconv.Quote(r.Status.IPv4Gateway))
+			}
+			n.Gateway = gw
 		}
 		out = append(out, n)
 	}

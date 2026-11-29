@@ -85,8 +85,10 @@ type Service struct {
 
 // HostEntry is one validated line of a hosts file (SECURITY.md T3).
 type HostEntry struct {
-	IP    netip.Addr `json:"ip"`
+	IP    netip.Addr `json:"ip,omitzero"`
 	Hosts []string   `json:"hosts"`
+	// Gateway is true for host-gateway: the address of the Mac on the first network of the container.
+	Gateway bool `json:"host_gateway,omitempty"`
 }
 
 // A Port without HostIP binds to 127.0.0.1 (D9). The runtime cannot choose a host port.
@@ -717,13 +719,14 @@ func normalisePort(sp types.ServicePortConfig) (Port, string) {
 // extraHosts validates each name and address separately, so no value can add a line (SECURITY.md T3).
 func extraHosts(h types.HostsList, find func(Severity, string, string)) ([]HostEntry, error) {
 	byIP := map[netip.Addr][]string{}
+	var gateway []string
 	for _, host := range sortedKeys(h) {
 		if err := validate.Hostname(host); err != nil {
 			return nil, err
 		}
 		for _, ipText := range h[host] {
 			if ipText == "host-gateway" {
-				find(Failure, "extra_hosts", fmt.Sprintf("%s: host-gateway is not supported", strconv.Quote(host)))
+				gateway = append(gateway, host)
 				continue
 			}
 			ip, err := validate.IP(ipText)
@@ -739,6 +742,9 @@ func extraHosts(h types.HostsList, find func(Severity, string, string)) ([]HostE
 		out = append(out, HostEntry{IP: ip, Hosts: hosts})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].IP.Less(out[j].IP) })
+	if len(gateway) > 0 {
+		out = append(out, HostEntry{Hosts: gateway, Gateway: true})
+	}
 	return out, nil
 }
 

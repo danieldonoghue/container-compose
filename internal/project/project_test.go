@@ -742,7 +742,7 @@ func TestExtraHostsAndAliases(t *testing.T) {
 services:
   a:
     image: alpine
-    extra_hosts: ["db.local=10.0.0.5", "api.local:10.0.0.5", "v6.local=::1"]
+    extra_hosts: ["db.local=10.0.0.5", "api.local:10.0.0.5", "v6.local=::1", "mac.local=host-gateway"]
     networks:
       default: {aliases: [api, api.internal]}
 `})
@@ -752,7 +752,7 @@ services:
 	}
 	a, _ := p.Service("a")
 	want := []HostEntry{{IP: netip.MustParseAddr("10.0.0.5"), Hosts: []string{"api.local", "db.local"}},
-		{IP: netip.MustParseAddr("::1"), Hosts: []string{"v6.local"}}}
+		{IP: netip.MustParseAddr("::1"), Hosts: []string{"v6.local"}}, {Hosts: []string{"mac.local"}, Gateway: true}}
 	if !reflect.DeepEqual(a.ExtraHosts, want) {
 		t.Errorf("extra_hosts %+v", a.ExtraHosts)
 	}
@@ -767,7 +767,6 @@ func TestHostsInjection(t *testing.T) {
 		"space in host":   `services: {a: {image: alpine, extra_hosts: ["a b=10.0.0.1"]}}`,
 		"bad ip":          `services: {a: {image: alpine, extra_hosts: ["a=10.0.0.1 github.com"]}}`,
 		"zone":            `services: {a: {image: alpine, extra_hosts: ["a=fe80::1%en0"]}}`,
-		"host-gateway":    `services: {a: {image: alpine, extra_hosts: ["host=host-gateway"]}}`,
 		"bad alias":       `services: {a: {image: alpine, networks: {default: {aliases: ["a\nb"]}}}}`,
 	} {
 		writeProject(t, "p", map[string]string{"compose.yaml": content})

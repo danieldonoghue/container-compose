@@ -213,7 +213,10 @@ By default, it has no name resolution (APPLE_CONTAINER.md §4). Thus the tool ha
    - the `localhost` lines;
    - the container name and the service name of the container itself, with the address `127.0.1.1`;
    - one line for each dependency that runs: `<ip> <service> <container-name> <aliases>`;
-   - the validated `extra_hosts`.
+   - the validated `extra_hosts` (`host-gateway` is the gateway address of the first network);
+   - `host.docker.internal` and `host.containers.internal` with the gateway address of the first network
+     of the container. This is the Mac. Only a service on the Mac that listens on that address (or on
+     all addresses) is reachable, not one on 127.0.0.1 only (APPLE_CONTAINER.md §4).
 
    A dependency that does not run (for example a completed one-shot service) has no line. The content
    is the same for the same input, so its hash is the same.

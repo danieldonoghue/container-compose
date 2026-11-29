@@ -610,7 +610,8 @@ func TestHostsFiles(t *testing.T) {
 	want := "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n127.0.1.1\thn-app-1 app\n" +
 		ipOf(t, rt, "hn-api-1") + "\tapi hn-api-1 backend\n" +
 		ipOf(t, rt, "hn-db-1") + "\tdb hn-db-1\n" +
-		"10.9.9.9\text.local\n"
+		"10.9.9.9\text.local\n" +
+		gatewayOf(t, rt, "hn_default") + "\thost.docker.internal host.containers.internal\n"
 	if app != want {
 		t.Errorf("app hosts:\n%s\nwant:\n%s", app, want)
 	}
@@ -985,4 +986,16 @@ func TestFailureShowsLastLogLines(t *testing.T) {
 	if il, id := slices.Index(calls, "logs hp-db-1"), slices.Index(calls, "delete hp-db-1"); il < 0 || id < il {
 		t.Errorf("sequence %q", calls)
 	}
+}
+
+func gatewayOf(t *testing.T, rt *fake.Runtime, network string) string {
+	t.Helper()
+	ns, _ := rt.ListNetworks(context.Background())
+	for _, n := range ns {
+		if n.ID == network {
+			return n.Gateway.String()
+		}
+	}
+	t.Fatalf("no network %s", network)
+	return ""
 }

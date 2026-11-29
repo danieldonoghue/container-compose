@@ -45,9 +45,10 @@ type Port struct {
 }
 
 type Network struct {
-	ID     string
-	Labels map[string]string
-	Subnet netip.Prefix
+	ID      string
+	Labels  map[string]string
+	Subnet  netip.Prefix
+	Gateway netip.Addr // the address of the Mac on this network (APPLE_CONTAINER.md §4)
 }
 
 type ContainerSpec struct {

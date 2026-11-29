@@ -84,7 +84,8 @@ func TestParseNetworks(t *testing.T) {
 		probe.Labels["dev.container-compose.network"] != "net" || probe.Subnet != netip.MustParsePrefix("192.168.65.0/24") {
 		t.Errorf("user network %+v", probe)
 	}
-	if def.ID != "default" || def.Labels["com.apple.container.resource.role"] != "builtin" || def.Subnet != netip.MustParsePrefix("192.168.64.0/24") {
+	if def.ID != "default" || def.Labels["com.apple.container.resource.role"] != "builtin" || def.Subnet != netip.MustParsePrefix("192.168.64.0/24") ||
+		def.Gateway != netip.MustParseAddr("192.168.64.1") {
 		t.Errorf("default network %+v", def)
 	}
 }

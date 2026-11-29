@@ -49,7 +49,7 @@ func New() *Runtime {
 		containers: map[string]*entry{},
 		networks: map[string]runtime.Network{
 			"default": {ID: "default", Labels: map[string]string{"com.apple.container.resource.role": "builtin"},
-				Subnet: netip.MustParsePrefix("192.168.64.0/24")},
+				Subnet: netip.MustParsePrefix("192.168.64.0/24"), Gateway: netip.MustParseAddr("192.168.64.1")},
 		},
 		volumes:  map[string]runtime.Volume{},
 		nextIP:   2,
@@ -413,8 +413,9 @@ func (f *Runtime) CreateNetwork(ctx context.Context, spec runtime.NetworkSpec) e
 	if _, ok := f.networks[spec.Name]; ok {
 		return fmt.Errorf("network %s already exists", spec.Name)
 	}
+	third := byte(65 + len(f.networks))
 	f.networks[spec.Name] = runtime.Network{ID: spec.Name, Labels: maps.Clone(spec.Labels),
-		Subnet: netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 168, byte(65 + len(f.networks)), 0}), 24)}
+		Subnet: netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 168, third, 0}), 24), Gateway: netip.AddrFrom4([4]byte{192, 168, third, 1})}
 	return nil
 }
 
