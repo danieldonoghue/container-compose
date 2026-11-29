@@ -138,11 +138,8 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
 	e := &env{opts: opts, deps: deps}
-	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd())
+	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd(), e.startCmd(), e.stopCmd(), e.restartCmd())
 	for _, c := range []struct{ use, short string }{
-		{"start [SERVICE...]", "Start existing containers"},
-		{"stop [SERVICE...]", "Stop running containers"},
-		{"restart [SERVICE...]", "Restart containers"},
 		{"build [SERVICE...]", "Build service images"},
 	} {
 		root.AddCommand(&cobra.Command{
@@ -253,27 +250,11 @@ func (e *env) upCmd() *cobra.Command {
 				}
 				return pl.Write(cmd.OutOrStdout(), func(s string) string { return orchestrate.ContainerNameFor(p, s) })
 			}
-			// Examine the state root at each up (SECURITY.md §3). No files are written yet.
-			sr, err := state.Open(e.deps.StateDir)
+			o, _, closeState, err := e.upOrchestrator(cmd, p)
 			if err != nil {
 				return err
 			}
-			defer sr.Close()
-			d, err := sr.Project(p.Dir, p.Name)
-			if err != nil {
-				return err
-			}
-			defer d.Close()
-			o, err := e.orchestrator(cmd.ErrOrStderr())
-			if err != nil {
-				return err
-			}
-			o.Env = d
-			o.Hosts = d
-			o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
-				return imagehealth.Lookup(ctx, o.RT, d, image)
-			}
-			o.PruneImageChecks = func(ctx context.Context) error { return imagehealth.Prune(ctx, o.RT, d) }
+			defer closeState()
 			uo.Services = args
 			return o.Up(cmd.Context(), p, uo)
 		},
@@ -284,6 +265,33 @@ func (e *env) upCmd() *cobra.Command {
 	f.IntVar(&uo.Parallel, "parallel", orchestrate.DefaultParallel, "Maximum number of services that start at the same time")
 	f.DurationVar(&uo.WaitTimeout, "wait-timeout", orchestrate.DefaultWaitTimeout, "Time limit for a one-shot service to complete")
 	return cmd
+}
+
+// upOrchestrator opens the state directory of the project (SECURITY.md §3) and gives an orchestrator
+// for up and start.
+func (e *env) upOrchestrator(cmd *cobra.Command, p *project.Project) (*orchestrate.Orchestrator, *state.Dir, func(), error) {
+	sr, err := state.Open(e.deps.StateDir)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	d, err := sr.Project(p.Dir, p.Name)
+	if err != nil {
+		sr.Close()
+		return nil, nil, nil, err
+	}
+	closeAll := func() { d.Close(); sr.Close() }
+	o, err := e.orchestrator(cmd.ErrOrStderr())
+	if err != nil {
+		closeAll()
+		return nil, nil, nil, err
+	}
+	o.Env = d
+	o.Hosts = d
+	o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
+		return imagehealth.Lookup(ctx, o.RT, d, image)
+	}
+	o.PruneImageChecks = func(ctx context.Context) error { return imagehealth.Prune(ctx, o.RT, d) }
+	return o, d, closeAll, nil
 }
 
 func (e *env) downCmd() *cobra.Command {
@@ -307,6 +315,7 @@ func (e *env) downCmd() *cobra.Command {
 			// With a Compose file, down knows the state directory and removes the hosts files. With
 			// only -p, they stay; the next up of the project removes them.
 			if p, err := project.Load(cmd.Context(), e.projectOptions()); err == nil && p.Name == name {
+				do.Order = stopOrder(p)
 				sr, err := state.Open(e.deps.StateDir)
 				if err != nil {
 					return err
@@ -421,6 +430,98 @@ func (e *env) projectAndName(ctx context.Context) (*project.Project, string, err
 		return p, name, nil
 	}
 	return nil, name, nil
+}
+
+// stopOrder gives the services with the dependents first: the reverse of the up sequence.
+func stopOrder(p *project.Project) []string {
+	pl, err := plan.Build(p, nil)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for i := len(pl.Steps) - 1; i >= 0; i-- {
+		out = append(out, pl.Steps[i].Service)
+	}
+	return out
+}
+
+func (e *env) stopCmd() *cobra.Command {
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use:   "stop [SERVICE...]",
+		Short: "Stop the running containers, the dependents first",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return e.stop(cmd, args, timeout)
+		},
+	}
+	cmd.Flags().DurationVarP(&timeout, "timeout", "t", orchestrate.DefaultStopTimeout, "Time to wait before the runtime kills the process")
+	return cmd
+}
+
+func (e *env) stop(cmd *cobra.Command, args []string, timeout time.Duration) error {
+	if err := e.check(); err != nil {
+		return err
+	}
+	if timeout < 0 || timeout > time.Hour {
+		return usageError{fmt.Errorf("--timeout must be from 0 to 1h")}
+	}
+	p, name, err := e.projectAndName(cmd.Context())
+	if err != nil {
+		return err
+	}
+	var order []string
+	if p != nil {
+		order = stopOrder(p)
+	}
+	o, err := e.orchestrator(cmd.ErrOrStderr())
+	if err != nil {
+		return err
+	}
+	return o.Stop(cmd.Context(), name, args, order, timeout)
+}
+
+func (e *env) startCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "start [SERVICE...]",
+		Short: "Start the existing containers in dependency sequence",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return e.start(cmd, args)
+		},
+	}
+}
+
+// start uses the up executor in OnlyExisting mode: dependencies, health checks and stale hosts files
+// work the same as in up.
+func (e *env) start(cmd *cobra.Command, args []string) error {
+	if err := e.check(); err != nil {
+		return err
+	}
+	p, err := e.load(cmd.Context(), cmd.ErrOrStderr())
+	if err != nil {
+		return err
+	}
+	o, _, closeState, err := e.upOrchestrator(cmd, p)
+	if err != nil {
+		return err
+	}
+	defer closeState()
+	return o.Up(cmd.Context(), p, orchestrate.UpOptions{Services: args, OnlyExisting: true})
+}
+
+func (e *env) restartCmd() *cobra.Command {
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use:   "restart [SERVICE...]",
+		Short: "Stop and start the containers in dependency sequence",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := e.stop(cmd, args, timeout); err != nil {
+				return err
+			}
+			return e.start(cmd, args)
+		},
+	}
+	cmd.Flags().DurationVarP(&timeout, "timeout", "t", orchestrate.DefaultStopTimeout, "Time to wait before the runtime kills the process")
+	return cmd
 }
 
 func (e *env) pullCmd() *cobra.Command {

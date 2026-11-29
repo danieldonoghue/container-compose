@@ -783,3 +783,114 @@ func TestPull(t *testing.T) {
 		t.Error("accepted an unknown service")
 	}
 }
+
+func TestStopAndDownSequence(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, shop(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	order := []string{"app", "migrate", "other", "db"} // dependents first
+	before := len(rt.Calls())
+	if err := o.Stop(ctx, "shop", nil, order, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	got := mutating(rt.Calls()[before:])
+	// migrate is a completed one-shot service, so it does not run.
+	if want := []string{"stop shop-app-1", "stop shop-other-1", "stop shop-db-1"}; !slices.Equal(got, want) {
+		t.Errorf("stop sequence %q, want %q", got, want)
+	}
+	before = len(rt.Calls())
+	if err := o.Down(ctx, "shop", DownOptions{Order: order}); err != nil {
+		t.Fatal(err)
+	}
+	var deletes []string
+	for _, c := range rt.Calls()[before:] {
+		if strings.HasPrefix(c, "delete ") {
+			deletes = append(deletes, c)
+		}
+	}
+	if want := []string{"delete shop-app-1", "delete shop-migrate-1", "delete shop-other-1", "delete shop-db-1"}; !slices.Equal(deletes, want) {
+		t.Errorf("down sequence %q, want %q", deletes, want)
+	}
+}
+
+func TestStartOnlyExisting(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, out := newOrch(rt)
+	if err := o.Up(ctx, testProject(), UpOptions{OnlyExisting: true}); err == nil || !strings.Contains(err.Error(), "use up") {
+		t.Fatalf("start without containers: %v", err)
+	}
+	if err := o.Up(ctx, testProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = o.Stop(ctx, "web", nil, nil, time.Second)
+	p := testProject()
+	p.Services[0].Command = []string{"changed"}
+	out.Reset()
+	before := len(rt.Calls())
+	if err := o.Up(ctx, p, UpOptions{OnlyExisting: true}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()[before:]
+	if slices.Contains(calls, "create web-app-1") || !slices.Contains(calls, "start web-app-1") {
+		t.Errorf("start applied the changed configuration: %q", calls)
+	}
+	if !strings.Contains(out.String(), "run up to apply it") {
+		t.Errorf("output %q", out.String())
+	}
+}
+
+// After a restart of a dependency, start makes the stale dependent again (DESIGN.md §8).
+func TestStartMakesStaleDependentsAgain(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	o.Hosts = dirHosts{t.TempDir()}
+	if err := o.Up(ctx, hostsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	order := []string{"app", "other", "api", "db"}
+	if err := o.Stop(ctx, "hn", nil, order, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	before := len(rt.Calls())
+	if err := o.Up(ctx, hostsProject(), UpOptions{OnlyExisting: true}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()[before:]
+	if !slices.Contains(calls, "create hn-app-1") || !slices.Contains(calls, "create hn-api-1") {
+		t.Errorf("stale dependents were not made again: %q", calls)
+	}
+	if got := hostsOf(t, rt, "hn-app-1"); !strings.Contains(got, ipOf(t, rt, "hn-db-1")+"\tdb") {
+		t.Errorf("app has an old address of db:\n%s", got)
+	}
+}
+
+// restart db must also make the running dependents of db again, and not start a stopped one.
+func TestStartServiceMakesRunningDependentsAgain(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	o.Hosts = dirHosts{t.TempDir()}
+	if err := o.Up(ctx, hostsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = rt.Stop(ctx, "hn-app-1", 0) // a stopped dependent stays stopped
+	if err := o.Stop(ctx, "hn", []string{"db"}, nil, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	before := len(rt.Calls())
+	if err := o.Up(ctx, hostsProject(), UpOptions{Services: []string{"db"}, OnlyExisting: true}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()[before:]
+	if !slices.Contains(calls, "create hn-api-1") {
+		t.Errorf("the running dependent api was not made again: %q", calls)
+	}
+	if slices.Contains(calls, "start hn-app-1") || slices.Contains(calls, "create hn-app-1") {
+		t.Errorf("the stopped dependent app was started: %q", calls)
+	}
+}

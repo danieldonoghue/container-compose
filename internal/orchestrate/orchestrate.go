@@ -57,6 +57,56 @@ func (o *Orchestrator) stopTimeout() time.Duration {
 // has a correct label but a wrong name, and it tells the user about such resources.
 type DownOptions struct {
 	Volumes bool // also delete the volumes of the project; never external volumes
+	// Order is the stop sequence of the services (dependents first). Other containers follow, by name.
+	Order []string
+}
+
+// sortForStop sorts the containers by order (dependents first), then by name.
+func sortForStop(cs []runtime.Container, order []string) {
+	pos := map[string]int{}
+	for i, s := range order {
+		pos[s] = i
+	}
+	rank := func(c runtime.Container) int {
+		if i, ok := pos[c.Labels[LabelService]]; ok {
+			return i
+		}
+		return len(order)
+	}
+	sort.SliceStable(cs, func(i, k int) bool {
+		if ri, rk := rank(cs[i]), rank(cs[k]); ri != rk {
+			return ri < rk
+		}
+		return cs[i].ID > cs[k].ID
+	})
+}
+
+// Stop stops the running containers of the selected services (all if none), in the order sequence.
+func (o *Orchestrator) Stop(ctx context.Context, proj string, services, order []string, timeout time.Duration) error {
+	cs, err := o.RT.ListContainers(ctx, true)
+	if err != nil {
+		return err
+	}
+	var run []runtime.Container
+	for _, c := range cs {
+		svc := c.Labels[LabelService]
+		if ownsContainer(c, proj) && c.State == runtime.StateRunning && (len(services) == 0 || contains(services, svc)) {
+			run = append(run, c)
+		}
+	}
+	sortForStop(run, order)
+	if timeout <= 0 {
+		timeout = o.stopTimeout()
+	}
+	var errs []error
+	for _, c := range run {
+		if err := o.RT.Stop(ctx, c.ID, timeout); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.say("Container", c.ID, "Stopped")
+	}
+	return errors.Join(errs...)
 }
 
 func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) error {
@@ -73,7 +123,7 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 			o.say("Container", strconv.Quote(c.ID), "Skipped (project label, but the name does not agree)")
 		}
 	}
-	sort.Slice(owned, func(i, k int) bool { return owned[i].ID > owned[k].ID })
+	sortForStop(owned, opts.Order)
 
 	var errs []error
 	for _, c := range owned {

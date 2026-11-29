@@ -28,6 +28,9 @@ type UpOptions struct {
 	Services    []string // empty: all services
 	Parallel    int      // the maximum number of services that do runtime work at the same time
 	WaitTimeout time.Duration
+	// OnlyExisting is for start and restart: a service without a container is an error, and a changed
+	// configuration is not applied. A stale hosts file still makes the container again.
+	OnlyExisting bool
 }
 
 // ContainerNameFor gives the container name of a service, for messages and --dry-run.
@@ -111,6 +114,15 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	}
 	if opts.WaitTimeout <= 0 {
 		opts.WaitTimeout = DefaultWaitTimeout
+	}
+	if opts.OnlyExisting && len(opts.Services) > 0 {
+		// A started service can have a new address. Its running dependents then have a stale hosts
+		// file, so they are part of this start (DESIGN.md §8).
+		more, err := o.runningDependents(ctx, p, opts.Services)
+		if err != nil {
+			return err
+		}
+		opts.Services = append(slices.Clone(opts.Services), more...)
 	}
 	pl, err := plan.Build(p, opts.Services)
 	if err != nil {
@@ -218,6 +230,34 @@ func (o *Orchestrator) removeUnusedHosts(ctx context.Context, proj string) error
 		}
 	}
 	return o.Hosts.RemoveHostsFiles(keep)
+}
+
+// runningDependents gives the services that depend on one of names (also through other services)
+// and whose container runs.
+func (o *Orchestrator) runningDependents(ctx context.Context, p *project.Project, names []string) ([]string, error) {
+	cs, err := o.RT.ListContainers(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	running := map[string]bool{}
+	for _, c := range cs {
+		if ownsContainer(c, p.Name) && c.State == runtime.StateRunning {
+			running[c.Labels[LabelService]] = true
+		}
+	}
+	var out []string
+	for _, s := range p.Services {
+		if contains(names, s.Name) || !running[s.Name] {
+			continue
+		}
+		for _, d := range dependencies(p, s.Name) {
+			if contains(names, d) {
+				out = append(out, s.Name)
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 // imageChecks gives a check from the image to each service that a dependent waits for with
@@ -455,8 +495,15 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 		spec.Labels = maps.Clone(spec.Labels)
 		spec.Labels[LabelHostsHash] = hash
 	}
+	if c == nil && opts.OnlyExisting {
+		return fmt.Errorf("there is no container; use up")
+	}
 	if c != nil {
 		sameConfig := c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash]
+		if !sameConfig && opts.OnlyExisting {
+			o.say("Container", spec.Name, "Configuration changed; run up to apply it")
+			sameConfig = true
+		}
 		// A dependency got a new address, so the mounted hosts file is stale (DESIGN.md §8).
 		stale := o.Hosts != nil && c.Labels[LabelHostsHash] != spec.Labels[LabelHostsHash]
 		if sameConfig && !stale {
