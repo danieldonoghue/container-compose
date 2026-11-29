@@ -15,14 +15,14 @@ This document tells how to make a release and how to rebuild a release binary yo
 
 ## Make a release
 
+CI makes the release files. When you push a tag `vX.Y.Z`, CI runs all checks, builds the binary on
+macOS, and makes a **draft** release with `container-compose` and `SHA256SUMS`. Only the `release` job
+can write to the repository, and only for a tag. You publish the draft.
+
 Do the steps in this sequence. Each push needs the consent of the maintainer.
 
 1. Make sure that `master` is clean and pushed, and that CI passes for its last commit.
-2. Do the local checks. All must pass:
-
-   ```bash
-   make check lint vuln
-   ```
+2. Do the checks that CI cannot do. All must pass:
 
    ```bash
    make integration
@@ -34,7 +34,7 @@ Do the steps in this sequence. Each push needs the consent of the maintainer.
 
    After `make integration`, make sure that no `ccprobe-` resources stay (`container list --all`).
 3. Update the status in `ROADMAP.md` and `README.md`. Commit and push.
-4. Make an annotated tag, and push it:
+4. Make an annotated tag, and push it. This starts the release run:
 
    ```bash
    git tag -a vX.Y.Z -m "container-compose vX.Y.Z"
@@ -44,36 +44,24 @@ Do the steps in this sequence. Each push needs the consent of the maintainer.
    git push origin vX.Y.Z
    ```
 
-5. Build the release files from the tag on a clean tree:
+5. Optional, but recommended: make sure that the CI binary is the binary of the tag. Build it yourself
+   on a clean tree, and compare the hash with the `SHA256SUMS` in the summary of the `build` job of the
+   run (or in the draft). They must be the same. If they are different, do not publish, and find the
+   cause.
 
    ```bash
-   make clean checksums
+   make clean build && shasum -a 256 dist/container-compose
    ```
 
-6. Wait for the CI run of the tag. Download its `container-compose-darwin-arm64` artifact, and compare
-   its `SHA256SUMS` with `dist/SHA256SUMS`. They must be the same. If they are different, stop and
-   find the cause.
+6. Open the draft release. Write the notes in ASD-STE100 Simplified Technical English: the changes,
+   the tested runtime version and the known limits. Then publish it:
 
    ```bash
-   gh run download --name container-compose-darwin-arm64 --dir /tmp/cc-ci
+   gh release edit vX.Y.Z --notes-file notes.md --draft=false
    ```
 
-   ```bash
-   diff /tmp/cc-ci/SHA256SUMS dist/SHA256SUMS
-   ```
-
-7. Make the GitHub Release. Write the notes in ASD-STE100 Simplified Technical English. Tell the
-   changes, the tested runtime version and the known limits.
-
-   ```bash
-   gh release create vX.Y.Z dist/container-compose dist/SHA256SUMS --title "vX.Y.Z" --notes-file notes.md
-   ```
-
-8. Download the files of the release into an empty directory, and examine the checksum:
-
-   ```bash
-   shasum -a 256 -c SHA256SUMS
-   ```
+If a step fails after the tag push, delete the draft and the tag, repair the cause, and start again
+with a new tag.
 
 ## Rebuild a release yourself
 
