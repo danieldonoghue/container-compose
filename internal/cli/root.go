@@ -259,6 +259,7 @@ func (e *env) upCmd() *cobra.Command {
 			o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
 				return imagehealth.Lookup(ctx, o.RT, d, image)
 			}
+			o.PruneImageChecks = func(ctx context.Context) error { return imagehealth.Prune(ctx, o.RT, d) }
 			uo.Services = args
 			return o.Up(cmd.Context(), p, uo)
 		},

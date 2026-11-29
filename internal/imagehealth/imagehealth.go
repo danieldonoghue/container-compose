@@ -208,6 +208,25 @@ func Lookup(ctx context.Context, rt runtime.Runtime, store Store, image string) 
 	return convert(image, hc)
 }
 
+// Pruner removes cache files. *state.Dir has this method.
+type Pruner interface {
+	RemoveImageChecks(keep map[string]bool) error
+}
+
+// Prune removes the cache files of images that are not local any more. The runtime has no event or
+// hook for a deleted image, so up calls this at its end.
+func Prune(ctx context.Context, rt runtime.Runtime, p Pruner) error {
+	digests, err := rt.ImageDigests(ctx)
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, d := range digests {
+		keep[strings.TrimPrefix(d, "sha256:")] = true
+	}
+	return p.RemoveImageChecks(keep)
+}
+
 func convert(image string, c *Config) (*project.HealthCheck, error) {
 	if c == nil {
 		return nil, nil

@@ -191,3 +191,24 @@ func ParseImageDigest(data []byte) (string, error) {
 	}
 	return d, nil
 }
+
+// ParseImageDigests reads `image list --format json`. It skips a digest without the exact form.
+func ParseImageDigests(data []byte) ([]string, error) {
+	var raw []struct {
+		Configuration struct {
+			Descriptor struct {
+				Digest string `json:"digest"`
+			} `json:"descriptor"`
+		} `json:"configuration"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parse image JSON: %w", err)
+	}
+	out := []string{}
+	for _, r := range raw {
+		if d := r.Configuration.Descriptor.Digest; reDigest.MatchString(d) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}

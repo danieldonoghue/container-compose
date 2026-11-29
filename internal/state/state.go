@@ -213,9 +213,14 @@ func (d *Dir) WriteHostsFile(content []byte) (path, hash string, err error) {
 	return filepath.Join(d.path, name), hash, nil
 }
 
-// RemoveHostsFiles removes each hosts file whose hash is not in keep. It removes only names with our
-// pattern (SECURITY.md §3).
-func (d *Dir) RemoveHostsFiles(keep map[string]bool) error {
+// RemoveHostsFiles removes each hosts file whose hash is not in keep.
+func (d *Dir) RemoveHostsFiles(keep map[string]bool) error { return d.removeUnused("hosts-", keep) }
+
+// RemoveImageChecks removes each image check cache file whose digest (hex) is not in keep.
+func (d *Dir) RemoveImageChecks(keep map[string]bool) error { return d.removeUnused("imagehc-", keep) }
+
+// removeUnused removes only names with our own pattern (SECURITY.md §3).
+func (d *Dir) removeUnused(prefix string, keep map[string]bool) error {
 	f, err := d.root.Open(".")
 	if err != nil {
 		return err
@@ -227,8 +232,8 @@ func (d *Dir) RemoveHostsFiles(keep map[string]bool) error {
 	}
 	var errs []error
 	for _, n := range names {
-		hash, ok := strings.CutPrefix(n, "hosts-")
-		if !ok || keep[hash] || checkName(n) != nil {
+		key, ok := strings.CutPrefix(n, prefix)
+		if !ok || keep[key] || checkName(n) != nil {
 			continue
 		}
 		if err := d.root.Remove(n); err != nil {

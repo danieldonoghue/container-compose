@@ -412,6 +412,29 @@ func (f *Runtime) ImageDigest(ctx context.Context, ref string) (string, error) {
 	return img.digest, nil
 }
 
+func (f *Runtime) ImageDigests(ctx context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("image list", ""); err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, img := range f.images {
+		if !img.remote {
+			out = append(out, img.digest)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// DeleteImage removes an image, as `container image delete` does.
+func (f *Runtime) DeleteImage(ref string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.images, ref)
+}
+
 func (f *Runtime) ImagePull(ctx context.Context, ref string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

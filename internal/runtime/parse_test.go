@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -135,5 +136,13 @@ func TestParseImageDigest(t *testing.T) {
 		if _, err := ParseImageDigest([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+func TestParseImageDigests(t *testing.T) {
+	good := "sha256:" + strings.Repeat("a", 64)
+	ds, err := ParseImageDigests([]byte(`[{"configuration":{"descriptor":{"digest":"` + good + `"}}},{"configuration":{"descriptor":{"digest":"sha256:../x"}}}]`))
+	if err != nil || len(ds) != 1 || ds[0] != good {
+		t.Errorf("got %q, %v", ds, err)
 	}
 }

@@ -179,3 +179,31 @@ func TestLookupRejectsBadImageCheck(t *testing.T) {
 		t.Error("accepted a check that starts with '-'")
 	}
 }
+
+func TestPrune(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	a, b := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	rt.SetImage("a:1", a, imageTar(t, nil), false)
+	rt.SetImage("b:1", b, imageTar(t, nil), false)
+	r, _ := state.Open(filepath.Join(t.TempDir(), "state"))
+	defer r.Close()
+	d, _ := r.Project("/src/x", "x")
+	defer d.Close()
+	for _, img := range []string{"a:1", "b:1"} {
+		if _, err := Lookup(ctx, rt, d, img); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt.DeleteImage("b:1")
+	if err := Prune(ctx, rt, d); err != nil {
+		t.Fatal(err)
+	}
+	glob := func(h string) int {
+		m, _ := filepath.Glob(filepath.Join(r.Path(), "projects", "*", "imagehc-"+strings.Repeat(h, 64)))
+		return len(m)
+	}
+	if glob("a") != 1 || glob("b") != 0 {
+		t.Errorf("after prune: a %d, b %d; want 1, 0", glob("a"), glob("b"))
+	}
+}

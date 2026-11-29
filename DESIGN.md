@@ -177,7 +177,10 @@ deletes a resource that has a correct name but no label.
   `container image inspect` drops it, so the tool runs `container image save` to a temporary file in
   the state directory and reads only `index.json`, the manifests and the config (APPLE_CONTAINER.md §7).
   It pulls the image first if it is not local; `create` would pull it anyway. The result goes into the
-  cache file `imagehc-<digest>` (about 200 bytes), so each image is saved one time only. The image is
+  cache file `imagehc-<digest>` (about 200 bytes), so each image is saved one time only. The key is the
+  image digest, so an entry is never stale. The runtime has no event or hook for a deleted image, so
+  each successful `up` lists the local images and removes the entries of images that are not local any
+  more. `down` keeps the cache. The image is
   untrusted input: its check gets the same validation as a check from the file. If neither has a
   check, `up` gives an error.
 - **Wait:** no fixed delays. Each wait polls at a short fixed interval and stops at a time limit

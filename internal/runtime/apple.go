@@ -249,6 +249,14 @@ func (a *Apple) ImageDigest(ctx context.Context, ref string) (string, error) {
 	return ParseImageDigest(out)
 }
 
+func (a *Apple) ImageDigests(ctx context.Context) ([]string, error) {
+	out, err := a.run(ctx, ImageListArgs())
+	if err != nil {
+		return nil, err
+	}
+	return ParseImageDigests(out)
+}
+
 func (a *Apple) ImagePull(ctx context.Context, ref string) error {
 	args, err := ImagePullArgs(ref)
 	if err != nil {

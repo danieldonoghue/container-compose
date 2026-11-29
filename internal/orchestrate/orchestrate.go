@@ -29,9 +29,11 @@ type Orchestrator struct {
 	// ImageHealth gives the HEALTHCHECK of an image, or nil. up uses it only for a service_healthy
 	// dependency without a check in the Compose file.
 	ImageHealth func(ctx context.Context, image string) (*project.HealthCheck, error)
-	Progress    io.Writer // lines such as "Container web-app-1  Started"
-	Version     string
-	StopTimeout time.Duration
+	// PruneImageChecks removes the image check cache of images that are not local any more.
+	PruneImageChecks func(ctx context.Context) error
+	Progress         io.Writer // lines such as "Container web-app-1  Started"
+	Version          string
+	StopTimeout      time.Duration
 
 	mu sync.Mutex // for Progress: up does work in parallel
 }

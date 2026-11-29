@@ -195,6 +195,8 @@ func ImageInspectArgs(ref string) ([]string, error) {
 	return []string{"image", "inspect", ref}, nil
 }
 
+func ImageListArgs() []string { return []string{"image", "list", "--format", "json"} }
+
 func ImagePullArgs(ref string) ([]string, error) {
 	if err := validate.ImageRef(ref); err != nil {
 		return nil, err

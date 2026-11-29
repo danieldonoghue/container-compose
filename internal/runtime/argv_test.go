@@ -94,6 +94,7 @@ func TestArgvGolden(t *testing.T) {
 	checkGolden(t, "network-delete", must(NetworkDeleteArgs("web_default")))
 	checkGolden(t, "network-create-internal", must(NetworkCreateArgs(NetworkSpec{Name: "web_back", Internal: true})))
 	checkGolden(t, "volume-list", VolumeListArgs())
+	checkGolden(t, "image-list", ImageListArgs())
 	checkGolden(t, "image-inspect", must(ImageInspectArgs("postgres:17")))
 	checkGolden(t, "image-pull", must(ImagePullArgs("postgres:17")))
 	checkGolden(t, "image-save", must(ImageSaveArgs("postgres:17", "/Users/x/state/projects/0123/image-abc")))

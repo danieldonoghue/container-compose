@@ -193,7 +193,13 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	if err := o.execute(ctx, pl, specs, existing, j, opts); err != nil {
 		return err
 	}
-	return o.removeUnusedHosts(ctx, p.Name)
+	if err := o.removeUnusedHosts(ctx, p.Name); err != nil {
+		return err
+	}
+	if o.PruneImageChecks != nil {
+		return o.PruneImageChecks(ctx)
+	}
+	return nil
 }
 
 // removeUnusedHosts removes the hosts files that no container of the project uses.

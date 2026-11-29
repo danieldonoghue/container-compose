@@ -118,6 +118,8 @@ type Runtime interface {
 	// ImageDigest gives the digest of a local image (sha256:<hex>), or ErrNotFound.
 	ImageDigest(ctx context.Context, ref string) (string, error)
 	ImagePull(ctx context.Context, ref string) error
+	// ImageDigests gives the digests of all local images.
+	ImageDigests(ctx context.Context) ([]string, error)
 	// ImageSave writes the image for linux/arm64 as an OCI tar to the absolute path.
 	ImageSave(ctx context.Context, ref, path string) error
 	ListVolumes(ctx context.Context) ([]Volume, error)
