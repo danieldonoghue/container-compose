@@ -1,0 +1,5 @@
+/dist/
+*.test
+*.out
+/testdata/fuzz-cache/
+.DS_Store

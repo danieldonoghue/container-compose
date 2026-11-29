@@ -1,0 +1,4 @@
+# Manifest for the `container` CLI plugin "compose" (see APPLE_CONTAINER.md §1).
+# No [servicesConfig]: that makes it a CLI plugin, dispatched as `container compose ...`.
+abstract = "Run multi-container development stacks from a Compose file"
+author = "container-compose"
