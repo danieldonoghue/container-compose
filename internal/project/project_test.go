@@ -197,7 +197,7 @@ x-container-compose:
 		got[f.Service+"/"+f.Field] = f.Severity
 	}
 	want := map[string]Severity{
-		"a/restart": Warning, "a/labels": Warning,
+		"a/restart":                      Warning,
 		"a/privileged":                   Failure,
 		"/x-container-compose.discovery": Failure,
 	}
@@ -940,6 +940,59 @@ services:
 	for k, sev := range map[string]Severity{"a/cpus": Warning, "b/deploy": Warning, "c/mem_limit": Warning, "d/deploy": Failure} {
 		if got[k] != sev {
 			t.Errorf("%s: %q, want %q", k, got[k], sev)
+		}
+	}
+}
+
+func TestProcessSettings(t *testing.T) {
+	writeProject(t, "p", map[string]string{
+		"compose.yaml": `
+services:
+  a:
+    image: alpine
+    user: "1000:1000"
+    labels: {com.example.Team: core, "tier": "web"}
+    label_file: extra.labels
+    cap_add: [NET_ADMIN]
+    cap_drop: [ALL]
+    init: true
+    read_only: true
+    ulimits: {nofile: {soft: 1024, hard: 2048}, nproc: 512}
+    platform: linux/amd64
+    shm_size: 128m
+`,
+		"extra.labels": "from.file=yes\n",
+	})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	a, _ := p.Service("a")
+	want := Process{User: "1000:1000", Labels: map[string]string{"com.example.Team": "core", "tier": "web", "from.file": "yes"},
+		CapAdd: []string{"NET_ADMIN"}, CapDrop: []string{"ALL"}, Init: true, ReadOnly: true,
+		Ulimits: []Ulimit{{"nofile", 1024, 2048}, {"nproc", 512, 512}}, Platform: "linux/amd64", ShmSizeMiB: 128}
+	if !reflect.DeepEqual(a.Process, want) {
+		t.Errorf("got  %+v\nwant %+v", a.Process, want)
+	}
+}
+
+func TestProcessRejects(t *testing.T) {
+	for name, setting := range map[string]string{
+		"our label":     "labels: {dev.container-compose.project: other}",
+		"our label up":  "labels: {Dev.Container-Compose.Project: other}",
+		"label equals":  "labels: {a: 'b=c'}",
+		"label newline": `labels: {a: "b\nc"}`,
+		"user option":   "user: '--privileged'",
+		"user space":    "user: 'a b'",
+		"cap":           "cap_add: ['net admin']",
+		"ulimit":        "ulimits: {'no file': 1}",
+		"ulimit order":  "ulimits: {nofile: {soft: 10, hard: 5}}",
+		"platform":      "platform: linux/s390x",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    " + setting + "\n"})
+		p, err := load(t, Options{})
+		if err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }

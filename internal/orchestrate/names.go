@@ -123,7 +123,9 @@ func configHash(spec runtime.ContainerSpec, env map[string]string) string {
 		Ports      []runtime.Port
 		CPUs       int `json:",omitempty"`
 		MemoryMiB  int `json:",omitempty"`
-	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, env, spec.Mounts, spec.Networks, spec.Ports, spec.CPUs, spec.MemoryMiB})
+		// The settings of the process; nil when none is set, so older hashes stay the same.
+		Process *processHash `json:",omitempty"`
+	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, env, spec.Mounts, spec.Networks, spec.Ports, spec.CPUs, spec.MemoryMiB, newProcessHash(spec)})
 	sum := sha256.Sum256(append([]byte("v1\x00"), b...))
 	return hex.EncodeToString(sum[:])
 }
@@ -135,4 +137,25 @@ func envFileContent(env map[string]string) []byte {
 		b.WriteString(k + "=" + env[k] + "\n")
 	}
 	return []byte(b.String())
+}
+
+type processHash struct {
+	UserLabels map[string]string
+	User       string
+	CapAdd     []string
+	CapDrop    []string
+	Init       bool
+	ReadOnly   bool
+	Ulimits    []runtime.Ulimit
+	Platform   string
+	ShmSizeMiB int
+}
+
+func newProcessHash(s runtime.ContainerSpec) *processHash {
+	p := processHash{s.UserLabels, s.User, s.CapAdd, s.CapDrop, s.Init, s.ReadOnly, s.Ulimits, s.Platform, s.ShmSizeMiB}
+	if len(p.UserLabels) == 0 && p.User == "" && len(p.CapAdd) == 0 && len(p.CapDrop) == 0 && !p.Init && !p.ReadOnly &&
+		len(p.Ulimits) == 0 && p.Platform == "" && p.ShmSizeMiB == 0 {
+		return nil
+	}
+	return &p
 }

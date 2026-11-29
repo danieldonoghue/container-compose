@@ -1,0 +1,134 @@
+package project
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/compose-spec/compose-go/v2/types"
+)
+
+// Process holds the settings that go to the runtime as options of the container process and VM.
+type Process struct {
+	User       string            `json:"user,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	CapAdd     []string          `json:"cap_add,omitempty"`
+	CapDrop    []string          `json:"cap_drop,omitempty"`
+	Init       bool              `json:"init,omitempty"`
+	ReadOnly   bool              `json:"read_only,omitempty"`
+	Ulimits    []Ulimit          `json:"ulimits,omitempty"`
+	Platform   string            `json:"platform,omitempty"`
+	ShmSizeMiB int               `json:"shm_size_mib,omitempty"`
+}
+
+type Ulimit struct {
+	Name string `json:"name"`
+	Soft int    `json:"soft"`
+	Hard int    `json:"hard"`
+}
+
+var (
+	reUser   = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31})?$`)
+	reCap    = regexp.MustCompile(`^(ALL|(CAP_)?[A-Z_]{2,32})$`)
+	reUlimit = regexp.MustCompile(`^[a-z]{2,16}$`)
+	// The runtime has Rosetta, so linux/amd64 images run too (APPLE_CONTAINER.md §8).
+	platforms = map[string]bool{"linux/arm64": true, "linux/arm64/v8": true, "linux/amd64": true}
+)
+
+// ourLabels is the prefix of the labels that show ownership (DESIGN.md §6). A label from the file
+// with this prefix could fake it.
+const ourLabels = "dev.container-compose."
+
+func normaliseProcess(s types.ServiceConfig, find func(Severity, string, string)) (Process, error) {
+	var p Process
+	if s.User != "" {
+		if !reUser.MatchString(s.User) {
+			return p, Errorf("user %s: must be name|uid[:group|gid]", strconv.Quote(s.User))
+		}
+		p.User = s.User
+	}
+	for _, k := range sortedKeys(s.Labels) {
+		v := s.Labels[k]
+		switch {
+		case strings.HasPrefix(strings.ToLower(k), ourLabels):
+			return p, Errorf("label %s: the prefix %s is for the tool only", strconv.Quote(k), ourLabels)
+		case k == "" || len(k) > 128 || strings.ContainsAny(k, "= ") || !printableASCII(k):
+			return p, Errorf("label key %s: 1 to 128 printable characters, without '=' or space", strconv.Quote(k))
+		case strings.ContainsRune(v, '=') || len(v) > 1024 || !printableText(v):
+			// The runtime splits a label at '=' (APPLE_CONTAINER.md §3).
+			find(Failure, "labels", fmt.Sprintf("the value of %s: the runtime does not accept '=', control characters or more than 1024 characters", strconv.Quote(k)))
+			continue
+		}
+		if p.Labels == nil {
+			p.Labels = map[string]string{}
+		}
+		p.Labels[k] = v
+	}
+	for _, c := range append(append([]string{}, s.CapAdd...), s.CapDrop...) {
+		if !reCap.MatchString(c) {
+			return p, Errorf("capability %s: for example CAP_NET_ADMIN or ALL", strconv.Quote(c))
+		}
+	}
+	p.CapAdd, p.CapDrop = sorted(s.CapAdd), sorted(s.CapDrop)
+	p.Init = s.Init != nil && *s.Init
+	p.ReadOnly = s.ReadOnly
+	for _, name := range sortedKeys(s.Ulimits) {
+		u := s.Ulimits[name]
+		if !reUlimit.MatchString(name) || u == nil {
+			return p, Errorf("ulimit %s: a name such as nofile or nproc", strconv.Quote(name))
+		}
+		soft, hard := u.Soft, u.Hard
+		if u.Single != 0 {
+			soft, hard = u.Single, u.Single
+		}
+		if soft < 0 || hard < soft {
+			return p, Errorf("ulimit %s: soft %d and hard %d are not valid", name, soft, hard)
+		}
+		p.Ulimits = append(p.Ulimits, Ulimit{Name: name, Soft: soft, Hard: hard})
+	}
+	if s.Platform != "" {
+		if !platforms[s.Platform] {
+			find(Failure, "platform", fmt.Sprintf("platform %s is not supported; linux/arm64 and linux/amd64 (Rosetta) are", strconv.Quote(s.Platform)))
+		} else {
+			p.Platform = s.Platform
+		}
+	}
+	if s.ShmSize > 0 {
+		mib := (int64(s.ShmSize) + (1<<20 - 1)) >> 20
+		if mib > 1<<16 {
+			return p, Errorf("shm_size: more than 64 GiB")
+		}
+		p.ShmSizeMiB = int(mib)
+	}
+	return p, nil
+}
+
+func sorted(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := append([]string{}, in...)
+	sort.Strings(out)
+	return out
+}
+
+func printableASCII(s string) bool {
+	for _, r := range s {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func printableText(s string) bool {
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}

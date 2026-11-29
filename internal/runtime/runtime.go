@@ -60,13 +60,23 @@ type ContainerSpec struct {
 	WorkingDir string
 	// EnvFile is an absolute path. The values stay out of argv and out of the environment of the
 	// container CLI. The runtime reads each line raw: KEY=VALUE, no quotes (APPLE_CONTAINER.md §8).
-	EnvFile   string
-	Labels    map[string]string
-	Mounts    []Mount
-	CPUs      int // 0: the runtime default
-	MemoryMiB int // 0: the runtime default; at least 200
-	Networks  []string
-	Ports     []Port
+	EnvFile string
+	Labels  map[string]string
+	Mounts  []Mount
+	// UserLabels come from the Compose file. Labels are the labels of the tool (DESIGN.md §6).
+	UserLabels map[string]string
+	User       string
+	CapAdd     []string
+	CapDrop    []string
+	Init       bool
+	ReadOnly   bool
+	Ulimits    []Ulimit
+	Platform   string
+	ShmSizeMiB int
+	CPUs       int // 0: the runtime default
+	MemoryMiB  int // 0: the runtime default; at least 200
+	Networks   []string
+	Ports      []Port
 }
 
 // ExecSpec is for an interactive exec of the user. Values for EnvFile come from an env file (rule 6).
@@ -94,6 +104,11 @@ type BuildSpec struct {
 type LogOptions struct {
 	Follow bool
 	Tail   int // the last Tail lines; 0 or less means all
+}
+
+type Ulimit struct {
+	Name       string
+	Soft, Hard int
 }
 
 type MountType string

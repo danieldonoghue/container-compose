@@ -436,6 +436,10 @@ the command. Thus the orchestrator can do a Compose `healthcheck` itself. It run
 
 ## 8. Process options for Compose services [src]
 
+[run] `--user`, `--cap-drop ALL`, `--init` (PID 1 is `.cz-init`), `--read-only`, `--ulimit
+nofile=1024:2048`, `--shm-size 128M` and a label key with capital letters operate.
+`--platform linux/amd64` runs an amd64 image through Rosetta (`uname -m` gave `x86_64`).
+
 [run] `--cpus` takes only a whole number (`0.5` is refused). `--memory` needs at least 200 MiB
 (`minimum memory amount allowed is 200 MiB`). With `--cpus 2 --memory 512M`, `container list` showed
 2 CPUs and 512 MB, but in the VM `nproc` gave 3 and `MemTotal` was about 614 MB: the container JSON has

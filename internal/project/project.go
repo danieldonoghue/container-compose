@@ -79,6 +79,7 @@ type Service struct {
 	Networks      []string          `json:"networks,omitempty"` // final names; the first gets the ports
 	Health        *HealthCheck      `json:"healthcheck,omitempty"`
 	Build         *Build            `json:"build,omitempty"`
+	Process       Process           `json:"process,omitzero"`
 	CPUs          int               `json:"cpus,omitempty"`       // 0: the runtime default
 	MemoryMiB     int               `json:"memory_mib,omitempty"` // 0: the runtime default
 	// Aliases by network name, and ExtraHosts, go into the generated hosts files (DESIGN.md §8).
@@ -370,9 +371,12 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 			return nil, err
 		}
 	}
-	// Only now read env_file, with the Compose rules of compose-go.
+	// Only now read env_file and label_file, with the Compose rules of compose-go.
 	tp, err := tp.WithServicesEnvironmentResolved(false)
 	if err != nil {
+		return nil, Errorf("%s", quoteMsg(err.Error()))
+	}
+	if tp, err = tp.WithServicesLabelsResolved(false); err != nil {
 		return nil, Errorf("%s", quoteMsg(err.Error()))
 	}
 	nets, netFindings, err := projectNetworks(tp)
@@ -601,6 +605,11 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		out.Environment[k] = *v
 	}
 	normaliseResources(s, &out, find)
+	proc, err := normaliseProcess(s, find)
+	if err != nil {
+		return Service{}, nil, Errorf("%s: %v", where("process settings"), err)
+	}
+	out.Process = proc
 	if s.Hostname != "" {
 		if err := validate.Hostname(s.Hostname); err != nil {
 			return Service{}, nil, Errorf("%s: %v", where("hostname"), err)

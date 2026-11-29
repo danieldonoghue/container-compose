@@ -69,6 +69,53 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 		}
 		args = append(args, "--env-file="+s.EnvFile)
 	}
+	user, err := userLabelArgs(s.UserLabels)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, user...)
+	if s.User != "" {
+		if !reUser.MatchString(s.User) {
+			return nil, fmt.Errorf("invalid user %s", strconv.Quote(s.User))
+		}
+		args = append(args, "--user="+s.User)
+	}
+	for _, c := range s.CapAdd {
+		if !reCap.MatchString(c) {
+			return nil, fmt.Errorf("invalid capability %s", strconv.Quote(c))
+		}
+		args = append(args, "--cap-add="+c)
+	}
+	for _, c := range s.CapDrop {
+		if !reCap.MatchString(c) {
+			return nil, fmt.Errorf("invalid capability %s", strconv.Quote(c))
+		}
+		args = append(args, "--cap-drop="+c)
+	}
+	if s.Init {
+		args = append(args, "--init")
+	}
+	if s.ReadOnly {
+		args = append(args, "--read-only")
+	}
+	for _, u := range s.Ulimits {
+		if !reUlimit.MatchString(u.Name) || u.Soft < 0 || u.Hard < u.Soft {
+			return nil, fmt.Errorf("invalid ulimit %s", strconv.Quote(u.Name))
+		}
+		args = append(args, fmt.Sprintf("--ulimit=%s=%d:%d", u.Name, u.Soft, u.Hard))
+	}
+	if s.Platform != "" {
+		if s.Platform != "linux/arm64" && s.Platform != "linux/arm64/v8" && s.Platform != "linux/amd64" {
+			return nil, fmt.Errorf("invalid platform %s", strconv.Quote(s.Platform))
+		}
+		args = append(args, "--platform="+s.Platform)
+	}
+	if s.ShmSizeMiB < 0 || s.ShmSizeMiB > 1<<16 {
+		return nil, fmt.Errorf("invalid shm size %d MiB", s.ShmSizeMiB)
+	}
+	if s.ShmSizeMiB > 0 {
+		args = append(args, "--shm-size="+strconv.Itoa(s.ShmSizeMiB)+"M")
+	}
 	if s.CPUs < 0 || s.CPUs > 64 || s.MemoryMiB < 0 || (s.MemoryMiB > 0 && s.MemoryMiB < 200) {
 		return nil, fmt.Errorf("invalid resources: %d CPUs, %d MiB", s.CPUs, s.MemoryMiB)
 	}
@@ -371,6 +418,34 @@ func idArgs(verb, id string) ([]string, error) {
 		return nil, err
 	}
 	return []string{verb, id}, nil
+}
+
+var (
+	reCap    = regexp.MustCompile(`^(ALL|(CAP_)?[A-Z_]{2,32})$`)
+	reUlimit = regexp.MustCompile(`^[a-z]{2,16}$`)
+)
+
+// userLabelArgs: labels from the file have a looser key rule than ours, but never our prefix and
+// never '=' in the value (the runtime splits there).
+func userLabelArgs(labels map[string]string) ([]string, error) {
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var args []string
+	for _, k := range keys {
+		v := labels[k]
+		if k == "" || len(k) > 128 || strings.HasPrefix(strings.ToLower(k), "dev.container-compose.") ||
+			strings.ContainsFunc(k, func(r rune) bool { return r <= ' ' || r == '=' || r > '~' }) {
+			return nil, fmt.Errorf("invalid label key %s", strconv.Quote(k))
+		}
+		if err := validate.LabelValue(v); err != nil {
+			return nil, err
+		}
+		args = append(args, "--label", k+"="+v)
+	}
+	return args, nil
 }
 
 func labelArgs(labels map[string]string) ([]string, error) {

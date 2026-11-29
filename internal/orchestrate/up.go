@@ -67,6 +67,17 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service) (container,
 		Networks:   s.Networks,
 		CPUs:       s.CPUs,
 		MemoryMiB:  s.MemoryMiB,
+		UserLabels: s.Process.Labels,
+		User:       s.Process.User,
+		CapAdd:     s.Process.CapAdd,
+		CapDrop:    s.Process.CapDrop,
+		Init:       s.Process.Init,
+		ReadOnly:   s.Process.ReadOnly,
+		Platform:   s.Process.Platform,
+		ShmSizeMiB: s.Process.ShmSizeMiB,
+	}
+	for _, u := range s.Process.Ulimits {
+		spec.Ulimits = append(spec.Ulimits, runtime.Ulimit{Name: u.Name, Soft: u.Soft, Hard: u.Hard})
 	}
 	if len(spec.Networks) == 0 {
 		name, err := NetworkName(proj, defaultNetworkKey)
