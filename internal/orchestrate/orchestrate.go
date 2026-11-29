@@ -46,7 +46,9 @@ type Orchestrator struct {
 	Progress         io.Writer // lines such as "Container web-app-1  Started"
 	Version          string
 	// ProjectID is state.ProjectID of the loaded Compose file, or "" when only -p names the project.
-	ProjectID   string
+	ProjectID string
+	// AllowShared permits an external network or volume that the tool made for another project.
+	AllowShared bool
 	StopTimeout time.Duration
 
 	mu sync.Mutex // for Progress: up does work in parallel

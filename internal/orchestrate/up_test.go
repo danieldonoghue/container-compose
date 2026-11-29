@@ -1182,3 +1182,32 @@ func TestPSShowsStaleHosts(t *testing.T) {
 		}
 	}
 }
+
+// An external volume or network that the tool made for another project needs --allow-shared-resources
+// (second review, finding 6). One without our labels stays permitted.
+func TestUpExternalOfAnotherProject(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.AddVolume(runtime.Volume{Name: "shared", Labels: map[string]string{LabelProject: "victim", LabelVolume: "data", LabelProjectID: "bbbb"}})
+	o, _ := newOrch(rt)
+	o.ProjectID = "aaaa"
+	if err := o.Up(ctx, volProject(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "allow-shared-resources") {
+		t.Fatalf("got %v", err)
+	}
+	if got := mutating(rt.Calls()); len(got) != 0 {
+		t.Errorf("changes before the refusal: %q", got)
+	}
+	o.AllowShared = true
+	if err := o.Up(ctx, volProject(), UpOptions{}); err != nil {
+		t.Errorf("--allow-shared-resources: %v", err)
+	}
+
+	nrt := fake.New()
+	nrt.AddNetwork(runtime.Network{ID: "victim_default", Labels: map[string]string{LabelProject: "victim", LabelNetwork: "default"}})
+	no, _ := newOrch(nrt)
+	p := &project.Project{Name: "np", Networks: []project.Network{{Key: "ext", Name: "victim_default", External: true}},
+		Services: []project.Service{{Name: "a", Image: "alpine", Networks: []string{"victim_default"}}}}
+	if err := no.Up(ctx, p, UpOptions{}); err == nil || !strings.Contains(err.Error(), "allow-shared-resources") {
+		t.Errorf("network: got %v", err)
+	}
+}

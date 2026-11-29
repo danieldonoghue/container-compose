@@ -48,6 +48,7 @@ type GlobalOptions struct {
 	Strict           bool
 	AllowSensitive   bool
 	AllowOutside     bool
+	AllowShared      bool
 	Debug            bool
 	ContainerBin     string
 }
@@ -147,6 +148,7 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.BoolVar(&opts.Strict, "strict", false, "Treat each unsupported setting as an error")
 	pf.BoolVar(&opts.AllowSensitive, "allow-sensitive-mounts", false, "Permit bind mounts of sensitive host paths, such as ~/.ssh or your home directory")
 	pf.BoolVar(&opts.AllowOutside, "allow-outside-mounts", false, "Permit bind mounts and build inputs outside the project directory")
+	pf.BoolVar(&opts.AllowShared, "allow-shared-resources", false, "Permit external volumes and networks that this tool made for another project")
 	pf.BoolVar(&opts.Debug, "debug", false, "Show each call of the container CLI on stderr (secret values are hidden)")
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
@@ -244,7 +246,7 @@ func (e *env) orchestrator(ctx context.Context, progress io.Writer) (*orchestrat
 			}
 		}
 	}
-	o := &orchestrate.Orchestrator{RT: rt, Progress: progress, Version: version.Version}
+	o := &orchestrate.Orchestrator{RT: rt, Progress: progress, Version: version.Version, AllowShared: e.opts.AllowShared}
 	if e.loaded != nil {
 		o.ProjectID = state.ProjectID(e.loaded.Dir, e.loaded.Name)
 	}

@@ -29,6 +29,7 @@ with each setting.
 | `include` and `extends` outside the project | Permitted | Refused. These settings cannot use interpolation. Include keys must be lowercase |
 | Relative `env_file` or `project_directory` in an included file, relative paths in an extended file | Permitted | Refused: the result depends on the current directory. Put these settings in the first Compose file |
 | `COMPOSE_FILE` in a `.env` file | Any file | Only files in the directory of the `.env` file |
+| An `external` volume or network of another project | Permitted | Refused if this tool made it for another project, unless you use `--allow-shared-resources` |
 | `privileged`, `network_mode`, `devices`, `pid`, `ipc` and others | Permitted | Error |
 | Environment values | In the API request | In an env file with mode 0600 that the tool deletes after `create`. Never in argv |
 | External secrets | Swarm only | The macOS login keychain (`container-compose secret set NAME`) |

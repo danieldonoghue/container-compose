@@ -433,6 +433,9 @@ func (o *Orchestrator) checkNetworks(ctx context.Context, p *project.Project, sp
 		case n.External && !exists:
 			return nil, fmt.Errorf("external network %s does not exist; make it first", strconv.Quote(name))
 		case n.External:
+			if err := o.checkShared("network", name, rn.Labels, p.Name); err != nil {
+				return nil, err
+			}
 		case !exists:
 			create = append(create, n)
 		case !ownsNetwork(rn, p.Name, o.ProjectID) || rn.Labels[LabelNetwork] != n.Key:
@@ -474,6 +477,9 @@ func (o *Orchestrator) checkVolumes(ctx context.Context, p *project.Project, spe
 		case v.External && !exists:
 			return nil, fmt.Errorf("external volume %s does not exist; make it first", strconv.Quote(v.Name))
 		case v.External:
+			if err := o.checkShared("volume", v.Name, rv.Labels, p.Name); err != nil {
+				return nil, err
+			}
 		case !exists:
 			create = append(create, v)
 		case !ownsVolume(rv, p.Name, o.ProjectID) || rv.Labels[LabelVolume] != v.Key:
@@ -840,4 +846,15 @@ func (t *tailBuffer) lines(n int) string {
 		ls = ls[len(ls)-n:]
 	}
 	return "; last output:\n    " + strings.Join(ls, "\n    ")
+}
+
+// checkShared refuses an external network or volume that this tool made for another project, unless
+// the user permits it: a cloned file must not mount the data of a project or join its network (T9).
+func (o *Orchestrator) checkShared(kind, name string, labels map[string]string, proj string) error {
+	owner := labels[LabelProject]
+	if owner == "" || o.AllowShared || (owner == proj && sameProjectID(labels, o.ProjectID)) {
+		return nil
+	}
+	return fmt.Errorf("external %s %s belongs to the project %s; use --allow-shared-resources if you trust this file",
+		kind, strconv.Quote(name), strconv.Quote(owner))
 }
