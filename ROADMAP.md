@@ -49,7 +49,7 @@ Until Milestone 3, a temporary loader reads the Compose file (DESIGN.md D17). It
 - [x] Answer open question 3 (attached one-shot services)
 - [x] Raise the old dependencies of compose-go (`make vuln` finds no vulnerabilities)
 
-Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`, `container_name`,
+At the end of this milestone, the supported service settings were: `image`, `command`, `entrypoint`, `working_dir`, `container_name`,
 `depends_on` and `profiles`. Each other setting gives a finding (`config` shows them).
 
 ## ✅ Milestone 4: Runtime functions
@@ -125,7 +125,6 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
 - When the repository is public: Developer ID signature and notarization, provenance attestations, a
   Homebrew tap.
 - Remove old secret files after a secret changes. Now they stay until `down`.
-
 - A DNS container for each project (CoreDNS with the `hosts` plugin and `reload`, or similar). The tool
   updates its hosts file through a mounted directory, so a restarted service does not make its
   dependents again, and each service can resolve each other service. A test must first confirm the

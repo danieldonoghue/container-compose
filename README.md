@@ -8,13 +8,18 @@ container compose up -d      # as a plugin of the Apple CLI
 container-compose up -d      # standalone
 ```
 
-> **Status: early development (Milestones 1 to 6 are complete).** All commands operate: `up` (with
-> or without `-d`, `--build`, `--dry-run`), `down`, `start`, `stop`, `restart`, `ps`, `logs`, `exec`,
-> `build`, `pull`, `config` and `version`. Services can use images or builds, environment and
-> `env_file`, ports (127.0.0.1 by default), volumes, bind mounts, networks, health checks (also from
-> the image), `depends_on`, secrets (also external ones in the macOS keychain) and configs, resource limits, `hostname`, `user` and more, and
-> name resolution through generated hosts files (with `host.docker.internal`). Each other Compose
-> setting gives a finding ([docs/SETTINGS.md](docs/SETTINGS.md)). See [ROADMAP.md](ROADMAP.md).
+> **Status: early development (Milestones 1 to 6 are complete).**
+>
+> - Commands: `up` (with or without `-d`, `--build`, `--dry-run`), `down`, `start`, `stop`,
+>   `restart`, `ps`, `logs`, `exec`, `build`, `pull`, `config`, `secret` and `version`.
+> - Services can use images or builds, `environment` and `env_file`, ports (127.0.0.1 by default),
+>   volumes, bind mounts, networks, health checks (also from the image) and `depends_on`.
+> - Services can also use secrets and configs (external secrets come from the macOS keychain),
+>   resource limits, `hostname`, `user` and more.
+> - Services find each other through generated hosts files, with `host.docker.internal`.
+> - Each other Compose setting gives a finding ([docs/SETTINGS.md](docs/SETTINGS.md)).
+>
+> See [ROADMAP.md](ROADMAP.md).
 
 The tool reads the Compose file format with the reference parser (`compose-go`). It does **not** replace
 Docker Compose. The runtime is different: each container is a VM, and the runtime has no DNS for
@@ -69,7 +74,9 @@ next `up` makes containers again if their configuration changed.
 ### Removal
 
 1. Stop your stacks: do `container-compose down` in each project (add `-v` to remove their volumes).
-2. Remove the tool:
+2. Optional: remove external secrets. In each project, do `container-compose secret rm NAME`. Or, in
+   Keychain Access, find the items whose name starts with `container-compose`.
+3. Remove the tool:
 
    ```bash
    make uninstall
@@ -79,14 +86,12 @@ next `up` makes containers again if their configuration changed.
    make uninstall-plugin
    ```
 
-3. Optional: remove the state of the tool (generated hosts files and secret files):
+4. Optional: remove the state of the tool (hosts files, secret files, the image check cache and the
+   HMAC key of each project):
 
    ```bash
    rm -r ~/Library/Application\ Support/container-compose
    ```
-
-4. Optional: remove external secrets. In each project, do `container-compose secret rm NAME`. Or, in
-   Keychain Access, find the items whose name starts with `container-compose`.
 
 ## Documents
 
