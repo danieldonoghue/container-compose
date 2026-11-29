@@ -1,0 +1,6 @@
+1. cache (container shop-cache-1): create and start
+2. db (container shop-db-1): create and start
+3. migrate (container shop-migrate-1): create and run to completion (attached), after db started
+4. app (container shop-app-1): create and start, after cache started, db started, migrate completed successfully
+5. nats (container shop-nats-1): create and start
+6. worker (container shop-worker-1): create and start, after app started, nats started
