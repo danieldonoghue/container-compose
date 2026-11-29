@@ -75,7 +75,7 @@ local development only. It does not replace Docker Compose.
 | Item | Value |
 |---|---|
 | Tested runtime | `container` 1.7.1, Apple commit `a15b460`, macOS 27.2.1, arm64 |
-| Go | 1.26 (`go.mod`), `CGO_ENABLED=0`, darwin/arm64 only |
+| Go | 1.26.11 (`go.mod`; the `auto` toolchain setting downloads it if the installed Go is older), `CGO_ENABLED=0`, darwin/arm64 only |
 | Pinned dependencies | cobra v1.10.2. go.yaml.in/yaml/v4 **v4.0.0-rc.4** (the version that compose-go v2.16.2 needs, D17). compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old at the time of selection). compose-go goes into `go.mod` in Milestone 3 |
 | Module path | `github.com/danieldonoghue/container-compose`. The repository is private for now |
 | Plugin location | `/usr/local/libexec/container-plugins/compose/{config.toml,bin/compose}`. argv[0] is the absolute path of the binary |
