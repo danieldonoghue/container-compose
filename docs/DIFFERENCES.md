@@ -26,7 +26,8 @@ with each setting.
 | Bind mounts outside the project | Permitted | Refused, unless you use `--allow-outside-mounts` |
 | Bind mounts of sensitive paths (`~`, `~/.ssh`, `/`, `/var/run` and others) | Permitted | Refused, unless you use `--allow-sensitive-mounts` |
 | `env_file`, `label_file`, `secrets` and `configs` files outside the project | Permitted | Refused |
-| `include` and `extends` outside the project | Permitted | Refused. These settings cannot use interpolation |
+| `include` and `extends` outside the project | Permitted | Refused. These settings cannot use interpolation. Include keys must be lowercase |
+| Relative `env_file` or `project_directory` in an included file, relative paths in an extended file | Permitted | Refused: the result depends on the current directory. Put these settings in the first Compose file |
 | `COMPOSE_FILE` in a `.env` file | Any file | Only files in the directory of the `.env` file |
 | `privileged`, `network_mode`, `devices`, `pid`, `ipc` and others | Permitted | Error |
 | Environment values | In the API request | In an env file with mode 0600 that the tool deletes after `create`. Never in argv |

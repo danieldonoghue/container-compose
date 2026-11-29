@@ -1,179 +1,202 @@
 package project
 
 import (
-	"errors"
+	"context"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
-	"go.yaml.in/yaml/v4"
+	"github.com/compose-spec/compose-go/v2/loader"
+	"github.com/compose-spec/compose-go/v2/types"
 )
 
 // MaxReferencedFiles limits the files that include and extends can add (SECURITY.md T12).
 const MaxReferencedFiles = 256
 
 type refFile struct {
-	path  string
+	path  string   // absolute
 	bases []string // directories that a relative path in this file can be relative to
+	// via is "" for a file of the user, "include" or "extends". In nested files, compose-go joins some
+	// relative paths with a relative working directory, so the result depends on the current directory.
+	via string
 }
 
 // checkReferences follows include and extends through all files before compose-go reads them. Each
 // file, project_directory and env_file that they name must be in the project directory, and each file
-// gets the size limit. Values must not use interpolation, so the check sees the paths that compose-go
-// uses (SECURITY.md §4a).
-func checkReferences(dir string, files []string) error {
+// gets the size limit. compose-go decodes each file (!reset, !override, merge keys), so the check sees
+// the values that compose-go uses. Values must not use interpolation (SECURITY.md §4a).
+func checkReferences(ctx context.Context, dir string, files []string) error {
 	queue := make([]refFile, 0, len(files))
 	for _, f := range files {
-		queue = append(queue, refFile{f, []string{dir, filepath.Dir(f)}})
+		abs, err := filepath.Abs(f)
+		if err != nil {
+			return Errorf("%s", quoteMsg(err.Error()))
+		}
+		queue = append(queue, refFile{abs, []string{dir, filepath.Dir(abs)}, ""})
 	}
-	seen := map[string]bool{}
+	seen := map[string]bool{}     // a file in one context: the bases and the nesting change the check
+	distinct := map[string]bool{} // distinct files, for the limit
 	for len(queue) > 0 {
 		f := queue[0]
 		queue = queue[1:]
-		key, err := filepath.EvalSymlinks(f.path)
+		resolved, err := filepath.EvalSymlinks(f.path)
 		if err != nil {
 			continue // compose-go gives the error
 		}
+		key := resolved + "\x00" + f.via + "\x00" + strings.Join(f.bases, "\x00")
 		if seen[key] {
 			continue
 		}
-		if seen[key] = true; len(seen) > MaxReferencedFiles {
+		seen[key] = true
+		if distinct[resolved] = true; len(distinct) > MaxReferencedFiles {
 			return Errorf("include and extends name more than %d files", MaxReferencedFiles)
+		}
+		if len(seen) > 4*MaxReferencedFiles {
+			return Errorf("include and extends name the same files in too many ways")
 		}
 		if err := checkFiles([]string{f.path}); err != nil {
 			return err
 		}
-		docs, err := yamlDocuments(f.path)
+		model, err := fileModel(ctx, f.path)
 		if err != nil {
 			return Errorf("%s: %s", strconv.Quote(f.path), quoteMsg(err.Error()))
 		}
-		for _, doc := range docs {
-			next, err := references(dir, f, doc)
-			if err != nil {
-				return err
-			}
-			queue = append(queue, next...)
+		next, err := references(dir, f, model)
+		if err != nil {
+			return err
 		}
+		queue = append(queue, next...)
 	}
 	return nil
 }
 
-func yamlDocuments(path string) ([]map[string]any, error) {
-	r, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-	var docs []map[string]any
-	dec := yaml.NewDecoder(r)
-	for {
-		var doc map[string]any
-		err := dec.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			return docs, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		docs = append(docs, doc)
-	}
+// fileModel gives the model of one file, decoded by compose-go, without include, extends,
+// interpolation, normalization and validation.
+func fileModel(ctx context.Context, path string) (map[string]any, error) {
+	return loader.LoadModelWithContext(ctx, types.ConfigDetails{
+		WorkingDir:  filepath.Dir(path),
+		ConfigFiles: []types.ConfigFile{{Filename: path}},
+		Environment: types.Mapping{},
+	}, func(o *loader.Options) {
+		o.SkipInclude, o.SkipExtends, o.SkipInterpolation = true, true, true
+		o.SkipNormalization, o.SkipConsistencyCheck, o.SkipValidation = true, true, true
+		o.SkipResolveEnvironment, o.SkipResolveLabels, o.SkipDefaultValues = true, true, true
+		o.ResolvePaths = false
+		o.SetProjectName("reference-check", true)
+	})
 }
 
-// references checks the include and extends entries of one document and gives the files they add.
+var includeKeys = []string{"path", "project_directory", "env_file"}
+
+// references checks the include and extends entries of one file and gives the files they add.
 func references(dir string, f refFile, doc map[string]any) ([]refFile, error) {
 	var next []refFile
-	check := func(what string, v any) ([]string, error) {
-		var vals []string
+	q := strconv.Quote(f.path)
+	strs := func(what string, v any) ([]string, error) {
 		switch v := v.(type) {
 		case nil:
+			return nil, nil
 		case string:
-			vals = []string{v}
+			return []string{v}, nil
 		case []any:
+			var out []string
 			for _, e := range v {
 				s, ok := e.(string)
 				if !ok {
-					return nil, Errorf("%s in %s: each value must be a string", what, strconv.Quote(f.path))
+					return nil, Errorf("%s in %s: each value must be a string", what, q)
 				}
-				vals = append(vals, s)
+				out = append(out, s)
 			}
-		default:
-			return nil, Errorf("%s in %s: the value must be a string or a list", what, strconv.Quote(f.path))
+			return out, nil
 		}
-		var out []string
+		return nil, Errorf("%s in %s: the value must be a string or a list", what, q)
+	}
+	// check refuses interpolation and, in nested files, relative paths (see refFile.via). It
+	// examines each other value against each base.
+	check := func(what string, vals []string, relativeOK bool) error {
 		for _, s := range vals {
 			if strings.Contains(s, "$") {
-				return nil, Errorf("%s %s in %s: the tool does not permit interpolation in this setting", what, strconv.Quote(s), strconv.Quote(f.path))
+				return Errorf("%s %s in %s: the tool does not permit interpolation in this setting", what, strconv.Quote(s), q)
+			}
+			if !filepath.IsAbs(s) && !relativeOK {
+				return Errorf("%s %s in %s: a relative path is not supported in a file from include or extends; use a path in the first file", what, strconv.Quote(s), q)
 			}
 			for _, base := range f.bases {
-				p := s
-				if !filepath.IsAbs(p) {
-					p = filepath.Join(base, p)
-				}
-				if err := insideDir(dir, p); err != nil {
-					return nil, Errorf("%s %s in %s: %s", what, strconv.Quote(s), strconv.Quote(f.path), quoteMsg(err.Error()))
+				if err := insideDir(dir, abs(base, s)); err != nil {
+					return Errorf("%s %s in %s: %s", what, strconv.Quote(s), q, quoteMsg(err.Error()))
 				}
 			}
-			out = append(out, s)
 		}
-		return out, nil
+		return nil
 	}
-	abs := func(base, p string) string {
-		if filepath.IsAbs(p) {
-			return p
-		}
-		return filepath.Join(base, p)
-	}
+	nested := f.via != ""
+	fromExtends := f.via == "extends"
 
 	if inc, ok := doc["include"]; ok && inc != nil {
 		list, ok := inc.([]any)
 		if !ok {
-			return nil, Errorf("include in %s: the value must be a list", strconv.Quote(f.path))
+			return nil, Errorf("include in %s: the value must be a list", q)
 		}
 		for _, e := range list {
-			var paths, envs []string
-			var projectDir string
-			var err error
+			entry := map[string]any{}
 			switch e := e.(type) {
 			case string:
-				if paths, err = check("include", e); err != nil {
-					return nil, err
-				}
+				entry["path"] = e
 			case map[string]any:
-				if paths, err = check("include path", e["path"]); err != nil {
-					return nil, err
+				for k := range e {
+					// compose-go matches these keys in any letter case; the check reads them exactly.
+					if !slices.Contains(includeKeys, k) {
+						return nil, Errorf("include in %s: the key %s is not supported (use path, project_directory or env_file)", q, strconv.Quote(k))
+					}
 				}
-				pd, err := check("include project_directory", e["project_directory"])
-				if err != nil {
-					return nil, err
-				}
-				if len(pd) > 0 {
-					projectDir = abs(f.bases[0], pd[0])
-				}
-				if envs, err = check("include env_file", e["env_file"]); err != nil {
-					return nil, err
-				}
+				entry = e
 			default:
-				return nil, Errorf("include in %s: each entry must be a string or a mapping", strconv.Quote(f.path))
+				return nil, Errorf("include in %s: each entry must be a string or a mapping", q)
+			}
+			paths, err := strs("include path", entry["path"])
+			if err != nil {
+				return nil, err
+			}
+			pd, err := strs("include project_directory", entry["project_directory"])
+			if err != nil {
+				return nil, err
+			}
+			envs, err := strs("include env_file", entry["env_file"])
+			if err != nil {
+				return nil, err
+			}
+			if err := check("include", paths, !fromExtends); err != nil {
+				return nil, err
+			}
+			if err := check("include project_directory", pd, !nested); err != nil {
+				return nil, err
+			}
+			if err := check("include env_file", envs, !nested); err != nil {
+				return nil, err
 			}
 			if len(paths) == 0 {
 				continue
 			}
-			if projectDir == "" {
-				projectDir = filepath.Dir(abs(f.bases[0], paths[0]))
+			projectDir := filepath.Dir(abs(f.bases[0], paths[0]))
+			if len(pd) > 0 {
+				projectDir = abs(f.bases[0], pd[0])
 			}
 			if len(envs) == 0 {
 				// compose-go reads the .env of the included project; it can be a symlink that points out.
 				if err := insideDir(dir, filepath.Join(projectDir, ".env")); err != nil {
-					return nil, Errorf("include in %s: %s", strconv.Quote(f.path), quoteMsg(err.Error()))
+					return nil, Errorf("include in %s: %s", q, quoteMsg(err.Error()))
 				}
+			}
+			via := "include"
+			if fromExtends {
+				via = "extends"
 			}
 			for _, p := range paths {
 				for _, base := range f.bases {
 					q := abs(base, p)
-					next = append(next, refFile{q, []string{projectDir, filepath.Dir(q)}})
+					next = append(next, refFile{q, []string{projectDir, filepath.Dir(q)}, via})
 				}
 			}
 		}
@@ -186,16 +209,25 @@ func references(dir string, f refFile, doc map[string]any) ([]refFile, error) {
 		if ext == nil || ext["file"] == nil {
 			continue
 		}
-		files, err := check(fmt.Sprintf("services.%s.extends.file", name), ext["file"])
-		if err != nil {
+		what := fmt.Sprintf("services.%s.extends.file", name)
+		file, ok := ext["file"].(string)
+		if !ok {
+			return nil, Errorf("%s in %s: the value must be a string", what, q)
+		}
+		if err := check(what, []string{file}, !fromExtends); err != nil {
 			return nil, err
 		}
-		for _, p := range files {
-			for _, base := range f.bases {
-				q := abs(base, p)
-				next = append(next, refFile{q, append([]string{filepath.Dir(q)}, f.bases...)})
-			}
+		for _, base := range f.bases {
+			q := abs(base, file)
+			next = append(next, refFile{q, append([]string{filepath.Dir(q)}, f.bases...), "extends"})
 		}
 	}
 	return next, nil
+}
+
+func abs(base, p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(base, p)
 }

@@ -77,7 +77,7 @@ local development only. It does not replace Docker Compose.
 |---|---|
 | Tested runtime | `container` 1.7.1, Apple commit `a15b460`, macOS 27.2.1, arm64 |
 | Go | 1.26.11 (`go.mod`; the `auto` toolchain setting downloads it if the installed Go is older), `CGO_ENABLED=0`, darwin/arm64 only |
-| Pinned dependencies | cobra v1.10.2. compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old at the time of selection). logrus v1.10.1 (only to catch compose-go warnings, D19). go.yaml.in/yaml/v4 v4.0.0-rc.4 (to read `include` and `extends` first, D21). Other modules come from compose-go. Tools with `go run`: govulncheck v1.9.0, staticcheck v0.8.2 |
+| Pinned dependencies | cobra v1.10.2. compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old at the time of selection). logrus v1.10.1 (only to catch compose-go warnings, D19). Other modules come from compose-go (also go.yaml.in/yaml/v4). Tools with `go run`: govulncheck v1.9.0, staticcheck v0.8.2 |
 | Module path | `github.com/danieldonoghue/container-compose`. The repository is private for now |
 | Plugin location | `/usr/local/libexec/container-plugins/compose/{config.toml,bin/compose}`. argv[0] is the absolute path of the binary |
 | `container` binary | `/usr/local/bin/container`, or an absolute path in `--container-bin`. Never a `$PATH` search |

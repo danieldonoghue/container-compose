@@ -1240,3 +1240,49 @@ func TestSettingsDoc(t *testing.T) {
 		t.Errorf("docs/SETTINGS.md is not current; run make docs (%v)", err)
 	}
 }
+
+// The cases of the second review: each one loaded a file outside the project before the fix.
+func TestReferencesReviewCases(t *testing.T) {
+	outside := writeProject(t, "outside", map[string]string{
+		"compose.yaml": "services:\n  v:\n    image: alpine\n",
+		"creds":        "LEAK=x\n",
+		".env":         "LEAK=y\n",
+	})
+	inc := "services:\n  i:\n    image: alpine\n"
+	for name, files := range map[string]map[string]string{
+		"key case Path":        {"compose.yaml": "include: [{Path: OUT/compose.yaml}]\n"},
+		"key case PATH":        {"compose.yaml": "include: [{PATH: REL/compose.yaml}]\n"},
+		"key case Env_File":    {"compose.yaml": "include: [{path: inc.yaml, Env_File: REL/creds}]\n", "inc.yaml": inc},
+		"key case Project_Dir": {"compose.yaml": "include: [{path: inc.yaml, Project_Directory: REL}]\n", "inc.yaml": inc},
+		"reset merge extends":  {"compose.yaml": "x-a: &a {file: REL/compose.yaml, service: v}\nservices:\n  a:\n    extends:\n      <<: *a\n      file: !reset inside.yaml\n", "inside.yaml": "services:\n  v:\n    image: alpine\n"},
+		"reset merge include":  {"compose.yaml": "x-a: &a {path: REL/compose.yaml}\ninclude:\n  - <<: *a\n    path: !reset inc.yaml\n", "inc.yaml": inc},
+		"reset merge env_file": {"compose.yaml": "x-a: &a {path: inc.yaml, env_file: REL/creds}\ninclude:\n  - <<: *a\n    env_file: !reset inc.env\n", "inc.yaml": inc, "inc.env": "A=1\n"},
+		"nested env_file":      {"compose.yaml": "include: [inc/a.yaml]\n", "inc/a.yaml": "include: [{path: b.yaml, env_file: ../creds}]\n", "inc/b.yaml": inc},
+		"nested project_dir":   {"compose.yaml": "include: [inc/a.yaml]\n", "inc/a.yaml": "include: [{path: b.yaml, project_directory: ..}]\n", "inc/b.yaml": inc},
+		"nested extends file":  {"compose.yaml": "services:\n  a:\n    extends: {file: base/b.yaml, service: b}\n", "base/b.yaml": "services:\n  b:\n    extends: {file: c.yaml, service: c}\n", "base/c.yaml": "services:\n  c:\n    image: alpine\n"},
+		"extends file list":    {"compose.yaml": "services:\n  a:\n    extends: {file: [x.yaml], service: v}\n", "x.yaml": "services:\n  v:\n    image: alpine\n"},
+		"two contexts":         {"compose.yaml": "include: [a/b/x.yaml, {path: a/b/x.yaml, project_directory: .}]\n", "a/b/x.yaml": "include: [{path: y.yaml, env_file: ../../creds}]\n" + inc, "a/b/y.yaml": "services:\n  y:\n    image: alpine\n"},
+	} {
+		dir := writeProject(t, "p", nil)
+		rel, _ := filepath.Rel(dir, outside)
+		for f, c := range files {
+			os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755)
+			c = strings.ReplaceAll(strings.ReplaceAll(c, "OUT", outside), "REL", rel)
+			os.WriteFile(filepath.Join(dir, f), []byte(c), 0o644)
+		}
+		if _, err := load(t, Options{}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	// A relative -f from another directory, and a nested include without paths that depend on the
+	// current directory, still load.
+	dir := writeProject(t, "ok", map[string]string{"compose.yaml": "include: [inc/a.yaml]\n" + strings.Replace(inc, "i:", "m:", 1)})
+	os.MkdirAll(filepath.Join(dir, "inc"), 0o755)
+	os.WriteFile(filepath.Join(dir, "inc", "a.yaml"), []byte("include: [b.yaml]\n"+inc), 0o644)
+	os.WriteFile(filepath.Join(dir, "inc", "b.yaml"), []byte("services:\n  b:\n    image: alpine\n"), 0o644)
+	t.Chdir(filepath.Dir(dir))
+	if p, err := load(t, Options{Files: []string{"ok/compose.yaml"}}); err != nil || len(p.Services) != 3 {
+		t.Errorf("valid nested include with a relative -f: %v", err)
+	}
+}

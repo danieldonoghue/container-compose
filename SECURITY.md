@@ -114,12 +114,23 @@ stay:
 - **`include` and `extends`** can name a file, a `project_directory` or an `env_file` outside the
   project directory. An `include` also reads the `.env` file of its project directory. Each of these
   could bring values from another project into a container. compose-go reads them with its internal
-  loader, so a hook cannot see all final paths. Thus the tool reads the `include` and `extends`
-  entries of each file itself before compose-go loads them (`internal/project/references.go`), also in
-  nested files. Each path must be in the project directory after symlinks. The tool checks a relative
-  path against each directory that compose-go can use as its base. These settings cannot use
-  interpolation (`$`), so the check sees the same value as compose-go. Each of these files gets the
-  size limit, to a maximum of 256 files.
+  loader, so a hook cannot see all final paths. Thus the tool examines the `include` and `extends`
+  entries of each file before the full load (`internal/project/references.go`), also in nested files.
+  compose-go decodes each file for this check, with `!reset`, `!override` and merge keys, so the check
+  sees the values that compose-go uses. The rules:
+  - Each path must be in the project directory after symlinks. The tool checks a relative path against
+    each directory that compose-go can use as its base.
+  - An include entry can have only the keys `path`, `project_directory` and `env_file`, in lowercase.
+    compose-go also accepts other letter case.
+  - These settings cannot use interpolation (`$`).
+  - In a file from `include`, an include entry cannot have a relative `env_file` or
+    `project_directory`. In a file from `extends`, no include path or `extends.file` can be relative.
+    In these nested files, compose-go joins such a path with a relative working directory, so the
+    result depends on the current directory of the process. Use the first Compose file for these
+    settings.
+  - Each of these files gets the size limit, to a maximum of 256 files.
+- **A panic in compose-go** (for example from a value of the wrong type) gives an error, not a stack
+  trace.
 - **`.env` files.** The `.env` file that compose-go finds itself must be in its directory after
   symlinks. A `COMPOSE_FILE` in a `.env` file can name only files in the directory of that `.env` file.
   Otherwise a cloned repository could choose the Compose file, and thus the directory, of another

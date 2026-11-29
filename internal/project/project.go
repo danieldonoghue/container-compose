@@ -232,9 +232,15 @@ func (h *logHook) Fire(e *logrus.Entry) error {
 	return nil
 }
 
-func Load(ctx context.Context, opts Options) (*Project, error) {
+func Load(ctx context.Context, opts Options) (p *Project, err error) {
 	logMu.Lock()
 	defer logMu.Unlock()
+	// A hostile file must not stop the tool with a stack trace (compose-go has type assertions).
+	defer func() {
+		if r := recover(); r != nil {
+			p, err = nil, Errorf("the Compose file cannot be loaded: %s", quoteMsg(fmt.Sprint(r)))
+		}
+	}()
 	hook := &logHook{}
 	oldOut, oldHooks := logrus.StandardLogger().Out, logrus.StandardLogger().ReplaceHooks(logrus.LevelHooks{})
 	logrus.SetOutput(io.Discard)
@@ -255,7 +261,7 @@ func Load(ctx context.Context, opts Options) (*Project, error) {
 			shell[k] = v
 		}
 	}
-	p, err := normalise(tp, opts)
+	p, err = normalise(tp, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +323,7 @@ func loadCompose(ctx context.Context, opts Options, loadOpts ...func(*loader.Opt
 	if err != nil {
 		return nil, Errorf("%s", quoteMsg(err.Error()))
 	}
-	if err := checkReferences(wd, o.ConfigPaths); err != nil {
+	if err := checkReferences(ctx, wd, o.ConfigPaths); err != nil {
 		return nil, err
 	}
 	tp, err := o.LoadProject(ctx)
