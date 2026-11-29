@@ -1084,3 +1084,25 @@ func TestExternalSecret(t *testing.T) {
 		t.Errorf("external names %v", got)
 	}
 }
+
+func TestComposeFileFromDotEnv(t *testing.T) {
+	victim := writeProject(t, "victim", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n"})
+	writeProject(t, "p", map[string]string{
+		"compose.yaml":  "services:\n  b:\n    image: alpine\n",
+		"override.yaml": "services:\n  b:\n    command: [x]\n",
+		".env":          "COMPOSE_FILE=" + victim + "/compose.yaml:override.yaml\n",
+	})
+	if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "COMPOSE_FILE") {
+		t.Fatalf("accepted a COMPOSE_FILE outside the directory of .env: %v", err)
+	}
+	os.WriteFile(".env", []byte("COMPOSE_FILE=compose.yaml:override.yaml\n"), 0o644)
+	p, err := load(t, Options{})
+	if err != nil || len(p.ComposeFiles) != 2 {
+		t.Fatalf("refused a COMPOSE_FILE inside the project: %v", err)
+	}
+	// The shell environment of the user is trusted.
+	os.WriteFile(".env", nil, 0o644)
+	if _, err := load(t, Options{Environ: []string{"COMPOSE_FILE=" + victim + "/compose.yaml"}}); err != nil {
+		t.Errorf("refused COMPOSE_FILE from the environment: %v", err)
+	}
+}

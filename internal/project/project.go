@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/compose-spec/compose-go/v2/cli"
+	"github.com/compose-spec/compose-go/v2/consts"
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/sirupsen/logrus"
@@ -273,7 +274,7 @@ func loadCompose(ctx context.Context, opts Options, loadOpts ...func(*loader.Opt
 	}
 	// compose-go must not read env_file and label_file. The tool reads them itself after the path
 	// check (SECURITY.md §4a).
-	steps := []cli.ProjectOptionsFn{cli.WithDotEnv, cli.WithConfigFileEnv, cli.WithDefaultConfigPath,
+	steps := []cli.ProjectOptionsFn{cli.WithDotEnv, cli.WithConfigFileEnv, composeFileFromDotEnv(opts), cli.WithDefaultConfigPath,
 		cli.WithName(opts.ProjectName), cli.WithResolvedPaths(true),
 		cli.WithoutEnvironmentResolution, cli.WithoutLabelsResolution, cli.WithLoadOptions(loadOpts...)}
 	if len(opts.Profiles) > 0 {
@@ -344,6 +345,30 @@ func secretWarnings(p *Project, looked map[string]bool, shell map[string]string)
 
 // checkFiles applies the size limit before compose-go reads the files. Files from `include` and
 // `extends` do not get this check (SECURITY.md T12).
+// composeFileFromDotEnv refuses a COMPOSE_FILE from a .env file that names a file outside the
+// directory of the .env file. Such a file would choose another project directory (SECURITY.md T9).
+func composeFileFromDotEnv(opts Options) cli.ProjectOptionsFn {
+	return func(o *cli.ProjectOptions) error {
+		v, ok := o.Environment[consts.ComposeFilePath]
+		if !ok || len(opts.Files) > 0 || slices.Contains(environ(opts), consts.ComposeFilePath+"="+v) {
+			return nil
+		}
+		for _, f := range o.ConfigPaths {
+			inside := false
+			for _, env := range o.EnvFiles {
+				if insideDir(filepath.Dir(env), f) == nil {
+					inside = true
+					break
+				}
+			}
+			if !inside {
+				return Errorf("COMPOSE_FILE in a .env file names %s, which is not in the directory of the .env file", strconv.Quote(f))
+			}
+		}
+		return nil
+	}
+}
+
 func checkFiles(files []string) error {
 	for _, f := range files {
 		fi, err := os.Stat(f)
