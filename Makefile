@@ -9,20 +9,24 @@ VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS     := -s -w -X github.com/danieldonoghue/container-compose/internal/version.Version=$(VERSION) -X github.com/danieldonoghue/container-compose/internal/version.Commit=$(COMMIT)
 GOFLAGS_REL := -trimpath -buildvcs=true
+# The exact Go of go.mod, also when a newer Go is installed. Then the same commit gives the same binary.
+GO_VERSION  := $(shell awk '/^go /{print $$2}' go.mod)
 
 # Pinned (DESIGN.md D18). v1.10.0 was 12 days old at the time of selection.
 GOVULNCHECK_VERSION := v1.9.0
+# Pinned (DESIGN.md D22).
+STATICCHECK_VERSION := v0.8.2
 
 PREFIX      ?= $(HOME)/.local
 PLUGIN_ROOT ?= /usr/local/libexec/container-plugins
 PLUGIN_DIR  := $(PLUGIN_ROOT)/compose
 
-.PHONY: all build test check vet fmt-check integration fuzz clean install uninstall install-plugin uninstall-plugin checksums vuln help
+.PHONY: all build test check vet fmt-check integration fuzz clean install uninstall install-plugin uninstall-plugin checksums vuln lint help
 
 all: check build ## Run all checks and build the binary
 
 build: ## Build the container-compose binary for Apple container
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build $(GOFLAGS_REL) -ldflags '$(LDFLAGS)' -o $(DIST)/$(BINARY) $(PKG)
+	GOTOOLCHAIN=go$(GO_VERSION) CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build $(GOFLAGS_REL) -ldflags '$(LDFLAGS)' -o $(DIST)/$(BINARY) $(PKG)
 
 test: ## Run the Go test suite
 	go test ./...
@@ -38,6 +42,10 @@ check: fmt-check vet test ## Run formatting, vet, and test checks
 # Not part of check: it needs the network (vuln.go.dev), and a new database entry must not block commits.
 vuln: ## Scan for known vulnerabilities in code that we call (needs network)
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+# Not part of check: the first run downloads staticcheck.
+lint: ## Run staticcheck (needs network the first time)
+	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
 
 # Not part of check: it takes FUZZTIME for each target, and its results can change from run to run.
 # check runs the seeds and the saved failures in testdata/fuzz. Save each new failure there.
