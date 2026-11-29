@@ -307,6 +307,11 @@ behavior, because an update of the runtime can change it.
   `a-b:c-d` must have the same length on the two sides. **The default host IP is 0.0.0.0** (all
   interfaces).
 - `--publish-socket host-path:container-path` publishes a Unix socket.
+- [run] The runtime cannot choose a host port. `-p 3000` gives `invalid publish value: 3000`, and host
+  port `0` gives `invalid publish host port range: 0`.
+- [run] With `-p 127.0.0.1:18081:80`, `lsof` showed the listener of the `container` process only on
+  `127.0.0.1:18081`. A connection to the LAN address of the Mac failed. A connection to 127.0.0.1
+  reached the process in the container.
 
 ### Connection from a container to the host [src]
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -195,7 +196,7 @@ x-container-compose:
 		got[f.Service+"/"+f.Field] = f.Severity
 	}
 	want := map[string]Severity{
-		"a/ports": Failure, "a/restart": Warning, "a/labels": Warning,
+		"a/restart": Warning, "a/labels": Warning,
 		"a/privileged": Failure, "a/depends_on": Failure,
 		"b/healthcheck": Warning, "b/networks": Failure,
 		"/networks.other": Failure, "/volumes": Failure, "/x-container-compose.discovery": Failure,
@@ -212,7 +213,7 @@ x-container-compose:
 	}
 	err = p.Err()
 	var pe *Error
-	if !errors.As(err, &pe) || !strings.Contains(err.Error(), `service "a": ports`) {
+	if !errors.As(err, &pe) || !strings.Contains(err.Error(), `service "a": privileged`) {
 		t.Errorf("Err() = %v", err)
 	}
 	for _, f := range p.Findings {
@@ -448,5 +449,57 @@ services:
 	want := []string{`/takes "AWS_SECRET_ACCESS_KEY"`, `a/takes "GITHUB_TOKEN"`}
 	if !slices.Equal(got, want) {
 		t.Errorf("warnings %q, want %q", got, want)
+	}
+}
+
+func TestPorts(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a:
+    image: alpine
+    ports: ["8080:80", "127.0.0.1:5432:5432/tcp", "9000-9001:9000-9001/udp", "[::1]:6000:6000"]
+  b:
+    image: alpine
+    ports: ["0.0.0.0:7000:7000", "192.168.1.5:7001:7001"]
+`})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := p.Service("a")
+	want := []Port{
+		{HostPort: 8080, ContainerPort: 80, Protocol: "tcp"},
+		{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: 5432, ContainerPort: 5432, Protocol: "tcp"},
+		{HostPort: 9000, ContainerPort: 9000, Protocol: "udp"},
+		{HostPort: 9001, ContainerPort: 9001, Protocol: "udp"},
+		{HostIP: netip.MustParseAddr("::1"), HostPort: 6000, ContainerPort: 6000, Protocol: "tcp"},
+	}
+	if !reflect.DeepEqual(a.Ports, want) {
+		t.Errorf("ports %+v", a.Ports)
+	}
+	var warnings int
+	for _, f := range p.Findings {
+		if f.Service == "b" && f.Field == "ports" && f.Severity == Warning {
+			warnings++
+		}
+	}
+	if warnings != 2 || p.Err() != nil {
+		t.Errorf("wide bindings: %d warnings, Err %v", warnings, p.Err())
+	}
+}
+
+func TestPortsRejects(t *testing.T) {
+	for name, ports := range map[string]string{
+		"no host port": `["3000"]`,
+		"host range":   `["8000-8001:80"]`,
+		"sctp":         `["80:80/sctp"]`,
+		"bad ip":       `["evil:80:80"]`,
+		"duplicate":    `["8080:80", "8080:81"]`,
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine, ports: " + ports + "}}"})
+		p, err := load(t, Options{})
+		if err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

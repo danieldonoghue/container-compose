@@ -146,7 +146,7 @@ func TestExitCodes(t *testing.T) {
 func TestConfig(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(
-		"name: demo\nservices: {a: {image: alpine, restart: always}, b: {image: alpine, ports: ['80:80']}}\n"), 0o644); err != nil {
+		"name: demo\nservices: {a: {image: alpine, restart: always}, b: {image: alpine, privileged: true}}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rt := fake.New()
@@ -165,7 +165,7 @@ func TestConfig(t *testing.T) {
 	if json.Unmarshal([]byte(out), &got) != nil || got.Name != "demo" || len(got.Findings) != 2 {
 		t.Errorf("config output %s", out)
 	}
-	if _, _, err := run(t, deps, "up", "-d"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "ports") {
+	if _, _, err := run(t, deps, "up", "-d"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "privileged") {
 		t.Errorf("up with an error finding: %v", err)
 	}
 	if len(rt.Calls()) != 0 {

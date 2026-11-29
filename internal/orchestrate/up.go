@@ -53,6 +53,9 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service, netName str
 		WorkingDir: s.WorkingDir,
 		Networks:   []string{netName},
 	}
+	for _, p := range s.Ports {
+		spec.Ports = append(spec.Ports, runtime.Port{HostIP: p.HostIP, HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Protocol})
+	}
 	// The runtime takes one executable. The other entrypoint words go before the command.
 	if len(s.Entrypoint) > 0 {
 		spec.Entrypoint = s.Entrypoint[0]

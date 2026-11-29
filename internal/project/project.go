@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -68,6 +69,15 @@ type Service struct {
 	Environment   map[string]string `json:"environment,omitempty"`
 	ContainerName string            `json:"container_name,omitempty"`
 	DependsOn     []Dependency      `json:"depends_on,omitempty"` // sorted by service name
+	Ports         []Port            `json:"ports,omitempty"`
+}
+
+// A Port without HostIP binds to 127.0.0.1 (D9). The runtime cannot choose a host port.
+type Port struct {
+	HostIP        netip.Addr `json:"host_ip,omitzero"`
+	HostPort      int        `json:"host_port"`
+	ContainerPort int        `json:"container_port"`
+	Protocol      string     `json:"protocol"`
 }
 
 type Dependency struct {
@@ -356,6 +366,9 @@ func normalise(tp *types.Project, strict bool) (*Project, error) {
 	if err := checkUnique(p.Services); err != nil {
 		return nil, err
 	}
+	if err := checkPorts(p.Services); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -485,6 +498,17 @@ func normaliseService(s types.ServiceConfig) (Service, []Finding, error) {
 		}
 		out.ContainerName = s.ContainerName
 	}
+	for _, sp := range s.Ports {
+		port, msg := normalisePort(sp)
+		if msg != "" {
+			find(Failure, "ports", msg)
+			continue
+		}
+		if port.HostIP.IsValid() && !port.HostIP.IsLoopback() {
+			find(Warning, "ports", fmt.Sprintf("port %d is published on %s; other computers can connect to it", port.HostPort, port.HostIP))
+		}
+		out.Ports = append(out.Ports, port)
+	}
 	for _, k := range sortedKeys(s.Environment) {
 		v := s.Environment[k]
 		if err := validate.EnvName(k); err != nil {
@@ -579,6 +603,54 @@ func insideDir(dir, path string) error {
 	rel, err := filepath.Rel(root, resolved)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return fmt.Errorf("file %s is outside the project directory %s", strconv.Quote(path), strconv.Quote(dir))
+	}
+	return nil
+}
+
+func normalisePort(sp types.ServicePortConfig) (Port, string) {
+	p := Port{ContainerPort: int(sp.Target), Protocol: sp.Protocol}
+	if p.Protocol == "" {
+		p.Protocol = "tcp"
+	}
+	if err := validate.Protocol(p.Protocol); err != nil {
+		return Port{}, err.Error()
+	}
+	if err := validate.Port(p.ContainerPort); err != nil {
+		return Port{}, err.Error()
+	}
+	if sp.Published == "" {
+		return Port{}, fmt.Sprintf("container port %d has no host port; the runtime cannot choose one", p.ContainerPort)
+	}
+	hp, err := strconv.Atoi(sp.Published)
+	if err != nil || validate.Port(hp) != nil {
+		return Port{}, fmt.Sprintf("host port %s: only one port from 1 to 65535 is supported", strconv.Quote(sp.Published))
+	}
+	p.HostPort = hp
+	if sp.HostIP != "" {
+		ip, err := validate.IP(sp.HostIP)
+		if err != nil {
+			return Port{}, err.Error()
+		}
+		p.HostIP = ip
+	}
+	return p, ""
+}
+
+// checkPorts: two services cannot publish the same host port.
+func checkPorts(services []Service) error {
+	seen := map[string]string{}
+	for _, s := range services {
+		for _, p := range s.Ports {
+			ip := "127.0.0.1"
+			if p.HostIP.IsValid() {
+				ip = p.HostIP.String()
+			}
+			key := fmt.Sprintf("%s:%d/%s", ip, p.HostPort, p.Protocol)
+			if other, ok := seen[key]; ok {
+				return Errorf("services %s and %s both publish %s", strconv.Quote(other), strconv.Quote(s.Name), key)
+			}
+			seen[key] = s.Name
+		}
 	}
 	return nil
 }

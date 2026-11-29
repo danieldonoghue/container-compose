@@ -140,7 +140,7 @@ var serviceFields = map[string]rule{
 	"Dockerfile":  errorUntil("Milestone 5"),
 	"Expose":      harmless(), // containers on one network can connect to all ports
 	"HealthCheck": warnUntil("Milestone 4"),
-	"Ports":       errorUntil("Milestone 4"),
+	"Ports":       sup(),
 	"StdinOpen":   warnNever(),
 	"Tty":         warnNever(),
 }
