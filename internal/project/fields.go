@@ -111,7 +111,7 @@ var serviceFields = map[string]rule{
 	"PidsLimit":         warnNever(),
 	"Platform":          sup(),
 	"Privileged":        errorNever(),
-	"PullPolicy":        warnUntil("Milestone 5"),
+	"PullPolicy":        warnUntil("a later version"),
 	"PullRefreshAfter":  warnNever(),
 	"ReadOnly":          sup(),
 	"Runtime":           errorNever(),
@@ -137,7 +137,7 @@ var serviceFields = map[string]rule{
 	// WorkloadSpec
 	"Build":       sup(), // the build table in build.go
 	"DependsOn":   orch(),
-	"Dockerfile":  errorUntil("Milestone 5"),
+	"Dockerfile":  errorUntil("a later version"),
 	"Expose":      harmless(), // containers on one network can connect to all ports
 	"HealthCheck": orch(),     // runs through container exec (D10)
 	"Ports":       sup(),

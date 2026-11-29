@@ -1225,3 +1225,18 @@ func TestHostileProjectNameIsNormalised(t *testing.T) {
 		}
 	}
 }
+
+// docs/SETTINGS.md is generated. UPDATE_DOCS=1 (make docs) writes it again.
+func TestSettingsDoc(t *testing.T) {
+	path := filepath.Join("..", "..", "docs", "SETTINGS.md")
+	want := SettingsDoc()
+	if os.Getenv("UPDATE_DOCS") == "1" {
+		if err := os.WriteFile(path, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Errorf("docs/SETTINGS.md is not current; run make docs (%v)", err)
+	}
+}

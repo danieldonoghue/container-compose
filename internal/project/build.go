@@ -44,7 +44,7 @@ var buildFields = map[string]rule{
 	"Isolation":          warnNever(),
 	"Network":            warnNever(),
 	"Target":             sup(),
-	"Secrets":            errorUntil("a later milestone"),
+	"Secrets":            errorUntil("a later version"),
 	"ShmSize":            warnNever(),
 	"Tags":               warnNever(),
 	"Ulimits":            warnNever(),

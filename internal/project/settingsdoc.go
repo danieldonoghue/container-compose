@@ -1,0 +1,120 @@
+package project
+
+import (
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+
+	"github.com/compose-spec/compose-go/v2/types"
+)
+
+// settingNotes add facts to the generated table that the group does not tell. Keys are Go field
+// names; "build." is the prefix for the build table.
+var settingNotes = map[string]string{
+	"Build":           "See the build settings below",
+	"Configs":         "Read-only file mounts. `file:` must be in the project directory",
+	"ContainerName":   "Letters, digits, `_` and `-` only (no `.`)",
+	"CPUS":            "Whole CPUs only. Also `deploy.resources.limits.cpus`",
+	"Deploy":          "Only `resources.limits` (CPUs and memory)",
+	"DependsOn":       "`service_started`, `service_healthy` and `service_completed_successfully`",
+	"DomainName":      "Gives a warning",
+	"EnvFiles":        "Each file must be in the project directory",
+	"Environment":     "The values go to the runtime in an env file, never in argv",
+	"Extends":         "`file:` must be in the project directory",
+	"Extensions":      "`x-*` keys",
+	"ExtraHosts":      "Goes into the generated hosts file. `host-gateway` is the Mac",
+	"HealthCheck":     "Runs with `container exec`. Also from the image",
+	"Hostname":        "Through the container name (the runtime uses its first label)",
+	"LabelFiles":      "Each file must be in the project directory",
+	"Labels":          "The prefix `dev.container-compose.` is for the tool only",
+	"MemLimit":        "200 MiB or more. Also `deploy.resources.limits.memory`",
+	"Networks":        "Aliases go into the generated hosts files",
+	"Platform":        "`linux/arm64`, or `linux/amd64` through Rosetta",
+	"Ports":           "The host IP is 127.0.0.1 if the file does not give one. A host port is necessary",
+	"Restart":         "Only `no`. Other values give a warning: the runtime has no restart policies",
+	"Scale":           "Only 1",
+	"Secrets":         "Read-only file mounts. `file:` must be in the project directory; `external: true` uses the keychain",
+	"StopGracePeriod": "A label on the container, so `stop` and `down` use it also without the file",
+	"StopSignal":      "A label on the container, so `stop` and `down` use it also without the file",
+	"Tmpfs":           "No size or mode",
+	"Volumes":         "Bind sources must be in the project directory, unless you use `--allow-outside-mounts`",
+	"build.Args":      "The values are in the process list while the build runs (SECURITY.md T6)",
+	"build.Context":   "Must be in the project directory, unless you use `--allow-outside-mounts`",
+	"build.Platforms": "Only `linux/arm64`",
+}
+
+func groupText(r rule) string {
+	switch r.group {
+	case Supported:
+		return "Supported"
+	case Orchestrator:
+		return "Supported (the tool does it)"
+	case IgnoredHarmless:
+		return "Ignored (no effect on a local stack)"
+	}
+	s := "Not supported: warning"
+	if r.err {
+		s = "Not supported: error, `up` stops"
+	}
+	if r.later != "" {
+		s += " (" + r.later + ")"
+	}
+	return s
+}
+
+func settingsRows(v any, rules map[string]rule, notePrefix string) []string {
+	var rows []string
+	walkFields(reflect.ValueOf(v), func(f reflect.StructField, _ reflect.Value) {
+		name := yamlName(f)
+		if name == f.Name {
+			return // not a key of the file (internal to compose-go)
+		}
+		if strings.HasPrefix(name, "#") {
+			name = "x-*"
+		}
+		r := rules[f.Name]
+		row := fmt.Sprintf("| `%s` | %s |", name, groupText(r))
+		if n := settingNotes[notePrefix+f.Name]; n != "" {
+			row = fmt.Sprintf("| `%s` | %s. %s |", name, groupText(r), n)
+		}
+		rows = append(rows, row)
+	})
+	sort.Strings(rows)
+	return rows
+}
+
+// SettingsDoc gives docs/SETTINGS.md. It comes from the field tables, so it agrees with the code.
+func SettingsDoc() string {
+	var b strings.Builder
+	b.WriteString(`# Compose settings
+
+This file is generated from the field tables in ` + "`internal/project`" + `. Do not change it by hand.
+Do ` + "`make docs`" + ` after a change to the tables.
+
+Each setting of a service is in one group (CLAUDE.md rule 5):
+
+- **Supported**: the tool changes it into a runtime option, or does it itself.
+- **Ignored**: it has no effect on a local stack.
+- **Not supported**: it gives a finding. An error stops ` + "`up`" + `. A warning does not. With ` + "`--strict`" + `,
+  each finding is an error.
+
+## Service settings
+
+| Setting | What the tool does |
+|---|---|
+`)
+	for _, r := range settingsRows(types.ServiceConfig{}, serviceFields, "") {
+		b.WriteString(r + "\n")
+	}
+	b.WriteString(`
+## Build settings (` + "`build:`" + `)
+
+| Setting | What the tool does |
+|---|---|
+`)
+	for _, r := range settingsRows(types.BuildConfig{}, buildFields, "build.") {
+		b.WriteString(r + "\n")
+	}
+	return b.String()
+}

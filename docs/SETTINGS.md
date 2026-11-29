@@ -1,0 +1,148 @@
+# Compose settings
+
+This file is generated from the field tables in `internal/project`. Do not change it by hand.
+Do `make docs` after a change to the tables.
+
+Each setting of a service is in one group (CLAUDE.md rule 5):
+
+- **Supported**: the tool changes it into a runtime option, or does it itself.
+- **Ignored**: it has no effect on a local stack.
+- **Not supported**: it gives a finding. An error stops `up`. A warning does not. With `--strict`,
+  each finding is an error.
+
+## Service settings
+
+| Setting | What the tool does |
+|---|---|
+| `annotations` | Not supported: warning |
+| `attach` | Ignored (no effect on a local stack) |
+| `blkio_config` | Not supported: warning |
+| `build` | Supported. See the build settings below |
+| `cap_add` | Supported |
+| `cap_drop` | Supported |
+| `cgroup_parent` | Not supported: warning |
+| `cgroup` | Not supported: warning |
+| `command` | Supported |
+| `configs` | Supported. Read-only file mounts. `file:` must be in the project directory |
+| `container_name` | Supported. Letters, digits, `_` and `-` only (no `.`) |
+| `cpu_count` | Not supported: warning |
+| `cpu_percent` | Not supported: warning |
+| `cpu_period` | Not supported: warning |
+| `cpu_quota` | Not supported: warning |
+| `cpu_rt_period` | Not supported: warning |
+| `cpu_rt_runtime` | Not supported: warning |
+| `cpu_shares` | Not supported: warning |
+| `cpus` | Supported. Whole CPUs only. Also `deploy.resources.limits.cpus` |
+| `cpuset` | Not supported: warning |
+| `credential_spec` | Not supported: warning |
+| `depends_on` | Supported (the tool does it). `service_started`, `service_healthy` and `service_completed_successfully` |
+| `deploy` | Supported (the tool does it). Only `resources.limits` (CPUs and memory) |
+| `develop` | Ignored (no effect on a local stack) |
+| `device_cgroup_rules` | Not supported: error, `up` stops |
+| `devices` | Not supported: error, `up` stops |
+| `dns_opt` | Not supported: error, `up` stops |
+| `dns_search` | Not supported: error, `up` stops |
+| `dns` | Not supported: error, `up` stops |
+| `dockerfile` | Not supported: error, `up` stops (a later version) |
+| `domainname` | Supported (the tool does it). Gives a warning |
+| `entrypoint` | Supported |
+| `env_file` | Supported. Each file must be in the project directory |
+| `environment` | Supported. The values go to the runtime in an env file, never in argv |
+| `expose` | Ignored (no effect on a local stack) |
+| `extends` | Supported (the tool does it). `file:` must be in the project directory |
+| `external_links` | Not supported: error, `up` stops |
+| `extra_hosts` | Supported (the tool does it). Goes into the generated hosts file. `host-gateway` is the Mac |
+| `gpus` | Not supported: error, `up` stops |
+| `group_add` | Not supported: error, `up` stops |
+| `healthcheck` | Supported (the tool does it). Runs with `container exec`. Also from the image |
+| `hostname` | Supported. Through the container name (the runtime uses its first label) |
+| `image` | Supported |
+| `init` | Supported |
+| `ipc` | Not supported: error, `up` stops |
+| `isolation` | Not supported: warning |
+| `label_file` | Supported. Each file must be in the project directory |
+| `labels` | Supported. The prefix `dev.container-compose.` is for the tool only |
+| `links` | Not supported: error, `up` stops |
+| `log_driver` | Not supported: warning |
+| `log_opt` | Not supported: warning |
+| `logging` | Not supported: warning |
+| `mac_address` | Not supported: warning |
+| `mem_limit` | Supported. 200 MiB or more. Also `deploy.resources.limits.memory` |
+| `mem_reservation` | Not supported: warning |
+| `mem_swappiness` | Not supported: warning |
+| `memswap_limit` | Not supported: warning |
+| `models` | Not supported: error, `up` stops |
+| `name` | Supported |
+| `net` | Not supported: error, `up` stops |
+| `network_mode` | Not supported: error, `up` stops |
+| `networks` | Supported (the tool does it). Aliases go into the generated hosts files |
+| `oom_kill_disable` | Not supported: warning |
+| `oom_score_adj` | Not supported: warning |
+| `pid` | Not supported: error, `up` stops |
+| `pids_limit` | Not supported: warning |
+| `platform` | Supported. `linux/arm64`, or `linux/amd64` through Rosetta |
+| `ports` | Supported. The host IP is 127.0.0.1 if the file does not give one. A host port is necessary |
+| `post_start` | Not supported: error, `up` stops |
+| `pre_start` | Not supported: error, `up` stops |
+| `pre_stop` | Not supported: error, `up` stops |
+| `privileged` | Not supported: error, `up` stops |
+| `profiles` | Supported (the tool does it) |
+| `provider` | Not supported: error, `up` stops |
+| `pull_policy` | Not supported: warning (a later version) |
+| `pull_refresh_after` | Not supported: warning |
+| `read_only` | Supported |
+| `restart` | Supported (the tool does it). Only `no`. Other values give a warning: the runtime has no restart policies |
+| `runtime` | Not supported: error, `up` stops |
+| `scale` | Supported (the tool does it). Only 1 |
+| `secrets` | Supported. Read-only file mounts. `file:` must be in the project directory; `external: true` uses the keychain |
+| `security_opt` | Not supported: error, `up` stops |
+| `shm_size` | Supported |
+| `stdin_open` | Not supported: warning |
+| `stop_grace_period` | Supported (the tool does it). A label on the container, so `stop` and `down` use it also without the file |
+| `stop_signal` | Supported (the tool does it). A label on the container, so `stop` and `down` use it also without the file |
+| `storage_opt` | Not supported: warning |
+| `sysctls` | Not supported: error, `up` stops |
+| `tmpfs` | Supported. No size or mode |
+| `tty` | Not supported: warning |
+| `ulimits` | Supported |
+| `umask` | Not supported: warning |
+| `use_api_socket` | Not supported: error, `up` stops |
+| `user` | Supported |
+| `userns_mode` | Not supported: error, `up` stops |
+| `uts` | Not supported: error, `up` stops |
+| `volume_driver` | Not supported: warning |
+| `volumes_from` | Not supported: error, `up` stops |
+| `volumes` | Supported. Bind sources must be in the project directory, unless you use `--allow-outside-mounts` |
+| `working_dir` | Supported |
+| `x-*` | Ignored (no effect on a local stack). `x-*` keys |
+
+## Build settings (`build:`)
+
+| Setting | What the tool does |
+|---|---|
+| `additional_contexts` | Not supported: error, `up` stops |
+| `args` | Supported. The values are in the process list while the build runs (SECURITY.md T6) |
+| `cache_from` | Not supported: warning |
+| `cache_to` | Not supported: warning |
+| `context` | Supported. Must be in the project directory, unless you use `--allow-outside-mounts` |
+| `dockerfile_inline` | Not supported: error, `up` stops |
+| `dockerfile` | Supported |
+| `entitlements` | Not supported: error, `up` stops |
+| `extra_hosts` | Not supported: error, `up` stops |
+| `isolation` | Not supported: warning |
+| `labels` | Not supported: warning |
+| `network` | Not supported: warning |
+| `no_cache_filter` | Not supported: warning |
+| `no_cache` | Supported |
+| `platforms` | Supported (the tool does it). Only `linux/arm64` |
+| `privileged` | Not supported: error, `up` stops |
+| `provenance` | Not supported: warning |
+| `pull` | Supported |
+| `sbom` | Not supported: warning |
+| `secrets` | Not supported: error, `up` stops (a later version) |
+| `shm_size` | Not supported: warning |
+| `ssh` | Not supported: error, `up` stops |
+| `tags` | Not supported: warning |
+| `target` | Supported |
+| `ulimits` | Not supported: warning |
+| `x-*` | Ignored (no effect on a local stack) |
