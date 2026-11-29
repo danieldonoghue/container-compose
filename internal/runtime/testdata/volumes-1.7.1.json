@@ -1,0 +1,18 @@
+[
+  {
+    "configuration": {
+      "creationDate": "2026-11-29T18:40:35Z",
+      "driver": "local",
+      "format": "ext4",
+      "labels": {
+        "dev.container-compose.project": "ccprobe",
+        "dev.container-compose.volume": "data"
+      },
+      "name": "ccprobe-vol",
+      "options": {},
+      "sizeInBytes": 549755813888,
+      "source": "/Users/x/Library/Application Support/com.apple.container/volumes/ccprobe-vol/volume.img"
+    },
+    "id": "ccprobe-vol"
+  }
+]

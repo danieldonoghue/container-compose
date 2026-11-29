@@ -1,0 +1,7 @@
+"volume"
+"create"
+"--label"
+"dev.container-compose.project=web"
+"--label"
+"dev.container-compose.volume=data"
+"web_data"

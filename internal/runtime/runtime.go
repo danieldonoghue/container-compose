@@ -61,8 +61,35 @@ type ContainerSpec struct {
 	// container CLI. The runtime reads each line raw: KEY=VALUE, no quotes (APPLE_CONTAINER.md §8).
 	EnvFile  string
 	Labels   map[string]string
+	Mounts   []Mount
 	Networks []string
 	Ports    []Port
+}
+
+type MountType string
+
+const (
+	MountBind   MountType = "bind"
+	MountVolume MountType = "volume"
+	MountTmpfs  MountType = "tmpfs"
+)
+
+// Mount: Source is an absolute host path (bind) or a volume name (volume). tmpfs has no Source.
+type Mount struct {
+	Type     MountType
+	Source   string
+	Target   string
+	ReadOnly bool
+}
+
+type Volume struct {
+	Name   string
+	Labels map[string]string
+}
+
+type VolumeSpec struct {
+	Name   string
+	Labels map[string]string
 }
 
 type NetworkSpec struct {
@@ -84,4 +111,7 @@ type Runtime interface {
 	ListNetworks(ctx context.Context) ([]Network, error)
 	CreateNetwork(ctx context.Context, spec NetworkSpec) error
 	DeleteNetwork(ctx context.Context, name string) error
+	ListVolumes(ctx context.Context) ([]Volume, error)
+	CreateVolume(ctx context.Context, spec VolumeSpec) error
+	DeleteVolume(ctx context.Context, name string) error
 }

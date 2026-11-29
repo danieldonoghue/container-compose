@@ -115,3 +115,13 @@ func TestParseUnknownStateAndFields(t *testing.T) {
 		t.Errorf("got %+v", cs[0])
 	}
 }
+
+func TestParseVolumes(t *testing.T) {
+	vs, err := ParseVolumes(readFixture(t, "volumes-1.7.1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 1 || vs[0].Name != "ccprobe-vol" || vs[0].Labels["dev.container-compose.volume"] != "data" {
+		t.Errorf("got %+v", vs)
+	}
+}

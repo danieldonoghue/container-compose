@@ -22,6 +22,7 @@ type Runtime struct {
 	mu         sync.Mutex
 	containers map[string]*entry
 	networks   map[string]runtime.Network
+	volumes    map[string]runtime.Volume
 	nextIP     uint32
 	calls      []string
 	failures   map[string]error
@@ -46,6 +47,7 @@ func New() *Runtime {
 			"default": {ID: "default", Labels: map[string]string{"com.apple.container.resource.role": "builtin"},
 				Subnet: netip.MustParsePrefix("192.168.64.0/24")},
 		},
+		volumes:  map[string]runtime.Volume{},
 		nextIP:   2,
 		failures: map[string]error{},
 		exits:    map[string]attachedResult{},
@@ -163,6 +165,12 @@ func (f *Runtime) Create(ctx context.Context, spec runtime.ContainerSpec) (strin
 			return "", notFound("network", n)
 		}
 	}
+	// The runtime makes a missing named volume, without labels (APPLE_CONTAINER.md §5).
+	for _, m := range spec.Mounts {
+		if _, ok := f.volumes[m.Source]; m.Type == runtime.MountVolume && !ok {
+			f.volumes[m.Source] = runtime.Volume{Name: m.Source, Labels: map[string]string{}}
+		}
+	}
 	env := map[string]string{}
 	if spec.EnvFile != "" {
 		b, err := os.ReadFile(spec.EnvFile)
@@ -181,6 +189,7 @@ func (f *Runtime) Create(ctx context.Context, spec runtime.ContainerSpec) (strin
 	spec.Command = slices.Clone(spec.Command)
 	spec.Networks = slices.Clone(spec.Networks)
 	spec.Ports = slices.Clone(spec.Ports)
+	spec.Mounts = slices.Clone(spec.Mounts)
 	f.containers[spec.Name] = &entry{spec: spec, env: env, state: runtime.StateStopped}
 	return spec.Name, nil
 }
@@ -337,6 +346,65 @@ func (f *Runtime) DeleteNetwork(ctx context.Context, name string) error {
 	}
 	delete(f.networks, name)
 	return nil
+}
+
+func (f *Runtime) ListVolumes(ctx context.Context) ([]runtime.Volume, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("volume list", ""); err != nil {
+		return nil, err
+	}
+	out := []runtime.Volume{}
+	for _, v := range f.volumes {
+		v.Labels = maps.Clone(v.Labels)
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (f *Runtime) CreateVolume(ctx context.Context, spec runtime.VolumeSpec) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("volume create", spec.Name); err != nil {
+		return err
+	}
+	if _, err := runtime.VolumeCreateArgs(spec); err != nil {
+		return err
+	}
+	if _, ok := f.volumes[spec.Name]; ok {
+		return fmt.Errorf("volume %s already exists", spec.Name)
+	}
+	f.volumes[spec.Name] = runtime.Volume{Name: spec.Name, Labels: maps.Clone(spec.Labels)}
+	return nil
+}
+
+// DeleteVolume fails while a container uses the volume, also a stopped container.
+func (f *Runtime) DeleteVolume(ctx context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("volume delete", name); err != nil {
+		return err
+	}
+	if _, ok := f.volumes[name]; !ok {
+		return notFound("volume", name)
+	}
+	for id, e := range f.containers {
+		for _, m := range e.spec.Mounts {
+			if m.Type == runtime.MountVolume && m.Source == name {
+				return fmt.Errorf("volume %s is in use by container %s", name, id)
+			}
+		}
+	}
+	delete(f.volumes, name)
+	return nil
+}
+
+// AddVolume puts a volume in place without a recorded call, for example an external volume.
+func (f *Runtime) AddVolume(v runtime.Volume) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.volumes[v.Name] = v
 }
 
 func (e *entry) view() runtime.Container {

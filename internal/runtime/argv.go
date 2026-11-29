@@ -67,6 +67,13 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 		}
 		args = append(args, "--env-file="+s.EnvFile)
 	}
+	for _, m := range s.Mounts {
+		a, err := mountArgs(m)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, a...)
+	}
 	for _, n := range s.Networks {
 		if err := validate.NetworkName(n); err != nil {
 			return nil, err
@@ -121,6 +128,61 @@ func DeleteArgs(id string, force bool) ([]string, error) {
 		return []string{"delete", "--force", id}, nil
 	}
 	return []string{"delete", id}, nil
+}
+
+// mountArgs uses -v for bind mounts and volumes. -v separates its fields with ':', and the runtime
+// takes a source with a '/' as a bind mount (APPLE_CONTAINER.md §5).
+func mountArgs(m Mount) ([]string, error) {
+	if err := validate.ContainerPath(m.Target); err != nil {
+		return nil, err
+	}
+	if strings.ContainsRune(m.Target, ':') {
+		return nil, fmt.Errorf("invalid mount target %s: contains ':'", strconv.Quote(m.Target))
+	}
+	switch m.Type {
+	case MountTmpfs:
+		if m.ReadOnly {
+			return nil, fmt.Errorf("mount %s: a read-only tmpfs is not supported", strconv.Quote(m.Target))
+		}
+		return []string{"--tmpfs", m.Target}, nil
+	case MountBind:
+		if !filepath.IsAbs(m.Source) || filepath.Clean(m.Source) != m.Source ||
+			strings.ContainsRune(m.Source, ':') || strings.ContainsFunc(m.Source, unicode.IsControl) {
+			return nil, fmt.Errorf("invalid bind source %s: must be a clean absolute path without ':'", strconv.Quote(m.Source))
+		}
+	case MountVolume:
+		if err := validate.VolumeName(m.Source); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("unknown mount type %s", strconv.Quote(string(m.Type)))
+	}
+	v := m.Source + ":" + m.Target
+	if m.ReadOnly {
+		v += ":ro"
+	}
+	return []string{"--volume", v}, nil
+}
+
+func VolumeListArgs() []string { return []string{"volume", "list", "--format", "json"} }
+
+func VolumeCreateArgs(s VolumeSpec) ([]string, error) {
+	if err := validate.VolumeName(s.Name); err != nil {
+		return nil, err
+	}
+	labels, err := labelArgs(s.Labels)
+	if err != nil {
+		return nil, err
+	}
+	args := append([]string{"volume", "create"}, labels...)
+	return append(args, s.Name), nil
+}
+
+func VolumeDeleteArgs(name string) ([]string, error) {
+	if err := validate.VolumeName(name); err != nil {
+		return nil, err
+	}
+	return []string{"volume", "delete", name}, nil
 }
 
 func NetworkListArgs() []string { return []string{"network", "list", "--format", "json"} }

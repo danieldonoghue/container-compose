@@ -137,3 +137,31 @@ func ParseNetworks(data []byte) ([]Network, error) {
 	}
 	return out, nil
 }
+
+type jsonVolume struct {
+	ID            string `json:"id"`
+	Configuration struct {
+		Name   string            `json:"name"`
+		Labels map[string]string `json:"labels"`
+	} `json:"configuration"`
+}
+
+func ParseVolumes(data []byte) ([]Volume, error) {
+	var raw []jsonVolume
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parse volume JSON: %w", err)
+	}
+	out := make([]Volume, 0, len(raw))
+	for _, r := range raw {
+		name := r.Configuration.Name
+		if name == "" {
+			name = r.ID
+		}
+		v := Volume{Name: name, Labels: r.Configuration.Labels}
+		if v.Labels == nil {
+			v.Labels = map[string]string{}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}

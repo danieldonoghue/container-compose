@@ -98,8 +98,8 @@ func (a *Apple) run(ctx context.Context, args []string) ([]byte, error) {
 }
 
 func verb(args []string) string {
-	if len(args) > 1 && args[0] == "network" {
-		return "network " + args[1]
+	if len(args) > 1 && (args[0] == "network" || args[0] == "volume") {
+		return args[0] + " " + args[1]
 	}
 	if len(args) > 0 {
 		return args[0]
@@ -221,6 +221,27 @@ func (a *Apple) CreateNetwork(ctx context.Context, spec NetworkSpec) error {
 
 func (a *Apple) DeleteNetwork(ctx context.Context, name string) error {
 	return a.simple(ctx, NetworkDeleteArgs, name)
+}
+
+func (a *Apple) ListVolumes(ctx context.Context) ([]Volume, error) {
+	out, err := a.run(ctx, VolumeListArgs())
+	if err != nil {
+		return nil, err
+	}
+	return ParseVolumes(out)
+}
+
+func (a *Apple) CreateVolume(ctx context.Context, spec VolumeSpec) error {
+	args, err := VolumeCreateArgs(spec)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, args)
+	return err
+}
+
+func (a *Apple) DeleteVolume(ctx context.Context, name string) error {
+	return a.simple(ctx, VolumeDeleteArgs, name)
 }
 
 func (a *Apple) simple(ctx context.Context, build func(string) ([]string, error), id string) error {

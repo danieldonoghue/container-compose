@@ -64,6 +64,11 @@ func TestArgvGolden(t *testing.T) {
 			"dev.container-compose.project": "web",
 		},
 		Networks: []string{"web_default"},
+		Mounts: []Mount{
+			{Type: MountBind, Source: "/Users/x/src/app", Target: "/app", ReadOnly: true},
+			{Type: MountVolume, Source: "web_data", Target: "/var/lib/data"},
+			{Type: MountTmpfs, Target: "/tmp"},
+		},
 		Ports: []Port{
 			{HostPort: 8080, ContainerPort: 80},
 			{HostIP: netip.MustParseAddr("0.0.0.0"), HostPort: 8443, ContainerPort: 443, Protocol: "tcp"},
@@ -86,6 +91,10 @@ func TestArgvGolden(t *testing.T) {
 		Labels: map[string]string{"dev.container-compose.project": "web", "dev.container-compose.network": "default"},
 	})))
 	checkGolden(t, "network-delete", must(NetworkDeleteArgs("web_default")))
+	checkGolden(t, "volume-list", VolumeListArgs())
+	checkGolden(t, "volume-create", must(VolumeCreateArgs(VolumeSpec{Name: "web_data",
+		Labels: map[string]string{"dev.container-compose.project": "web", "dev.container-compose.volume": "data"}})))
+	checkGolden(t, "volume-delete", must(VolumeDeleteArgs("web_data")))
 }
 
 func TestArgvRejects(t *testing.T) {
@@ -106,6 +115,14 @@ func TestArgvRejects(t *testing.T) {
 		"entrypoint NUL":     func(s *ContainerSpec) { s.Entrypoint = "a\x00" },
 		"workdir relative":   func(s *ContainerSpec) { s.WorkingDir = "tmp" },
 		"env file relative":  func(s *ContainerSpec) { s.EnvFile = "x.env" },
+		"bind relative":      func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountBind, Source: "src", Target: "/a"}} },
+		"bind dotdot":        func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountBind, Source: "/a/../etc", Target: "/a"}} },
+		"bind colon":         func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountBind, Source: "/a:/etc", Target: "/a"}} },
+		"target colon":       func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountVolume, Source: "v", Target: "/a:ro"}} },
+		"target relative":    func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountVolume, Source: "v", Target: "a"}} },
+		"volume slash":       func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountVolume, Source: "../v", Target: "/a"}} },
+		"volume option":      func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountVolume, Source: "-v", Target: "/a"}} },
+		"mount type":         func(s *ContainerSpec) { s.Mounts = []Mount{{Type: "npipe", Source: "/a", Target: "/a"}} },
 		"env file newline":   func(s *ContainerSpec) { s.EnvFile = "/a\n--privileged" },
 		"workdir dotdot":     func(s *ContainerSpec) { s.WorkingDir = "/a/../b" },
 	}
