@@ -58,8 +58,8 @@ func NewApple(bin string) (*Apple, error) {
 	return &Apple{bin: bin}, nil
 }
 
-// RunError keeps the stderr of `container` for the error message. Milestone 2 sends no secrets in
-// argv or in the environment, so stderr has none (SECURITY.md §5).
+// RunError keeps the stderr of `container` for the error message. No environment value is in argv or
+// in the environment of the process, so stderr has none; build arguments are the exception (SECURITY.md §5).
 type RunError struct {
 	Verb     string
 	ExitCode int

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -292,6 +293,14 @@ func TestLoadLimitsAndFiles(t *testing.T) {
 	if _, err := load(t, Options{Files: []string{"-"}}); err == nil {
 		t.Error("accepted standard input")
 	}
+	var vols strings.Builder
+	for i := range MaxVolumes + 1 {
+		fmt.Fprintf(&vols, "  v%d: {}\n", i)
+	}
+	writeProject(t, "r", map[string]string{"compose.yaml": "services: {a: {image: alpine}}\nvolumes:\n" + vols.String()})
+	if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "volumes") {
+		t.Errorf("too many volumes: %v", err)
+	}
 	t.Chdir(t.TempDir())
 	if _, err := load(t, Options{}); err == nil {
 		t.Error("found a file in an empty directory")
@@ -410,6 +419,10 @@ services:
 	}
 	if a.Environment["FROM_YAML"] != "yaml" {
 		t.Error("Redacted changed the original")
+	}
+	withArgs := &Project{Services: []Service{{Name: "s", Build: &Build{Args: map[string]string{"TOKEN": "v"}}}}}
+	if r := withArgs.Redacted(); r.Services[0].Build.Args["TOKEN"] != "***" || withArgs.Services[0].Build.Args["TOKEN"] != "v" {
+		t.Errorf("build args: %v", r.Services[0].Build.Args)
 	}
 }
 

@@ -33,6 +33,8 @@ import (
 const (
 	MaxFileSize = 4 << 20 // SECURITY.md T12
 	MaxServices = 256
+	MaxNetworks = 256
+	MaxVolumes  = 256
 
 	ExtensionKey = "x-container-compose"
 
@@ -151,15 +153,24 @@ func Errorf(format string, a ...any) error { return &Error{msg: fmt.Sprintf(form
 func (p *Project) Redacted() *Project {
 	c := *p
 	c.Services = slices.Clone(p.Services)
+	hide := func(m map[string]string) map[string]string {
+		if len(m) == 0 {
+			return m
+		}
+		out := map[string]string{}
+		for k := range m {
+			out[k] = "***"
+		}
+		return out
+	}
 	for i, s := range c.Services {
-		if len(s.Environment) == 0 {
-			continue
+		c.Services[i].Environment = hide(s.Environment)
+		// Build arguments often come from interpolation of shell variables.
+		if s.Build != nil {
+			b := *s.Build
+			b.Args = hide(b.Args)
+			c.Services[i].Build = &b
 		}
-		env := map[string]string{}
-		for k := range s.Environment {
-			env[k] = "***"
-		}
-		c.Services[i].Environment = env
 	}
 	return &c
 }
@@ -407,8 +418,8 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err := validate.ProjectName(tp.Name); err != nil {
 		return nil, err
 	}
-	if len(tp.Services) > MaxServices {
-		return nil, Errorf("more than %d services", MaxServices)
+	if len(tp.Services) > MaxServices || len(tp.Networks) > MaxNetworks || len(tp.Volumes) > MaxVolumes {
+		return nil, Errorf("more than %d services, %d networks or %d volumes", MaxServices, MaxNetworks, MaxVolumes)
 	}
 	p := &Project{Name: tp.Name, Dir: tp.WorkingDir, ComposeFiles: tp.ComposeFiles, Findings: []Finding{}, Strict: strict}
 	p.Findings = append(p.Findings, projectFindings(tp, &p.Strict)...)
