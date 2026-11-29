@@ -1,0 +1,278 @@
+// Package fake is an in-memory Runtime for unit tests. It copies the behavior of `container` 1.7.1
+// that the orchestrator depends on (APPLE_CONTAINER.md §2 and §4).
+package fake
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"container-compose/internal/runtime"
+)
+
+type Runtime struct {
+	mu         sync.Mutex
+	containers map[string]*entry
+	networks   map[string]runtime.Network
+	nextIP     uint32
+	calls      []string
+	failures   map[string]error
+	now        time.Time
+}
+
+type entry struct {
+	spec  runtime.ContainerSpec
+	state runtime.State
+	nets  []runtime.Attachment
+	start time.Time
+}
+
+var _ runtime.Runtime = (*Runtime)(nil)
+
+func New() *Runtime {
+	return &Runtime{
+		containers: map[string]*entry{},
+		networks: map[string]runtime.Network{
+			"default": {ID: "default", Labels: map[string]string{"com.apple.container.resource.role": "builtin"},
+				Subnet: netip.MustParsePrefix("192.168.64.0/24")},
+		},
+		nextIP:   2,
+		failures: map[string]error{},
+		now:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+}
+
+// FailOn makes the next call of op ("create", "start", "stop", "delete", "network create" and so on)
+// on id return err. Use id "" for calls without an ID.
+func (f *Runtime) FailOn(op, id string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failures[op+" "+id] = err
+}
+
+// Calls returns the calls in sequence, for example "start p-s-1".
+func (f *Runtime) Calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+// AddContainer puts a container in place without a recorded call, for example one that another
+// tool made.
+func (f *Runtime) AddContainer(spec runtime.ContainerSpec, running bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := &entry{spec: spec, state: runtime.StateStopped}
+	f.containers[spec.Name] = e
+	if running {
+		f.startLocked(e)
+	}
+}
+
+func (f *Runtime) AddNetwork(n runtime.Network) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.networks[n.ID] = n
+}
+
+func (f *Runtime) record(op, id string) error {
+	f.calls = append(f.calls, op+" "+id)
+	key := op + " " + id
+	if err, ok := f.failures[key]; ok {
+		delete(f.failures, key)
+		return err
+	}
+	return nil
+}
+
+func (f *Runtime) ListContainers(ctx context.Context, all bool) ([]runtime.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("list", ""); err != nil {
+		return nil, err
+	}
+	out := []runtime.Container{}
+	for _, e := range f.containers {
+		if all || e.state == runtime.StateRunning {
+			out = append(out, e.view())
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (f *Runtime) Inspect(ctx context.Context, id string) (runtime.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("inspect", id); err != nil {
+		return runtime.Container{}, err
+	}
+	e, ok := f.containers[id]
+	if !ok {
+		return runtime.Container{}, notFound("container", id)
+	}
+	return e.view(), nil
+}
+
+func (f *Runtime) Create(ctx context.Context, spec runtime.ContainerSpec) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("create", spec.Name); err != nil {
+		return "", err
+	}
+	// The fake uses the real argv builder, so it rejects the same values as the adapter.
+	if _, err := runtime.CreateArgs(spec); err != nil {
+		return "", err
+	}
+	if _, ok := f.containers[spec.Name]; ok {
+		return "", fmt.Errorf("container %s already exists", spec.Name)
+	}
+	for _, n := range spec.Networks {
+		if _, ok := f.networks[n]; !ok {
+			return "", notFound("network", n)
+		}
+	}
+	spec.Labels = maps.Clone(spec.Labels)
+	spec.Command = slices.Clone(spec.Command)
+	spec.Networks = slices.Clone(spec.Networks)
+	spec.Ports = slices.Clone(spec.Ports)
+	f.containers[spec.Name] = &entry{spec: spec, state: runtime.StateStopped}
+	return spec.Name, nil
+}
+
+func (f *Runtime) Start(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("start", id); err != nil {
+		return err
+	}
+	e, ok := f.containers[id]
+	if !ok {
+		return notFound("container", id)
+	}
+	if e.state != runtime.StateRunning {
+		f.startLocked(e)
+	}
+	return nil
+}
+
+// startLocked gives a new address at each start, the same as the real runtime.
+func (f *Runtime) startLocked(e *entry) {
+	e.state = runtime.StateRunning
+	f.now = f.now.Add(time.Second)
+	e.start = f.now
+	e.nets = nil
+	nets := e.spec.Networks
+	if len(nets) == 0 {
+		nets = []string{"default"}
+	}
+	for _, n := range nets {
+		ip := netip.AddrFrom4([4]byte{192, 168, 64 + byte(f.nextIP/250), byte(2 + f.nextIP%250)})
+		f.nextIP++
+		e.nets = append(e.nets, runtime.Attachment{Network: n, IPv4: netip.PrefixFrom(ip, 24)})
+	}
+}
+
+func (f *Runtime) Stop(ctx context.Context, id string, timeout time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("stop", id); err != nil {
+		return err
+	}
+	e, ok := f.containers[id]
+	if !ok {
+		return notFound("container", id)
+	}
+	e.state = runtime.StateStopped
+	e.nets = nil
+	return nil
+}
+
+func (f *Runtime) Delete(ctx context.Context, id string, force bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("delete", id); err != nil {
+		return err
+	}
+	e, ok := f.containers[id]
+	if !ok {
+		return notFound("container", id)
+	}
+	if e.state == runtime.StateRunning && !force {
+		return fmt.Errorf("container %s is running", id)
+	}
+	delete(f.containers, id)
+	return nil
+}
+
+func (f *Runtime) ListNetworks(ctx context.Context) ([]runtime.Network, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("network list", ""); err != nil {
+		return nil, err
+	}
+	out := []runtime.Network{}
+	for _, n := range f.networks {
+		n.Labels = maps.Clone(n.Labels)
+		out = append(out, n)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (f *Runtime) CreateNetwork(ctx context.Context, spec runtime.NetworkSpec) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("network create", spec.Name); err != nil {
+		return err
+	}
+	if _, err := runtime.NetworkCreateArgs(spec); err != nil {
+		return err
+	}
+	if _, ok := f.networks[spec.Name]; ok {
+		return fmt.Errorf("network %s already exists", spec.Name)
+	}
+	f.networks[spec.Name] = runtime.Network{ID: spec.Name, Labels: maps.Clone(spec.Labels),
+		Subnet: netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 168, byte(65 + len(f.networks)), 0}), 24)}
+	return nil
+}
+
+// DeleteNetwork fails while a container refers to the network, also a stopped container.
+func (f *Runtime) DeleteNetwork(ctx context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("network delete", name); err != nil {
+		return err
+	}
+	if _, ok := f.networks[name]; !ok {
+		return notFound("network", name)
+	}
+	for id, e := range f.containers {
+		if slices.Contains(e.spec.Networks, name) {
+			return fmt.Errorf("cannot delete network %s with referring container %s", name, id)
+		}
+	}
+	delete(f.networks, name)
+	return nil
+}
+
+func (e *entry) view() runtime.Container {
+	return runtime.Container{
+		ID:       e.spec.Name,
+		Image:    e.spec.Image,
+		Labels:   maps.Clone(e.spec.Labels),
+		State:    e.state,
+		Ports:    slices.Clone(e.spec.Ports),
+		Networks: slices.Clone(e.nets),
+		Started:  e.start,
+	}
+}
+
+func notFound(kind, id string) error {
+	return fmt.Errorf("%s %s: %w", kind, id, runtime.ErrNotFound)
+}
