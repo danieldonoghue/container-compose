@@ -356,6 +356,10 @@ Test [run]: a small HTTP server on the Mac, bound to one address at a time, and 
 - `volume delete` does not delete a volume that a container uses, also if the container is stopped.
 - `--rm` does not delete anonymous volumes.
 - `volume list --format json` operates. The labels are in `.configuration.labels`.
+- [run] **The root of a new volume is not empty:** it has `lost+found` (the volume is an ext4 image).
+  A Docker volume starts empty. Programs that need an empty directory fail. Example: PostgreSQL gives
+  `initdb: error: directory "/var/lib/postgresql/data" exists but is not empty`. Mount the volume one
+  level higher, or use a subdirectory, for example `PGDATA=/var/lib/postgresql/data/pgdata`.
 - [run] `-v <dir>:<target>:ro`, `-v <file>:<target>:ro` and `-v <volume>:<target>` operate. A write to a
   read-only bind mount gives `Read-only file system`. Data in a named volume stays after the container
   is deleted.
