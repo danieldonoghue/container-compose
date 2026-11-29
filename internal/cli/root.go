@@ -360,12 +360,13 @@ func writeTable(w io.Writer, rows []orchestrate.Row) error {
 	return tw.Flush()
 }
 
-// Escape changes each character that cannot be printed into a Go escape. Error messages already quote
+// Escape changes each character that cannot be printed, except newline and tab, into a Go escape. Error messages already quote
 // the values from the file, so the quotes stay as they are (SECURITY.md T13).
 func Escape(s string) string {
 	var b strings.Builder
 	for _, r := range s {
-		if unicode.IsPrint(r) {
+		// A newline or a tab cannot start a terminal escape. Multi-line errors keep their lines.
+		if unicode.IsPrint(r) || r == '\n' || r == '\t' {
 			b.WriteRune(r)
 			continue
 		}

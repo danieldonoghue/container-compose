@@ -216,8 +216,8 @@ func TestPluginHelpName(t *testing.T) {
 }
 
 func TestEscape(t *testing.T) {
-	in := "container \"a\" exists\x1b[2J\nnext"
-	if got, want := Escape(in), `container "a" exists\x1b[2J\nnext`; got != want {
+	in := "container \"a\" exists\x1b[2J\r\nnext"
+	if got, want := Escape(in), "container \"a\" exists\\x1b[2J\\r\nnext"; got != want {
 		t.Errorf("Escape = %q, want %q", got, want)
 	}
 }
