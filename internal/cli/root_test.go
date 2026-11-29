@@ -134,6 +134,13 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+func TestEscape(t *testing.T) {
+	in := "container \"a\" exists\x1b[2J\nnext"
+	if got, want := Escape(in), `container "a" exists\x1b[2J\nnext`; got != want {
+		t.Errorf("Escape = %q, want %q", got, want)
+	}
+}
+
 func TestSafe(t *testing.T) {
 	if safe("ok-1") != "ok-1" || safe("a\x1b[31mb") != `"a\x1b[31mb"` {
 		t.Error("safe does not quote control characters")

@@ -309,6 +309,21 @@ func writeTable(w io.Writer, rows []orchestrate.Row) error {
 	return tw.Flush()
 }
 
+// Escape changes each character that cannot be printed into a Go escape. Error messages already quote
+// the values from the file, so the quotes stay as they are (SECURITY.md T13).
+func Escape(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
+}
+
 // safe quotes a runtime value that contains characters that cannot be printed (SECURITY.md T13).
 func safe(s string) string {
 	for _, r := range s {

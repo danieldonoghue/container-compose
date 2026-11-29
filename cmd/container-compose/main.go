@@ -25,9 +25,7 @@ func main() {
 	root := cli.NewRoot(os.Args[0], os.Stdout, os.Stderr)
 	root.SetArgs(os.Args[1:])
 	if err := root.ExecuteContext(ctx); err != nil {
-		// The message can contain values from the Compose file. Quoting stops terminal escapes.
-		msg := strconv.Quote(err.Error())
-		fmt.Fprintf(os.Stderr, "Error: %s\n", msg[1:len(msg)-1])
+		fmt.Fprintf(os.Stderr, "Error: %s\n", cli.Escape(err.Error()))
 		os.Exit(cli.ExitCode(err))
 	}
 }
