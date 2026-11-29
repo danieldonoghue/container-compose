@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +22,11 @@ type FileSource struct {
 	File    string `json:"file,omitempty"`
 	Inline  bool   `json:"inline,omitempty"`
 	Content string `json:"-"`
+	// External is the name of an external secret in the macOS keychain. up reads the value.
+	External string `json:"external,omitempty"`
 }
+
+var reExternalName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 // FileMount mounts a secret or a config read-only into a service.
 type FileMount struct {
@@ -41,8 +46,18 @@ func fileSources(tp *types.Project, projectDir string) ([]FileSource, []Finding,
 		}
 		src := FileSource{Kind: kind, Key: key}
 		switch {
+		case bool(o.External) && kind == "secret":
+			// The value is in the keychain, for the project directory (DESIGN.md D20).
+			name := o.Name
+			if name == "" {
+				name = key
+			}
+			if !reExternalName.MatchString(name) {
+				return Errorf("%s: invalid external name %s", field, strconv.Quote(name))
+			}
+			src.External = name
 		case bool(o.External):
-			find(Failure, "external secrets and configs are not supported")
+			find(Failure, "external configs are not supported")
 			return nil
 		case o.File != "":
 			if err := insideDir(projectDir, o.File); err != nil {

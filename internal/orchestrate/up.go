@@ -54,7 +54,7 @@ type container struct {
 	obsolete []string // containers of this service with an earlier name
 }
 
-func (o *Orchestrator) containerSpec(p *project.Project, s project.Service) (container, error) {
+func (o *Orchestrator) containerSpec(ctx context.Context, p *project.Project, s project.Service) (container, error) {
 	proj := p.Name
 	name, err := serviceContainerName(proj, s)
 	if err != nil {
@@ -91,7 +91,7 @@ func (o *Orchestrator) containerSpec(p *project.Project, s project.Service) (con
 		spec.Mounts = append(spec.Mounts, runtime.Mount{Type: runtime.MountType(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 	}
 	for _, f := range s.Files {
-		src, err := o.fileSource(p, f)
+		src, err := o.fileSource(ctx, p, f)
 		if err != nil {
 			return container{}, err
 		}
@@ -130,18 +130,29 @@ func (o *Orchestrator) containerSpec(p *project.Project, s project.Service) (con
 
 // fileSource gives the host path of a secret or a config: the file in the project, or a written file
 // for a value from environment or content.
-func (o *Orchestrator) fileSource(p *project.Project, f project.FileMount) (string, error) {
+func (o *Orchestrator) fileSource(ctx context.Context, p *project.Project, f project.FileMount) (string, error) {
 	for _, src := range p.Files {
 		if src.Kind != f.Kind || src.Key != f.Key {
 			continue
 		}
-		if !src.Inline {
+		content := src.Content
+		switch {
+		case src.External != "":
+			if o.Keychain == nil {
+				return "", errors.New("internal error: no keychain")
+			}
+			v, err := o.Keychain(ctx, src.External)
+			if err != nil {
+				return "", fmt.Errorf("secret %s: %w", strconv.Quote(src.External), err)
+			}
+			content = v
+		case !src.Inline:
 			return src.File, nil
 		}
 		if o.Secrets == nil {
 			return "", errors.New("internal error: no writer for secrets")
 		}
-		return o.Secrets.WriteSecretFile([]byte(src.Content))
+		return o.Secrets.WriteSecretFile([]byte(content))
 	}
 	return "", fmt.Errorf("%s %s is not in the project", f.Kind, strconv.Quote(f.Key))
 }
@@ -186,7 +197,7 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	specs := map[string]container{}
 	for _, st := range pl.Steps {
 		s, _ := p.Service(st.Service)
-		c, err := o.containerSpec(p, s)
+		c, err := o.containerSpec(ctx, p, s)
 		if err != nil {
 			return err
 		}

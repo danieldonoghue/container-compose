@@ -1115,3 +1115,33 @@ func TestSecretMounts(t *testing.T) {
 		t.Errorf("down left %v", m)
 	}
 }
+
+func TestExternalSecretFromKeychain(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	dir := t.TempDir()
+	o.Secrets = dirSecrets{dir}
+	var asked []string
+	o.Keychain = func(_ context.Context, name string) (string, error) {
+		asked = append(asked, name)
+		if name == "missing" {
+			return "", errors.New("it is not in the keychain")
+		}
+		return "kc-value", nil
+	}
+	p := &project.Project{Name: "kc",
+		Files:    []project.FileSource{{Kind: "secret", Key: "db", External: "shared_db"}},
+		Services: []project.Service{{Name: "a", Image: "alpine", Files: []project.FileMount{{Kind: "secret", Key: "db", Target: "/run/secrets/db"}}}}}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	m := rt.Spec("kc-a-1").Mounts[0]
+	if b, _ := os.ReadFile(m.Source); string(b) != "kc-value" || !slices.Equal(asked, []string{"shared_db"}) {
+		t.Errorf("mount %+v content %q asked %q", m, b, asked)
+	}
+	p.Files[0].External = "missing"
+	if err := o.Up(ctx, p, UpOptions{}); err == nil || !strings.Contains(err.Error(), "not in the keychain") {
+		t.Errorf("got %v", err)
+	}
+}

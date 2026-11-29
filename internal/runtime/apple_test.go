@@ -49,6 +49,12 @@ func helper(mode string, args []string) int {
 		fmt.Println("line from the process")
 		fmt.Fprintln(os.Stderr, "error line")
 		return 7
+	case "keychain-found":
+		fmt.Println("value = with spaces")
+		return 0
+	case "keychain-missing":
+		fmt.Fprintln(os.Stderr, "security: The specified item could not be found in the keychain.")
+		return 44
 	case "version":
 		fmt.Println("container CLI version 1.8.0 (build: release, commit: 0000000)")
 		return 0

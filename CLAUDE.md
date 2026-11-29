@@ -81,6 +81,7 @@ local development only. It does not replace Docker Compose.
 | Module path | `github.com/danieldonoghue/container-compose`. The repository is private for now |
 | Plugin location | `/usr/local/libexec/container-plugins/compose/{config.toml,bin/compose}`. argv[0] is the absolute path of the binary |
 | `container` binary | `/usr/local/bin/container`, or an absolute path in `--container-bin`. Never a `$PATH` search |
+| Keychain tool | `/usr/bin/security` (fixed path) for external secrets, called from `internal/runtime/keychain.go` (D20) |
 | Label prefix | `dev.container-compose.` (keys: lowercase letters, digits, `.` and `-`; values: no `=`) |
 | State directory | `~/Library/Application Support/container-compose/`, mode 0700 |
 

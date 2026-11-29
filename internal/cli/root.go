@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -146,7 +147,7 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
 	e := &env{opts: opts, deps: deps}
-	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd(), e.startCmd(), e.stopCmd(), e.restartCmd(), e.buildCmd())
+	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd(), e.startCmd(), e.stopCmd(), e.restartCmd(), e.buildCmd(), e.secretCmd())
 	root.AddCommand(newVersionCmd())
 	return root
 }
@@ -324,6 +325,14 @@ func (e *env) upOrchestrator(cmd *cobra.Command, p *project.Project) (*orchestra
 	o.Env = d
 	o.Hosts = d
 	o.Secrets = d
+	kc := runtime.NewKeychain()
+	o.Keychain = func(ctx context.Context, name string) (string, error) {
+		v, err := kc.Get(ctx, keychainService(p.Dir), name)
+		if errors.Is(err, runtime.ErrNoSecret) {
+			return "", fmt.Errorf("it is not in the keychain for this project; add it with: container-compose secret set %s", name)
+		}
+		return v, err
+	}
 	o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
 		return imagehealth.Lookup(ctx, o.RT, d, image)
 	}
@@ -570,6 +579,74 @@ func (e *env) buildCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&noCache, "no-cache", false, "Do not use the build cache")
 	cmd.Flags().BoolVar(&pull, "pull", false, "Pull the newest base images")
 	return cmd
+}
+
+// keychainService scopes the external secrets to the canonical project directory, as a Kubernetes
+// namespace does. A Compose file cannot choose its own directory (DESIGN.md D20).
+func keychainService(projectDir string) string { return "container-compose " + projectDir }
+
+func (e *env) secretCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "secret",
+		Short: "Manage the external secrets of the project in the macOS keychain",
+	}
+	project := func(cmd *cobra.Command) (string, error) {
+		p, err := project.Load(cmd.Context(), e.projectOptions())
+		if err != nil {
+			return "", err
+		}
+		return keychainService(p.Dir), nil
+	}
+	cmd.AddCommand(&cobra.Command{
+		Use:   "set NAME",
+		Short: "Add or change a secret; the keychain tool asks for the value",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateSecretName(args[0]); err != nil {
+				return err
+			}
+			svc, err := project(cmd)
+			if err != nil {
+				return err
+			}
+			if err := runtime.NewKeychain().Set(svc, args[0], cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "Secret %s  Stored in the keychain (%s)\n", args[0], Escape(svc))
+			return nil
+		},
+	}, &cobra.Command{
+		Use:   "rm NAME",
+		Short: "Remove a secret from the keychain",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateSecretName(args[0]); err != nil {
+				return err
+			}
+			svc, err := project(cmd)
+			if err != nil {
+				return err
+			}
+			if err := runtime.NewKeychain().Delete(svc, args[0], cmd.OutOrStdout(), io.Discard); err != nil {
+				if errors.Is(err, runtime.ErrNoSecret) {
+					return usageError{fmt.Errorf("secret %s is not in the keychain for this project", strconv.Quote(args[0]))}
+				}
+				return err
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "Secret %s  Removed\n", args[0])
+			return nil
+		},
+	})
+	return cmd
+}
+
+var reSecretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+func validateSecretName(s string) error {
+	if !reSecretName.MatchString(s) {
+		return usageError{fmt.Errorf("invalid secret name %s: letters, digits, '_', '.' and '-'", strconv.Quote(s))}
+	}
+	return nil
 }
 
 func (e *env) pullCmd() *cobra.Command {

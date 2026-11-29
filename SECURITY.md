@@ -107,6 +107,10 @@ stay:
   name does not help to guess a weak secret. `config` never shows these values, and `down` removes the
   files. A read-only bind mount does not keep the host permissions: a user in the container could
   read a file with mode 0600 (APPLE_CONTAINER.md §5).
+- **External secrets** come from the login keychain (D20), with the canonical project directory in the
+  service name. A Compose file can only name a secret of its own directory. The value goes into a file
+  with an HMAC name, the same as an `environment` secret. `/usr/bin/security` gets only the service and
+  the account in argv, never a value.
 - **`include` and `extends`** can also name files outside the project directory. **The tool does not
   check these paths.** This is weaker than the rule for `env_file`. The reasons:
   - compose-go reads them through its internal loader. It makes a relative path absolute only inside

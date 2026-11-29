@@ -1056,7 +1056,8 @@ func TestSecretsReject(t *testing.T) {
 	for name, content := range map[string]string{
 		"outside file": "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {file: " + filepath.Join(outside, "id_rsa") + "}}",
 		"missing file": "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {file: ./nothere}}",
-		"external":     "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {external: true}}",
+		"external cfg": "services: {a: {image: alpine, configs: [c]}}\nconfigs: {c: {external: true}}",
+		"bad ext name": "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {external: true, name: '../x'}}",
 		"unset env":    "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {environment: NOT_SET_X}}",
 		"bad target":   "services: {a: {image: alpine, configs: [{source: c, target: 'a:b'}]}}\nconfigs: {c: {content: x}}",
 	} {
@@ -1065,5 +1066,20 @@ func TestSecretsReject(t *testing.T) {
 		if err == nil && p.Err() == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestExternalSecret(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine, secrets: [db, api]}}\nsecrets: {db: {external: true}, api: {external: true, name: shared_api_key}}"})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	got := map[string]string{}
+	for _, f := range p.Files {
+		got[f.Key] = f.External
+	}
+	if got["db"] != "db" || got["api"] != "shared_api_key" {
+		t.Errorf("external names %v", got)
 	}
 }

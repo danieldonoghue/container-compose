@@ -92,6 +92,8 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
 - [x] `stop_signal` and `stop_grace_period` (labels, so `stop` and `down` use them without the file)
 - [x] `secrets` and `configs` (read-only file mounts; values from `environment` or `content` in files
   with HMAC names)
+- [x] External secrets from the macOS login keychain, for each project directory; `secret set` and
+  `secret rm` (D20)
 
 ## 🔜 Milestone 6: Security and release
 
@@ -117,7 +119,7 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
   example PostgreSQL at its default data path. Use a subdirectory, for example
   `PGDATA=/var/lib/postgresql/data/pgdata` (APPLE_CONTAINER.md §5).
 - No restart policies (no daemon), `network_mode`, `privileged`, `devices`, `pid`, `ipc`, `sysctls` and
-  some others; external secrets and configs; `uid`, `gid` and `mode` of secrets and configs. They give
+  some others; external configs; `uid`, `gid` and `mode` of secrets and configs. They give
   findings; `config` shows them.
 - The runtime gives whole CPUs (a fractional `cpus` is rounded up) and at least 200 MiB of memory to the
   VM of a container, and it adds one CPU and some memory for itself.

@@ -12,7 +12,7 @@ container-compose up -d      # standalone
 > or without `-d`, `--build`, `--dry-run`), `down`, `start`, `stop`, `restart`, `ps`, `logs`, `exec`,
 > `build`, `pull`, `config` and `version`. Services can use images or builds, environment and
 > `env_file`, ports (127.0.0.1 by default), volumes, bind mounts, networks, health checks (also from
-> the image), `depends_on`, secrets and configs, resource limits, `hostname`, `user` and more, and
+> the image), `depends_on`, secrets (also external ones in the macOS keychain) and configs, resource limits, `hostname`, `user` and more, and
 > name resolution through generated hosts files (with `host.docker.internal`). Each other Compose
 > setting gives a finding. Milestone 6 is the security review and the release. See
 > [ROADMAP.md](ROADMAP.md).
