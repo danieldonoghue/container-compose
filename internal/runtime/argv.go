@@ -69,6 +69,15 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 		}
 		args = append(args, "--env-file="+s.EnvFile)
 	}
+	if s.CPUs < 0 || s.CPUs > 64 || s.MemoryMiB < 0 || (s.MemoryMiB > 0 && s.MemoryMiB < 200) {
+		return nil, fmt.Errorf("invalid resources: %d CPUs, %d MiB", s.CPUs, s.MemoryMiB)
+	}
+	if s.CPUs > 0 {
+		args = append(args, "--cpus", strconv.Itoa(s.CPUs))
+	}
+	if s.MemoryMiB > 0 {
+		args = append(args, "--memory", strconv.Itoa(s.MemoryMiB)+"M")
+	}
 	for _, m := range s.Mounts {
 		a, err := mountArgs(m)
 		if err != nil {

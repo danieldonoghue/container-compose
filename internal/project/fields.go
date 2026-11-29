@@ -38,8 +38,8 @@ func warnNever() rule          { return rule{group: Unsupported} }
 var serviceFields = map[string]rule{
 	// ServiceConfig
 	"Name":          sup(),
-	"Profiles":      orch(), // the loader selects services
-	"Deploy":        warnNever(),
+	"Profiles":      orch(),     // the loader selects services
+	"Deploy":        orch(),     // only resources.limits (resources.go)
 	"Develop":       harmless(), // only for `compose watch`
 	"Restart":       orch(),     // a value other than "no" gives a warning (D12)
 	"Scale":         orch(),     // only 1
@@ -68,7 +68,7 @@ var serviceFields = map[string]rule{
 	"CPUQuota":          warnNever(),
 	"CPURTPeriod":       warnNever(),
 	"CPURTRuntime":      warnNever(),
-	"CPUS":              warnUntil("Milestone 5"),
+	"CPUS":              sup(),
 	"CPUSet":            warnNever(),
 	"CPUShares":         warnNever(),
 	"Command":           sup(),
@@ -97,7 +97,7 @@ var serviceFields = map[string]rule{
 	"Logging":           warnNever(),
 	"LogDriver":         warnNever(),
 	"LogOpt":            warnNever(),
-	"MemLimit":          warnUntil("Milestone 5"),
+	"MemLimit":          sup(),
 	"MemReservation":    warnNever(),
 	"MemSwapLimit":      warnNever(),
 	"MemSwappiness":     warnNever(),

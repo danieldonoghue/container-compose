@@ -908,3 +908,38 @@ func TestBuildRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestResources(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a: {image: alpine, cpus: 1.5, mem_limit: 512m}
+  b:
+    image: alpine
+    deploy: {resources: {limits: {cpus: "2", memory: 1g}, reservations: {memory: 64m}}}
+  c: {image: alpine, mem_limit: 64m}
+  d: {image: alpine, deploy: {replicas: 3}}
+`})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(n string) Service { s, _ := p.Service(n); return s }
+	if a := get("a"); a.CPUs != 2 || a.MemoryMiB != 512 {
+		t.Errorf("a: %d CPUs, %d MiB", a.CPUs, a.MemoryMiB)
+	}
+	if b := get("b"); b.CPUs != 2 || b.MemoryMiB != 1024 {
+		t.Errorf("b: %d CPUs, %d MiB", b.CPUs, b.MemoryMiB)
+	}
+	if c := get("c"); c.MemoryMiB != 200 {
+		t.Errorf("c: %d MiB, want the minimum 200", c.MemoryMiB)
+	}
+	got := map[string]Severity{}
+	for _, f := range p.Findings {
+		got[f.Service+"/"+f.Field] = f.Severity
+	}
+	for k, sev := range map[string]Severity{"a/cpus": Warning, "b/deploy": Warning, "c/mem_limit": Warning, "d/deploy": Failure} {
+		if got[k] != sev {
+			t.Errorf("%s: %q, want %q", k, got[k], sev)
+		}
+	}
+}

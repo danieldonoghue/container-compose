@@ -436,6 +436,11 @@ the command. Thus the orchestrator can do a Compose `healthcheck` itself. It run
 
 ## 8. Process options for Compose services [src]
 
+[run] `--cpus` takes only a whole number (`0.5` is refused). `--memory` needs at least 200 MiB
+(`minimum memory amount allowed is 200 MiB`). With `--cpus 2 --memory 512M`, `container list` showed
+2 CPUs and 512 MB, but in the VM `nproc` gave 3 and `MemTotal` was about 614 MB: the container JSON has
+`resources.cpuOverhead: 1`, so the runtime adds a CPU and some memory for itself.
+
 These options are available: `--entrypoint` (one string), `-w`, `-e KEY=VALUE`, **`-e KEY` (the value
 comes from the environment of the process that calls `container`)**, `--env-file`, `-u name|uid[:gid]`,
 `--uid`, `--gid`, `-c/--cpus`, `-m/--memory`, `--platform`, `--read-only`, `--tmpfs`, `--cap-add`,

@@ -57,6 +57,8 @@ func TestArgvGolden(t *testing.T) {
 		Entrypoint: "-x",
 		WorkingDir: "/srv/app",
 		EnvFile:    "/Users/x/Library/Application Support/container-compose/projects/0123/env-abc",
+		CPUs:       2,
+		MemoryMiB:  512,
 		// Arguments that look like options or contain shell characters stay values after the image.
 		Command: []string{"--config=/etc/x", "-c", "echo $HOME; rm -rf / && `id`", "line1\nline2"},
 		Labels: map[string]string{
@@ -135,6 +137,8 @@ func TestArgvRejects(t *testing.T) {
 		"volume slash":       func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountVolume, Source: "../v", Target: "/a"}} },
 		"volume option":      func(s *ContainerSpec) { s.Mounts = []Mount{{Type: MountVolume, Source: "-v", Target: "/a"}} },
 		"mount type":         func(s *ContainerSpec) { s.Mounts = []Mount{{Type: "npipe", Source: "/a", Target: "/a"}} },
+		"memory small":       func(s *ContainerSpec) { s.MemoryMiB = 100 },
+		"cpus negative":      func(s *ContainerSpec) { s.CPUs = -1 },
 		"env file newline":   func(s *ContainerSpec) { s.EnvFile = "/a\n--privileged" },
 		"workdir dotdot":     func(s *ContainerSpec) { s.WorkingDir = "/a/../b" },
 	}

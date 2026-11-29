@@ -78,6 +78,8 @@ type Service struct {
 	Networks      []string          `json:"networks,omitempty"` // final names; the first gets the ports
 	Health        *HealthCheck      `json:"healthcheck,omitempty"`
 	Build         *Build            `json:"build,omitempty"`
+	CPUs          int               `json:"cpus,omitempty"`       // 0: the runtime default
+	MemoryMiB     int               `json:"memory_mib,omitempty"` // 0: the runtime default
 	// Aliases by network name, and ExtraHosts, go into the generated hosts files (DESIGN.md §8).
 	Aliases    map[string][]string `json:"aliases,omitempty"`
 	ExtraHosts []HostEntry         `json:"extra_hosts,omitempty"`
@@ -597,6 +599,7 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		}
 		out.Environment[k] = *v
 	}
+	normaliseResources(s, &out, find)
 	if s.Restart != "" && s.Restart != "no" {
 		find(Warning, "restart", fmt.Sprintf("restart policy %s is not supported; the runtime has none (D12)", strconv.Quote(s.Restart)))
 	}

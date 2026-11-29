@@ -105,7 +105,9 @@ func configHash(spec runtime.ContainerSpec, env map[string]string) string {
 		Mounts     []runtime.Mount
 		Networks   []string
 		Ports      []runtime.Port
-	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, env, spec.Mounts, spec.Networks, spec.Ports})
+		CPUs       int `json:",omitempty"`
+		MemoryMiB  int `json:",omitempty"`
+	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, env, spec.Mounts, spec.Networks, spec.Ports, spec.CPUs, spec.MemoryMiB})
 	sum := sha256.Sum256(append([]byte("v1\x00"), b...))
 	return hex.EncodeToString(sum[:])
 }

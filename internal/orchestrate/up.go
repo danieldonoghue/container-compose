@@ -64,6 +64,8 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service) (container,
 		Command:    s.Command,
 		WorkingDir: s.WorkingDir,
 		Networks:   s.Networks,
+		CPUs:       s.CPUs,
+		MemoryMiB:  s.MemoryMiB,
 	}
 	if len(spec.Networks) == 0 {
 		name, err := NetworkName(proj, defaultNetworkKey)

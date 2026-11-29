@@ -60,11 +60,13 @@ type ContainerSpec struct {
 	WorkingDir string
 	// EnvFile is an absolute path. The values stay out of argv and out of the environment of the
 	// container CLI. The runtime reads each line raw: KEY=VALUE, no quotes (APPLE_CONTAINER.md §8).
-	EnvFile  string
-	Labels   map[string]string
-	Mounts   []Mount
-	Networks []string
-	Ports    []Port
+	EnvFile   string
+	Labels    map[string]string
+	Mounts    []Mount
+	CPUs      int // 0: the runtime default
+	MemoryMiB int // 0: the runtime default; at least 200
+	Networks  []string
+	Ports     []Port
 }
 
 // ExecSpec is for an interactive exec of the user. Values for EnvFile come from an env file (rule 6).
