@@ -162,8 +162,11 @@ At the end of this milestone, the supported service settings were: `image`, `com
   project directory (SECURITY.md §4a).
 - A network or a volume from a version before Milestone 6 has no `project-id` label, because the
   runtime cannot change labels. The tool accepts it. `down` (with `-v` for volumes) and `up` give it the label.
-- The tool checks the path of an `env_file` before compose-go reads it. A local process of the same user
-  could change the file between the two steps.
+- The tool checks the path of an `env_file` before compose-go reads it, and it reads each Compose file
+  for the `include` and `extends` check before the full load. A local process of the same user could
+  change a file between the two steps.
+- If the home directory is a symlink to another volume, the directories above its target are not
+  sensitive. `--allow-outside-mounts` is necessary to mount them.
 - The release binary has no Developer ID signature. Build from source.
 - To register `container compose`, an administrator must do one step, because root owns the plugin
   directory of the runtime.

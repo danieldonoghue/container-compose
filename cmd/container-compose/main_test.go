@@ -46,7 +46,7 @@ func TestPluginWarningsFollowSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := strings.Join(pluginWarnings(filepath.Join(link, "bin", "compose")), "\n")
-	if !strings.Contains(w, "can write to "+strconv.Quote(mustReal(t, real))) {
+	if !strings.Contains(w, string(filepath.Separator)+"real\" (mode -rwxrwxrwx)") {
 		t.Errorf("no warning for the target of the link: %q", w)
 	}
 }
@@ -57,4 +57,26 @@ func mustReal(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// A chain of links: the directory in the middle must be examined too (fourth review, F2).
+func TestPluginWarningsLinkChain(t *testing.T) {
+	base := mustReal(t, t.TempDir())
+	real := filepath.Join(base, "real")
+	os.MkdirAll(filepath.Join(real, "bin"), 0o755)
+	os.WriteFile(filepath.Join(real, "bin", "compose"), nil, 0o755)
+	mid := filepath.Join(base, "mid")
+	os.MkdirAll(mid, 0o755)
+	os.Chmod(mid, 0o777)
+	os.Symlink(real, filepath.Join(mid, "hop"))
+	os.MkdirAll(filepath.Join(base, "plug"), 0o755)
+	os.Symlink(filepath.Join(mid, "hop"), filepath.Join(base, "plug", "compose"))
+	w := strings.Join(pluginWarnings(filepath.Join(base, "plug", "compose", "bin", "compose")), "\n")
+	if !strings.Contains(w, "can write to "+strconv.Quote(mid)) {
+		t.Errorf("no warning for the middle of the chain: %q", w)
+	}
+	// A loop of links must stop.
+	os.Symlink("loop2", filepath.Join(base, "loop1"))
+	os.Symlink("loop1", filepath.Join(base, "loop2"))
+	pluginWarnings(filepath.Join(base, "loop1", "compose"))
 }
