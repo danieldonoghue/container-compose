@@ -2,6 +2,8 @@ package orchestrate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -221,14 +223,24 @@ type Row struct {
 	Image   string         `json:"image"`
 	Ports   []runtime.Port `json:"ports"`
 	IPs     []string       `json:"ips"`
+	// HostsStale: a dependency has a new address since the hosts file was made. up or restart makes it again.
+	HostsStale bool `json:"hosts_stale,omitempty"`
 }
 
 // PS lists the containers that the project owns, sorted by name. Without all, it lists only running
 // containers.
-func (o *Orchestrator) PS(ctx context.Context, proj string, services []string, all bool) ([]Row, error) {
+// PS lists the containers of the project. With the project of the Compose file (p not nil), it also
+// finds stale hosts files.
+func (o *Orchestrator) PS(ctx context.Context, proj string, services []string, all bool, p *project.Project) ([]Row, error) {
 	containers, err := o.RT.ListContainers(ctx, true)
 	if err != nil {
 		return nil, err
+	}
+	var inputs map[string]container
+	if p != nil {
+		if inputs, err = hostsInputs(p); err != nil {
+			return nil, err
+		}
 	}
 	rows := []Row{}
 	for _, c := range containers {
@@ -247,6 +259,14 @@ func (o *Orchestrator) PS(ctx context.Context, proj string, services []string, a
 			if a.IPv4.IsValid() {
 				r.IPs = append(r.IPs, a.IPv4.Addr().String())
 			}
+		}
+		if want, ok := inputs[svc]; ok && want.spec.Name == c.ID && c.State == runtime.StateRunning && c.Labels[LabelHostsHash] != "" {
+			content, err := o.hostsContent(ctx, want, inputs)
+			if err != nil {
+				return nil, err
+			}
+			sum := sha256.Sum256(content)
+			r.HostsStale = hex.EncodeToString(sum[:]) != c.Labels[LabelHostsHash]
 		}
 		rows = append(rows, r)
 	}

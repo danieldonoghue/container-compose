@@ -96,6 +96,16 @@ func dependencies(p *project.Project, s string) []string {
 // hostsFile writes the hosts file of want from the current addresses of its dependencies. A
 // dependency that does not run (for example a one-shot service) has no address and no line.
 func (o *Orchestrator) hostsFile(ctx context.Context, want container, all map[string]container) (path, hash string, err error) {
+	content, err := o.hostsContent(ctx, want, all)
+	if err != nil {
+		return "", "", err
+	}
+	return o.Hosts.WriteHostsFile(content)
+}
+
+// hostsContent gives the hosts file that the container needs now, from the addresses of its running
+// dependencies. It changes nothing, so ps can use it too.
+func (o *Orchestrator) hostsContent(ctx context.Context, want container, all map[string]container) ([]byte, error) {
 	var peers []peer
 	for _, d := range want.deps {
 		dc, ok := all[d]
@@ -120,7 +130,7 @@ func (o *Orchestrator) hostsFile(ctx context.Context, want container, all map[st
 	if len(want.spec.Networks) > 0 {
 		nets, err := o.RT.ListNetworks(ctx)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
 		for _, n := range nets {
 			if n.ID == want.spec.Networks[0] {
@@ -128,5 +138,27 @@ func (o *Orchestrator) hostsFile(ctx context.Context, want container, all map[st
 			}
 		}
 	}
-	return o.Hosts.WriteHostsFile(renderHosts(want.svc, want.spec.Name, peers, gateway))
+	return renderHosts(want.svc, want.spec.Name, peers, gateway), nil
+}
+
+// hostsInputs gives the parts of a container that the hosts file needs, without the side effects of
+// containerSpec (secret files, keychain).
+func hostsInputs(p *project.Project) (map[string]container, error) {
+	all := map[string]container{}
+	for _, s := range p.Services {
+		name, err := serviceContainerName(p.Name, s)
+		if err != nil {
+			return nil, err
+		}
+		nets := s.Networks
+		if len(nets) == 0 {
+			def, err := NetworkName(p.Name, defaultNetworkKey)
+			if err != nil {
+				return nil, err
+			}
+			nets = []string{def}
+		}
+		all[s.Name] = container{spec: runtime.ContainerSpec{Name: name, Networks: nets}, svc: s, deps: dependencies(p, s.Name)}
+	}
+	return all, nil
 }

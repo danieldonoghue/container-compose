@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -784,7 +785,7 @@ func (e *env) psCmd() *cobra.Command {
 			if format != "table" && format != "json" {
 				return usageError{fmt.Errorf("--format must be table or json, not %s", strconv.Quote(format))}
 			}
-			name, err := e.projectName(cmd.Context())
+			p, name, err := e.projectAndName(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -792,7 +793,7 @@ func (e *env) psCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rows, err := o.PS(cmd.Context(), name, args, all)
+			rows, err := o.PS(cmd.Context(), name, args, all, p)
 			if err != nil {
 				return err
 			}
@@ -817,8 +818,15 @@ func writeTable(w io.Writer, rows []orchestrate.Row) error {
 		for _, p := range r.Ports {
 			ports = append(ports, fmt.Sprintf("%s:%d->%d/%s", p.HostIP, p.HostPort, p.ContainerPort, p.Protocol))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", safe(r.Name), safe(r.Service), safe(string(r.State)),
+		state := safe(string(r.State))
+		if r.HostsStale {
+			state += " (stale hosts)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", safe(r.Name), safe(r.Service), state,
 			safe(r.Image), strings.Join(r.IPs, ","), strings.Join(ports, ","))
+	}
+	if slices.ContainsFunc(rows, func(r orchestrate.Row) bool { return r.HostsStale }) {
+		fmt.Fprintln(tw, "\nA dependency has a new address. Run up, or restart the service, to update its hosts file.")
 	}
 	return tw.Flush()
 }

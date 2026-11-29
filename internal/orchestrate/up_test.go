@@ -1027,7 +1027,7 @@ func TestHostname(t *testing.T) {
 	if len(cs) != 1 || cs[0].ID != "other.hn2-web-1" || !strings.Contains(out.String(), "frontend.hn2-web-1  Removed (name changed)") {
 		t.Errorf("containers %+v, output %q", cs, out.String())
 	}
-	if rows, _ := o.PS(ctx, "hn2", nil, true); len(rows) != 1 {
+	if rows, _ := o.PS(ctx, "hn2", nil, true, nil); len(rows) != 1 {
 		t.Errorf("ps %+v", rows)
 	}
 	if err := o.Down(ctx, "hn2", DownOptions{}); err != nil {
@@ -1143,5 +1143,42 @@ func TestExternalSecretFromKeychain(t *testing.T) {
 	p.Files[0].External = "missing"
 	if err := o.Up(ctx, p, UpOptions{}); err == nil || !strings.Contains(err.Error(), "not in the keychain") {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestPSShowsStaleHosts(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	o.Hosts = dirHosts{t.TempDir()}
+	p := hostsProject()
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	stale := func() map[string]bool {
+		rows, err := o.PS(ctx, "hn", nil, true, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]bool{}
+		for _, r := range rows {
+			m[r.Service] = r.HostsStale
+		}
+		return m
+	}
+	if s := stale(); s["api"] || s["app"] || s["db"] {
+		t.Errorf("stale after up: %v", s)
+	}
+	before := len(rt.Calls())
+	// The runtime gives a container a new address at each start (APPLE_CONTAINER.md §4).
+	rt.Stop(ctx, "hn-db-1", time.Second)
+	rt.Start(ctx, "hn-db-1")
+	if s := stale(); !s["api"] || s["db"] {
+		t.Errorf("after a new address of db: %v", s)
+	}
+	for _, c := range rt.Calls()[before+2:] {
+		if !strings.HasPrefix(c, "list") && !strings.HasPrefix(c, "inspect") && !strings.HasPrefix(c, "network list") {
+			t.Errorf("ps changed something: %q", c)
+		}
 	}
 }

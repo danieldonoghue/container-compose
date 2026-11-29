@@ -244,7 +244,7 @@ Properties and limits:
   dependency sequence ("Removed (name resolution changed)").
 - `up` removes the hosts files that no container of the project uses. `down` removes all hosts files of
   the project, if it can load the Compose file. With only `-p`, they stay until the next `up`.
-- `ps` does not show stale containers yet.
+- `ps` shows a running container whose hosts file is stale as `running (stale hosts)` (`hosts_stale` in JSON). It needs the Compose file, because the dependencies come from it. It changes nothing.
 - The hostname in a container stays the container name, because the runtime has no `--hostname`.
 
 ### `dns` mode (not possible now)

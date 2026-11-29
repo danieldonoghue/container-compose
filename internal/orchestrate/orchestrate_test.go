@@ -260,15 +260,15 @@ func TestPS(t *testing.T) {
 	rt.AddContainer(runtime.ContainerSpec{Name: "x-app-1", Image: "alpine",
 		Labels: map[string]string{LabelProject: "web", LabelService: "app"}}, true)
 
-	rows, err := o.PS(ctx, "web", nil, false)
+	rows, err := o.PS(ctx, "web", nil, false, nil)
 	if err != nil || len(rows) != 1 || rows[0].Name != "web-app-1" || len(rows[0].IPs) != 1 || rows[0].Ports == nil {
 		t.Fatalf("got %+v, %v", rows, err)
 	}
-	rows, _ = o.PS(ctx, "web", nil, true)
+	rows, _ = o.PS(ctx, "web", nil, true, nil)
 	if len(rows) != 2 || rows[1].State != runtime.StateStopped || len(rows[1].IPs) != 0 {
 		t.Errorf("got %+v", rows)
 	}
-	rows, _ = o.PS(ctx, "web", []string{"db"}, true)
+	rows, _ = o.PS(ctx, "web", []string{"db"}, true, nil)
 	if len(rows) != 1 || rows[0].Service != "db" {
 		t.Errorf("got %+v", rows)
 	}
@@ -313,7 +313,7 @@ func TestContainerNameAndEntrypoint(t *testing.T) {
 	if !strings.Contains(joined, "--entrypoint=tini") || !strings.HasSuffix(joined, "postgres:17 -- postgres") || !strings.Contains(joined, "--workdir=/srv") {
 		t.Errorf("argv %q", joined)
 	}
-	if rows, _ := o.PS(ctx, "web", nil, true); len(rows) != 1 || rows[0].Name != "my-db" {
+	if rows, _ := o.PS(ctx, "web", nil, true, nil); len(rows) != 1 || rows[0].Name != "my-db" {
 		t.Errorf("ps %+v", rows)
 	}
 	// A container with the custom-name label, but another ID, is not ours.
