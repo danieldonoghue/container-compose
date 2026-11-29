@@ -604,6 +604,7 @@ func TestBindMountRules(t *testing.T) {
 		home + "/.config/gcloud:/g": refused,
 		"/var/run:/r":               refused,
 		home + "/.kube:/k":          refused,
+		home + "/.config:/c":        refused, // contains ~/.config/gcloud (second review, finding 7)
 	}
 	if goruntime.GOOS == "darwin" {
 		// The same directories through an APFS firmlink and in other letter case (review finding 1).

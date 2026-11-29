@@ -165,6 +165,12 @@ func (mc mountContext) sensitive(p string) string {
 			return "below ~/" + d
 		}
 	}
+	// A directory that contains a sensitive directory, for example ~/.config or ~/Library.
+	for _, d := range sensitiveInHome {
+		if sameOrBelow(p, filepath.Join(mc.home, d)) {
+			return "a directory that contains ~/" + d
+		}
+	}
 	return ""
 }
 
