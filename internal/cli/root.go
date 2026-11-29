@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
@@ -54,6 +55,7 @@ type Deps struct {
 	Getenv     func(string) string
 	Environ    func() []string // for interpolation in the Compose file
 	StateDir   string          // empty: state.DefaultDir()
+	Poll       time.Duration   // attached up checks the containers at this interval; 0: one second
 }
 
 func defaultDeps() Deps {
@@ -62,6 +64,13 @@ func defaultDeps() Deps {
 		Getenv:     os.Getenv,
 		Environ:    os.Environ,
 	}
+}
+
+func (d Deps) poll() time.Duration {
+	if d.Poll > 0 {
+		return d.Poll
+	}
+	return time.Second
 }
 
 // usageError gives exit code 2.
@@ -139,15 +148,6 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 
 	e := &env{opts: opts, deps: deps}
 	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd(), e.startCmd(), e.stopCmd(), e.restartCmd(), e.buildCmd())
-	for _, c := range []struct{ use, short string }{} {
-		root.AddCommand(&cobra.Command{
-			Use:   c.use,
-			Short: c.short,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return fmt.Errorf("%s: %w", cmd.Name(), ErrNotImplemented)
-			},
-		})
-	}
 	root.AddCommand(newVersionCmd())
 	return root
 }
@@ -228,9 +228,6 @@ func (e *env) upCmd() *cobra.Command {
 			if err := e.check(); err != nil {
 				return err
 			}
-			if !detach && !dryRun {
-				return fmt.Errorf("up without -d: %w", ErrNotImplemented)
-			}
 			if uo.Parallel < 1 {
 				return usageError{fmt.Errorf("--parallel must be 1 or more")}
 			}
@@ -254,16 +251,40 @@ func (e *env) upCmd() *cobra.Command {
 			}
 			defer closeState()
 			uo.Services = args
-			return o.Up(cmd.Context(), p, uo)
+			if err := o.Up(cmd.Context(), p, uo); err != nil || detach {
+				return err
+			}
+			return e.attach(cmd, o, p, args)
 		},
 	}
 	f := cmd.Flags()
-	f.BoolVarP(&detach, "detach", "d", false, "Start the containers in the background")
+	f.BoolVarP(&detach, "detach", "d", false, "Start the containers in the background (without -d, show the logs until Ctrl-C)")
 	f.BoolVar(&dryRun, "dry-run", false, "Show the plan and change nothing")
 	f.BoolVar(&uo.Build, "build", false, "Build the images before the start, also if they exist")
 	f.IntVar(&uo.Parallel, "parallel", orchestrate.DefaultParallel, "Maximum number of services that start at the same time")
 	f.DurationVar(&uo.WaitTimeout, "wait-timeout", orchestrate.DefaultWaitTimeout, "Time limit for a one-shot service to complete")
 	return cmd
+}
+
+// attach shows the logs after up until Ctrl-C or until all attached containers exit. At Ctrl-C it
+// stops the services that up started, dependents first. A second Ctrl-C ends the tool at once.
+func (e *env) attach(cmd *cobra.Command, o *orchestrate.Orchestrator, p *project.Project, args []string) error {
+	interrupted, err := o.Attach(cmd.Context(), p.Name, args, isTerminal(cmd.OutOrStdout()), cmd.OutOrStdout(), e.deps.poll())
+	if !interrupted {
+		return err
+	}
+	signal.Reset(os.Interrupt)
+	fmt.Fprintln(cmd.ErrOrStderr(), "Stopping the services (press Ctrl-C again to stop waiting)")
+	pl, perr := plan.Build(p, args)
+	if perr != nil {
+		return perr
+	}
+	var started []string
+	for _, st := range pl.Steps {
+		started = append(started, st.Service)
+	}
+	ctx := context.WithoutCancel(cmd.Context())
+	return o.Stop(ctx, p.Name, started, stopOrder(p), orchestrate.DefaultStopTimeout)
 }
 
 // upOrchestrator opens the state directory of the project (SECURITY.md §3) and gives an orchestrator

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
@@ -250,4 +251,50 @@ func (o *Orchestrator) progressWriter() io.Writer {
 		return io.Discard
 	}
 	return o.Progress
+}
+
+// Attach follows the logs of the services until ctx ends (Ctrl-C) or no container of them runs any
+// more. `container logs -f` does not end when a container exits (APPLE_CONTAINER.md §2), so a poll
+// finds that. interrupted is true after Ctrl-C.
+func (o *Orchestrator) Attach(ctx context.Context, proj string, services []string, color bool, out io.Writer, poll time.Duration) (interrupted bool, err error) {
+	followCtx, stopFollow := context.WithCancel(ctx)
+	defer stopFollow()
+	done := make(chan error, 1)
+	go func() {
+		done <- o.Logs(followCtx, proj, LogsOptions{Services: services, Follow: true, Color: color}, out)
+	}()
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return ctx.Err() != nil, err
+		case <-ctx.Done():
+			return true, <-done
+		case <-tick.C:
+			running, err := o.anyRunning(ctx, proj, services)
+			if err != nil && ctx.Err() == nil {
+				stopFollow()
+				<-done
+				return false, err
+			}
+			if !running && ctx.Err() == nil {
+				stopFollow()
+				return false, <-done
+			}
+		}
+	}
+}
+
+func (o *Orchestrator) anyRunning(ctx context.Context, proj string, services []string) (bool, error) {
+	cs, err := o.RT.ListContainers(ctx, false)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range cs {
+		if ownsContainer(c, proj) && c.State == runtime.StateRunning && (len(services) == 0 || contains(services, c.Labels[LabelService])) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

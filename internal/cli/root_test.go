@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestCommandsRegistered(t *testing.T) {
 
 func TestNotImplemented(t *testing.T) {
 	root := NewRoot("container-compose", &bytes.Buffer{}, &bytes.Buffer{})
-	root.SetArgs([]string{"up"})
+	root.SetArgs([]string{"--debug", "-p", "x", "ps"})
 	if err := root.Execute(); !errors.Is(err, ErrNotImplemented) {
 		t.Fatalf("got %v, want ErrNotImplemented", err)
 	}
@@ -327,5 +328,56 @@ func TestExec(t *testing.T) {
 		if _, _, err := run(t, deps, args...); err == nil {
 			t.Errorf("%q: accepted", args)
 		}
+	}
+}
+
+// Without -d, up shows the logs and ends when no container runs.
+func TestUpAttachedEndsWhenAllExit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("name: att\nservices: {a: {image: alpine}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fake.New()
+	rt.SetLogs("att-a-1", "hello from a\n")
+	deps := testDeps(t, rt, dir, nil)
+	deps.Poll = 10 * time.Millisecond
+	go func() {
+		// The container exits after a short time.
+		time.Sleep(50 * time.Millisecond)
+		rt.Stop(context.Background(), "att-a-1", 0)
+	}()
+	out, _, err := run(t, deps, "up")
+	if err != nil || !strings.Contains(out, "a | hello from a") {
+		t.Errorf("got %v, %q", err, out)
+	}
+}
+
+// Ctrl-C during attached up stops the services.
+func TestUpAttachedCtrlC(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("name: att\nservices: {a: {image: alpine}, b: {image: alpine, depends_on: [a]}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fake.New()
+	deps := testDeps(t, rt, dir, nil)
+	deps.Poll = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		cancel()
+	}()
+	var out, errOut bytes.Buffer
+	root := newRoot("container-compose", &out, &errOut, deps)
+	root.SetArgs([]string{"up"})
+	if err := root.ExecuteContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()
+	ia, ib := slices.Index(calls, "stop att-a-1"), slices.Index(calls, "stop att-b-1")
+	if ia < 0 || ib < 0 || ib > ia {
+		t.Errorf("Ctrl-C did not stop b, then a: %q", calls)
+	}
+	if !strings.Contains(errOut.String(), "Stopping the services") {
+		t.Errorf("stderr %q", errOut.String())
 	}
 }
