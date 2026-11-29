@@ -91,6 +91,7 @@ func TestArgvGolden(t *testing.T) {
 		Labels: map[string]string{"dev.container-compose.project": "web", "dev.container-compose.network": "default"},
 	})))
 	checkGolden(t, "network-delete", must(NetworkDeleteArgs("web_default")))
+	checkGolden(t, "network-create-internal", must(NetworkCreateArgs(NetworkSpec{Name: "web_back", Internal: true})))
 	checkGolden(t, "volume-list", VolumeListArgs())
 	checkGolden(t, "volume-create", must(VolumeCreateArgs(VolumeSpec{Name: "web_data",
 		Labels: map[string]string{"dev.container-compose.project": "web", "dev.container-compose.volume": "data"}})))

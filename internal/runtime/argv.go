@@ -196,6 +196,9 @@ func NetworkCreateArgs(s NetworkSpec) ([]string, error) {
 		return nil, err
 	}
 	args := append([]string{"network", "create"}, labels...)
+	if s.Internal {
+		args = append(args, "--internal")
+	}
 	return append(args, s.Name), nil
 }
 

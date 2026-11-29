@@ -375,3 +375,70 @@ func TestRollbackKeepsVolumes(t *testing.T) {
 		t.Errorf("the rollback deleted volumes: %q", got)
 	}
 }
+
+func netProject() *project.Project {
+	return &project.Project{Name: "np",
+		Networks: []project.Network{{Key: "back", Name: "np_back", Internal: true}, {Key: "front", Name: "my-front"},
+			{Key: "shared", Name: "dev-shared", External: true}},
+		Services: []project.Service{
+			{Name: "api", Image: "alpine", Networks: []string{"my-front", "np_back"}},
+			{Name: "db", Image: "alpine", Networks: []string{"np_back"}},
+			{Name: "tool", Image: "alpine", Networks: []string{"dev-shared"}},
+		}}
+}
+
+func networkNames(rt *fake.Runtime) []string {
+	ns, _ := rt.ListNetworks(context.Background())
+	var out []string
+	for _, n := range ns {
+		out = append(out, n.ID)
+	}
+	return out
+}
+
+func TestUpNetworks(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, netProject(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "external network") {
+		t.Fatalf("got %v", err)
+	}
+	rt.AddNetwork(runtime.Network{ID: "dev-shared", Labels: map[string]string{}})
+	if err := o.Up(ctx, netProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := networkNames(rt); !slices.Equal(got, []string{"default", "dev-shared", "my-front", "np_back"}) {
+		t.Errorf("networks %q", got)
+	}
+	if !slices.Contains(rt.Calls(), "network create np_back") {
+		t.Error("np_back was not made")
+	}
+	args, _ := runtime.CreateArgs(rt.Spec("np-api-1"))
+	if j := strings.Join(args, " "); !strings.Contains(j, "--network my-front --network np_back") {
+		t.Errorf("argv %q", j)
+	}
+	if err := o.Down(ctx, "np", DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := networkNames(rt); !slices.Equal(got, []string{"default", "dev-shared"}) {
+		t.Errorf("after down: %q", got)
+	}
+}
+
+func TestUpNetworkRollbackAndForeign(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.AddNetwork(runtime.Network{ID: "dev-shared", Labels: map[string]string{}})
+	rt.FailOn("start", "np-db-1", errors.New("boom"))
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, netProject(), UpOptions{}); err == nil {
+		t.Fatal("no error")
+	}
+	if got := networkNames(rt); !slices.Equal(got, []string{"default", "dev-shared"}) {
+		t.Errorf("after rollback: %q", got)
+	}
+	rt.AddNetwork(runtime.Network{ID: "np_back", Labels: map[string]string{LabelProject: "np", LabelNetwork: "other"}})
+	if err := o.Up(ctx, netProject(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Errorf("got %v", err)
+	}
+}

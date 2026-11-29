@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +43,7 @@ type container struct {
 	env  map[string]string
 }
 
-func (o *Orchestrator) containerSpec(proj string, s project.Service, netName string) (container, error) {
+func (o *Orchestrator) containerSpec(proj string, s project.Service) (container, error) {
 	name, err := serviceContainerName(proj, s)
 	if err != nil {
 		return container{}, err
@@ -51,7 +53,14 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service, netName str
 		Image:      s.Image,
 		Command:    s.Command,
 		WorkingDir: s.WorkingDir,
-		Networks:   []string{netName},
+		Networks:   s.Networks,
+	}
+	if len(spec.Networks) == 0 {
+		name, err := NetworkName(proj, defaultNetworkKey)
+		if err != nil {
+			return container{}, err
+		}
+		spec.Networks = []string{name}
 	}
 	for _, m := range s.Mounts {
 		spec.Mounts = append(spec.Mounts, runtime.Mount{Type: runtime.MountType(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
@@ -79,7 +88,7 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service, netName str
 // journal holds what this `up` changed, so a failure can reverse it (D13).
 type journal struct {
 	mu       sync.Mutex
-	network  string   // made by this up
+	networks []string // made by this up
 	created  []string // containers made by this up
 	started  []string // existing containers that this up only started
 	replaced []string // containers that this up deleted to make again; they cannot come back
@@ -104,14 +113,10 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	if err != nil {
 		return err
 	}
-	netName, err := NetworkName(p.Name, defaultNetworkKey)
-	if err != nil {
-		return err
-	}
 	specs := map[string]container{}
 	for _, st := range pl.Steps {
 		s, _ := p.Service(st.Service)
-		c, err := o.containerSpec(p.Name, s, netName)
+		c, err := o.containerSpec(p.Name, s)
 		if err != nil {
 			return err
 		}
@@ -122,18 +127,9 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	}
 
 	// Find conflicts before the first change.
-	nets, err := o.RT.ListNetworks(ctx)
+	createNetworks, err := o.checkNetworks(ctx, p, specs)
 	if err != nil {
 		return err
-	}
-	netExists := false
-	for _, n := range nets {
-		if n.ID == netName {
-			if !ownsNetwork(n, p.Name) {
-				return fmt.Errorf("network %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(netName), strconv.Quote(p.Name))
-			}
-			netExists = true
-		}
 	}
 	containers, err := o.RT.ListContainers(ctx, true)
 	if err != nil {
@@ -164,17 +160,16 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 			}
 		}
 	}()
-	if !netExists {
-		err := o.RT.CreateNetwork(ctx, runtime.NetworkSpec{Name: netName, Labels: map[string]string{
-			LabelProject: p.Name,
-			LabelNetwork: defaultNetworkKey,
-			LabelVersion: o.Version,
-		}})
-		if err != nil {
+	for _, n := range createNetworks {
+		labels := map[string]string{LabelProject: p.Name, LabelNetwork: n.Key, LabelVersion: o.Version}
+		if n.Name != p.Name+"_"+n.Key {
+			labels[LabelNetworkName] = n.Name
+		}
+		if err := o.RT.CreateNetwork(ctx, runtime.NetworkSpec{Name: n.Name, Labels: labels, Internal: n.Internal}); err != nil {
 			return err
 		}
-		j.network = netName
-		o.say("Network", netName, "Created")
+		j.add(&j.networks, n.Name)
+		o.say("Network", n.Name, "Created")
 	}
 	// A rollback never deletes a volume, also one that this up made (D13).
 	for _, v := range createVolumes {
@@ -188,6 +183,48 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		o.say("Volume", v.Name, "Created")
 	}
 	return o.execute(ctx, pl, specs, existing, j, opts)
+}
+
+// checkNetworks finds the networks that the selected services use, and gives the networks to make.
+// A service without networks uses the default network of the project.
+func (o *Orchestrator) checkNetworks(ctx context.Context, p *project.Project, specs map[string]container) ([]project.Network, error) {
+	byName := map[string]project.Network{}
+	for _, n := range p.Networks {
+		byName[n.Name] = n
+	}
+	needed := map[string]bool{}
+	for _, c := range specs {
+		for _, n := range c.spec.Networks {
+			needed[n] = true
+			if _, ok := byName[n]; !ok {
+				// Only the default network can be missing from p.Networks (a project without networks).
+				byName[n] = project.Network{Key: defaultNetworkKey, Name: n}
+			}
+		}
+	}
+	nets, err := o.RT.ListNetworks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]runtime.Network{}
+	for _, n := range nets {
+		have[n.ID] = n
+	}
+	var create []project.Network
+	for _, name := range slices.Sorted(maps.Keys(needed)) {
+		n := byName[name]
+		rn, exists := have[name]
+		switch {
+		case n.External && !exists:
+			return nil, fmt.Errorf("external network %s does not exist; make it first", strconv.Quote(name))
+		case n.External:
+		case !exists:
+			create = append(create, n)
+		case !ownsNetwork(rn, p.Name) || rn.Labels[LabelNetwork] != n.Key:
+			return nil, fmt.Errorf("network %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(name), strconv.Quote(p.Name))
+		}
+	}
+	return create, nil
 }
 
 // checkVolumes finds the volumes that the selected services use. It gives the volumes to make. An
@@ -403,12 +440,12 @@ func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
 		}
 		o.say("Container", j.started[i], "Stopped (rollback)")
 	}
-	if j.network != "" {
-		if err := o.RT.DeleteNetwork(ctx, j.network); err != nil {
+	for i := len(j.networks) - 1; i >= 0; i-- {
+		if err := o.RT.DeleteNetwork(ctx, j.networks[i]); err != nil {
 			errs = append(errs, err)
-		} else {
-			o.say("Network", j.network, "Removed (rollback)")
+			continue
 		}
+		o.say("Network", j.networks[i], "Removed (rollback)")
 	}
 	return errors.Join(errs...)
 }

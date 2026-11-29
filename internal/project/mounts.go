@@ -45,6 +45,7 @@ type mountContext struct {
 	home           string // canonical
 	allowSensitive bool
 	volumes        map[string]types.VolumeConfig
+	networks       map[string]Network
 }
 
 func (mc mountContext) normalise(v types.ServiceVolumeConfig, find func(Severity, string, string)) (Mount, bool, error) {

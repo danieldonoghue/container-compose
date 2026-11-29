@@ -92,7 +92,7 @@ services:
 	}
 	db, _ := p.Service("db")
 	want := Service{Name: "db", Image: "postgres:17", Entrypoint: []string{"docker-entrypoint.sh"},
-		Command: []string{"postgres", "-c", "fsync=off"}, WorkingDir: "/var/lib"}
+		Command: []string{"postgres", "-c", "fsync=off"}, WorkingDir: "/var/lib", Networks: []string{"my_appv2_default"}}
 	if !reflect.DeepEqual(db, want) {
 		t.Errorf("db = %+v", db)
 	}
@@ -198,8 +198,8 @@ x-container-compose:
 	want := map[string]Severity{
 		"a/restart": Warning, "a/labels": Warning,
 		"a/privileged": Failure, "a/depends_on": Failure,
-		"b/healthcheck": Warning, "b/networks": Failure,
-		"/networks.other": Failure, "/x-container-compose.discovery": Failure,
+		"b/healthcheck":                  Warning,
+		"/x-container-compose.discovery": Failure,
 	}
 	for k, sev := range want {
 		if got[k] != sev {
@@ -626,6 +626,55 @@ func TestVolumeRejects(t *testing.T) {
 		"nocopy":    "services: {a: {image: alpine, volumes: [{type: volume, source: v, target: /v, volume: {nocopy: true}}]}}\nvolumes: {v: {}}",
 		"bad name":  "services: {a: {image: alpine, volumes: ['v:/v']}}\nvolumes: {v: {name: '../x'}}",
 		"target":    "services: {a: {image: alpine, volumes: ['v:/a:b']}}\nvolumes: {v: {}}",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": content})
+		p, err := load(t, Options{})
+		if err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestNetworks(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a:
+    image: alpine
+    networks:
+      back: {}
+      front: {priority: 10}
+  b:
+    image: alpine
+networks:
+  front: {}
+  back: {internal: true}
+  shared: {external: true, name: dev-shared}
+`})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	a, _ := p.Service("a")
+	if !slices.Equal(a.Networks, []string{"p_front", "p_back"}) {
+		t.Errorf("a networks %q", a.Networks)
+	}
+	if b, _ := p.Service("b"); !slices.Equal(b.Networks, []string{"p_default"}) {
+		t.Errorf("b networks %q", b.Networks)
+	}
+	want := []Network{{Key: "back", Name: "p_back", Internal: true}, {Key: "default", Name: "p_default"},
+		{Key: "front", Name: "p_front"}, {Key: "shared", Name: "dev-shared", External: true}}
+	if !reflect.DeepEqual(p.Networks, want) {
+		t.Errorf("networks %+v", p.Networks)
+	}
+}
+
+func TestNetworkRejects(t *testing.T) {
+	for name, content := range map[string]string{
+		"driver":     "services: {a: {image: alpine, networks: [n]}}\nnetworks: {n: {driver: overlay}}",
+		"ipam":       "services: {a: {image: alpine, networks: [n]}}\nnetworks: {n: {ipam: {config: [{subnet: 10.1.0.0/16}]}}}",
+		"fixed ip":   "services: {a: {image: alpine, networks: {n: {ipv4_address: 10.1.0.5}}}}\nnetworks: {n: {}}",
+		"bad name":   "services: {a: {image: alpine, networks: [n]}}\nnetworks: {n: {name: Upper_Case}}",
+		"driver_opt": "services: {a: {image: alpine, networks: [n]}}\nnetworks: {n: {driver_opts: {mtu: '1400'}}}",
 	} {
 		writeProject(t, "p", map[string]string{"compose.yaml": content})
 		p, err := load(t, Options{})

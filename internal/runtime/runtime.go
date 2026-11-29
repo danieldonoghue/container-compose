@@ -93,8 +93,9 @@ type VolumeSpec struct {
 }
 
 type NetworkSpec struct {
-	Name   string
-	Labels map[string]string
+	Name     string
+	Labels   map[string]string
+	Internal bool // host only: no access to external networks
 }
 
 // Runtime is the subset of DESIGN.md §9 that the tool uses now. Later milestones add methods.

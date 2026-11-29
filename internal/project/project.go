@@ -55,8 +55,9 @@ type Project struct {
 	Name         string    `json:"name"`
 	Dir          string    `json:"directory"` // canonical project directory
 	ComposeFiles []string  `json:"files"`
-	Services     []Service `json:"services"`          // sorted by name
-	Volumes      []Volume  `json:"volumes,omitempty"` // sorted by key
+	Services     []Service `json:"services"`           // sorted by name
+	Networks     []Network `json:"networks,omitempty"` // sorted by key
+	Volumes      []Volume  `json:"volumes,omitempty"`  // sorted by key
 	Findings     []Finding `json:"findings"`
 	Strict       bool      `json:"strict"`
 }
@@ -74,6 +75,7 @@ type Service struct {
 	DependsOn     []Dependency      `json:"depends_on,omitempty"` // sorted by service name
 	Ports         []Port            `json:"ports,omitempty"`
 	Mounts        []Mount           `json:"mounts,omitempty"`
+	Networks      []string          `json:"networks,omitempty"` // final names; the first gets the ports
 }
 
 // A Port without HostIP binds to 127.0.0.1 (D9). The runtime cannot choose a host port.
@@ -357,6 +359,16 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err != nil {
 		return nil, Errorf("%s", quoteMsg(err.Error()))
 	}
+	nets, netFindings, err := projectNetworks(tp)
+	if err != nil {
+		return nil, err
+	}
+	p.Networks = nets
+	p.Findings = append(p.Findings, netFindings...)
+	netByKey := map[string]Network{}
+	for _, n := range nets {
+		netByKey[n.Key] = n
+	}
 	vols, volFindings, err := projectVolumes(tp)
 	if err != nil {
 		return nil, err
@@ -372,7 +384,7 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	mc := mountContext{projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, volumes: tp.Volumes}
+	mc := mountContext{projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, volumes: tp.Volumes, networks: netByKey}
 	for _, name := range sortedKeys(tp.Services) {
 		s, findings, err := normaliseService(tp.Services[name], mc)
 		if err != nil {
@@ -397,13 +409,6 @@ func projectFindings(tp *types.Project, strict *bool) []Finding {
 	var fs []Finding
 	add := func(sev Severity, field, msg string) {
 		fs = append(fs, Finding{Severity: sev, Field: field, Message: msg})
-	}
-	for _, name := range sortedKeys(tp.Networks) {
-		n := tp.Networks[name]
-		n.Name = ""
-		if name != "default" || !reflectZero(n) {
-			add(Failure, "networks."+name, "networks other than a plain default network are not supported yet (Milestone 4)")
-		}
 	}
 	if len(tp.Secrets) > 0 {
 		add(Failure, "secrets", "not supported")
@@ -568,11 +573,11 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 	if s.Scale != nil && *s.Scale != 1 {
 		find(Failure, "scale", "only one container for each service is supported")
 	}
-	for _, n := range sortedKeys(s.Networks) {
-		if n != "default" || (s.Networks[n] != nil && !reflectZero(*s.Networks[n])) {
-			find(Failure, "networks", fmt.Sprintf("network %s: only the default network without options is supported yet (Milestone 4)", strconv.Quote(n)))
-		}
+	nets, err := serviceNetworks(s, mc.networks, find)
+	if err != nil {
+		return Service{}, nil, Errorf("%s: %v", where("networks"), err)
 	}
+	out.Networks = nets
 	for _, dep := range sortedKeys(s.DependsOn) {
 		d := s.DependsOn[dep]
 		switch d.Condition {

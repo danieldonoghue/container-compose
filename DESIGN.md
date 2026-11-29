@@ -134,12 +134,13 @@ Labels. The keys obey the stricter rule for network labels. The values never con
 | `dev.container-compose.hosts-hash` | sha256 of the hosts file of the container. The tool uses it to find stale name resolution |
 | `dev.container-compose.version` | tool version |
 | `dev.container-compose.container-name` | the `container_name` from the file (only if it is set) |
+| `dev.container-compose.network-name` | the `name:` of a network from the file (only if it is set and the network is not external) |
 | `dev.container-compose.volume-name` | the `name:` of a volume from the file (only if it is set and the volume is not external) |
 
 Ownership: a project owns a resource only if **both** the name and the project label agree. For a
 container, the name must be `<project>-<service>-1`, or the value of the `container-name` label. For a
-volume, the name must be `<project>_<key>`, or the value of the `volume-name` label. An external volume
-has no labels, so the project never owns it. `down` never
+network or a volume, the name must be `<project>_<key>`, or the value of the `network-name` or
+`volume-name` label. An external network or volume has no labels, so the project never owns it. `down` never
 deletes a resource that has a correct name but no label.
 
 ## 7. Plans and their execution

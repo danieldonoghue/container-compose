@@ -25,6 +25,8 @@ const (
 	// LabelContainerName is set only for a container_name from the file.
 	LabelContainerName = LabelPrefix + "container-name"
 	LabelVolume        = LabelPrefix + "volume"
+	// LabelNetworkName is set only for a network with a `name:` from the file.
+	LabelNetworkName = LabelPrefix + "network-name"
 	// LabelVolumeName is set only for a volume with a `name:` from the file.
 	LabelVolumeName = LabelPrefix + "volume-name"
 
@@ -78,10 +80,14 @@ func ownsVolume(v runtime.Volume, project string) bool {
 }
 
 func ownsNetwork(n runtime.Network, project string) bool {
-	if n.Labels[LabelProject] != project {
+	key := n.Labels[LabelNetwork]
+	if n.Labels[LabelProject] != project || key == "" {
 		return false
 	}
-	name, err := NetworkName(project, n.Labels[LabelNetwork])
+	if custom := n.Labels[LabelNetworkName]; custom != "" {
+		return n.ID == custom
+	}
+	name, err := NetworkName(project, key)
 	return err == nil && n.ID == name
 }
 

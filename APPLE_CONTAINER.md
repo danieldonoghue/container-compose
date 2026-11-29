@@ -225,6 +225,8 @@ not contain `=`.
 - `container network create [--internal] [--label] [--option] [--plugin] [--subnet] [--subnet-v6] <name>`.
   User networks are available on macOS 26 or later only.
 - `--internal` makes a network for the host only. Containers on it cannot connect to external networks.
+  [run: the network has mode `hostOnly`. A `wget` to 1.1.1.1 timed out on it, and operated on a
+  normal network. A container on a normal and an internal network got an address on each.]
 - Containers on the same network can connect to each other **by IP address**. [run: we sent a ping
   between two containers on a new network.] Different networks are isolated from each other.
 - You cannot delete a network while a container uses it, also if the container is stopped. [run: the
