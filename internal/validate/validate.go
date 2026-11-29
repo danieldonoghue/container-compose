@@ -1,7 +1,5 @@
-// Package validate holds the allow-list checks for every identifier, address and path that comes from
-// a Compose file (untrusted input) before it is used in a runtime command or in generated output.
-//
-// The rules are documented in SECURITY.md §4. All functions are pure and have no side effects.
+// Package validate has the allow-list checks for values from a Compose file (untrusted input).
+// Use them before a value goes into a runtime command or a generated file. Rules: SECURITY.md §4.
 package validate
 
 import (
@@ -15,8 +13,7 @@ import (
 	"unicode"
 )
 
-// Error is a validation failure. Value is the rejected input, already quoted, so that it can be
-// printed safely (no raw control characters or terminal escapes reach the user's terminal).
+// Value is quoted, so it is safe to print: it cannot contain control characters or terminal escapes.
 type Error struct {
 	Kind   string // what was being checked, e.g. "service name"
 	Value  string // strconv.Quote of the rejected value
@@ -31,7 +28,7 @@ func fail(kind, value, reason string) error {
 	return &Error{Kind: kind, Value: strconv.Quote(value), Reason: reason}
 }
 
-// Limits from SECURITY.md §4 and the runtime's own rules (APPLE_CONTAINER.md §3).
+// Limits from SECURITY.md §4 and the runtime rules (APPLE_CONTAINER.md §3).
 const (
 	MaxProjectName   = 40
 	MaxServiceName   = 63
@@ -67,20 +64,18 @@ func checkName(kind, s string, re *regexp.Regexp, maxLen int, rule string) error
 	return nil
 }
 
-// ProjectName checks a Compose project name.
 func ProjectName(s string) error {
 	return checkName("project name", s, reProject, MaxProjectName,
 		"lowercase letters, digits, '_' and '-', starting with a letter or digit")
 }
 
-// ServiceName checks a Compose service name. Compose allows '.', but we reject it because a dot in a
-// container name changes how the runtime builds its DNS name.
+// Compose permits '.' in a service name. We do not, because the runtime uses a container name
+// that contains a dot as a DNS name.
 func ServiceName(s string) error {
 	return checkName("service name", s, reService, MaxServiceName,
 		"letters, digits, '_' and '-', starting with a letter or digit (no '.')")
 }
 
-// ContainerName checks a final container name (derived, or from container_name).
 func ContainerName(s string) error {
 	if len(s) < 2 {
 		return fail("container name", s, "must be at least 2 characters")
@@ -89,19 +84,17 @@ func ContainerName(s string) error {
 		"letters, digits, '_' and '-', starting with a letter or digit (no '.')")
 }
 
-// NetworkName checks a final runtime network name.
 func NetworkName(s string) error {
 	return checkName("network name", s, reNetwork, MaxNetworkName,
 		"lowercase letters, digits, '.', '_' and '-', starting and ending with a letter or digit")
 }
 
-// VolumeName checks a final runtime volume name.
 func VolumeName(s string) error {
 	return checkName("volume name", s, reVolume, MaxVolumeName,
 		"letters, digits, '.', '_' and '-', starting with a letter or digit")
 }
 
-// Hostname checks an RFC 1123 host name (for extra_hosts and aliases).
+// Hostname checks an RFC 1123 host name.
 func Hostname(s string) error {
 	if s == "" {
 		return fail("hostname", s, "must not be empty")
@@ -117,7 +110,7 @@ func Hostname(s string) error {
 	return nil
 }
 
-// IP parses an IP address. The returned value, not the input string, must be used in output.
+// Use the returned value in output, not the input string.
 func IP(s string) (netip.Addr, error) {
 	a, err := netip.ParseAddr(s)
 	if err != nil {
@@ -129,14 +122,12 @@ func IP(s string) (netip.Addr, error) {
 	return a, nil
 }
 
-// EnvName checks an environment variable name.
 func EnvName(s string) error {
 	return checkName("environment variable name", s, reEnvName, 1024,
 		"letters, digits and '_', not starting with a digit")
 }
 
-// EnvValue checks an environment variable value. Any byte is allowed except NUL, which can't be
-// passed through a process environment.
+// A process environment cannot hold a NUL byte. All other bytes are permitted.
 func EnvValue(name, v string) error {
 	if strings.IndexByte(v, 0) >= 0 {
 		return &Error{Kind: "environment value", Value: strconv.Quote(name), Reason: "contains a NUL byte"}
@@ -144,14 +135,14 @@ func EnvValue(name, v string) error {
 	return nil
 }
 
-// LabelKey checks a label key that we set. It uses the runtime's strict network-label rule so the
-// same keys work on containers, networks and volumes.
+// The runtime rule for network labels is the strictest. Keys that pass it are also correct on
+// containers and volumes.
 func LabelKey(s string) error {
 	return checkName("label key", s, reLabelKey, MaxLabelKey,
 		"lowercase letters, digits, '.' and '-'")
 }
 
-// LabelValue checks a label value: printable, no '=' (the runtime splits on it), bounded length.
+// The runtime rejects a label value that contains '='.
 func LabelValue(s string) error {
 	if len(s) > MaxLabelValue {
 		return fail("label value", s, fmt.Sprintf("longer than %d characters", MaxLabelValue))
@@ -165,7 +156,6 @@ func LabelValue(s string) error {
 	return nil
 }
 
-// Port checks a port number.
 func Port(p int) error {
 	if p < 1 || p > 65535 {
 		return &Error{Kind: "port", Value: strconv.Itoa(p), Reason: "must be 1-65535"}
@@ -173,7 +163,6 @@ func Port(p int) error {
 	return nil
 }
 
-// Protocol checks a port protocol.
 func Protocol(s string) error {
 	if s != "tcp" && s != "udp" {
 		return fail("protocol", s, "must be tcp or udp")
@@ -181,8 +170,6 @@ func Protocol(s string) error {
 	return nil
 }
 
-// ContainerPath checks a path inside a container (mount target, working_dir): absolute, clean,
-// printable.
 func ContainerPath(s string) error {
 	switch {
 	case s == "":
@@ -197,11 +184,10 @@ func ContainerPath(s string) error {
 	return nil
 }
 
-// ErrLeadingDash is returned for values that would be read as a command-line option.
+// The runtime reads a value that starts with '-' as an option.
 var ErrLeadingDash = errors.New("must not start with '-'")
 
-// ImageRef does the basic safety checks on an image reference. Full grammar parsing happens in
-// the project loader; this guards the runtime argv.
+// ImageRef only makes the value safe in argv. The project loader checks the full grammar.
 func ImageRef(s string) error {
 	switch {
 	case s == "":

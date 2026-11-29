@@ -1,5 +1,4 @@
-// Package cli defines the command-line interface. It only turns flags into option structs and calls
-// the orchestrator; it holds no business logic.
+// Package cli changes flags into option structs and calls the orchestrator. Keep logic out of it.
 package cli
 
 import (
@@ -14,14 +13,11 @@ import (
 	"container-compose/internal/version"
 )
 
-// ErrNotImplemented is returned by commands that are registered but not built yet (see ROADMAP.md).
 var ErrNotImplemented = errors.New("not implemented yet (see ROADMAP.md)")
 
-// PluginName is the name under which the binary is registered as a `container` CLI plugin. The
-// runtime execs <plugins>/compose/bin/compose with argv[0] set to that absolute path.
+// The runtime starts <plugins>/compose/bin/compose with argv[0] set to that absolute path.
 const PluginName = "compose"
 
-// GlobalOptions are the flags shared by every command.
 type GlobalOptions struct {
 	Files            []string
 	ProjectName      string
@@ -32,8 +28,6 @@ type GlobalOptions struct {
 	ContainerBin     string
 }
 
-// UsageName returns how the user called us, for help text: "container compose" when started as the
-// plugin, otherwise the binary's base name.
 func UsageName(argv0 string) string {
 	if filepath.Base(argv0) == PluginName {
 		return "container " + PluginName
@@ -41,7 +35,6 @@ func UsageName(argv0 string) string {
 	return "container-compose"
 }
 
-// NewRoot builds the command tree.
 func NewRoot(argv0 string, stdout, stderr io.Writer) *cobra.Command {
 	opts := &GlobalOptions{}
 	root := &cobra.Command{

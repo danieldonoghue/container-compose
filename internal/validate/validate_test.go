@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// hostile holds inputs that must be rejected by every identifier check.
 var hostile = []string{
 	"",
 	"../etc",
@@ -134,8 +133,7 @@ func TestLabelValue(t *testing.T) {
 }
 
 func TestEnvValue(t *testing.T) {
-	// Values are passed through the process environment, so newlines and metacharacters are allowed;
-	// only NUL can't be represented.
+	// Values go through the process environment, not argv. Thus newlines and metacharacters are safe.
 	for _, ok := range []string{"", "p@ss;w0rd$(id)", "multi\nline", "--flag"} {
 		if err := EnvValue("X", ok); err != nil {
 			t.Errorf("EnvValue(%q): %v", ok, err)
@@ -207,7 +205,7 @@ func FuzzServiceName(f *testing.F) {
 		if ServiceName(s) != nil {
 			return
 		}
-		// Anything accepted must be safe as a single path component and a single argv word.
+		// An accepted name must be safe as one path component and as one argv word.
 		if strings.ContainsAny(s, "/\\.\x00\n\r\t =;|&$`'\"") || strings.HasPrefix(s, "-") {
 			t.Fatalf("unsafe service name accepted: %q", s)
 		}

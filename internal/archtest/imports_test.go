@@ -1,4 +1,4 @@
-// Package archtest enforces architecture rules from DESIGN.md that the compiler can't.
+// Package archtest checks architecture rules from DESIGN.md that the compiler cannot check.
 package archtest
 
 import (
@@ -34,7 +34,7 @@ func TestOnlyRuntimeImportsOsExec(t *testing.T) {
 		}
 		for _, imp := range f.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
-			// syscall is allowed in cmd/ for signal names only.
+			// cmd/ can use syscall for signal names only.
 			inCmd := strings.HasPrefix(rel, "cmd"+string(filepath.Separator))
 			if path == "os/exec" || (path == "syscall" && !inCmd) {
 				t.Errorf("%s imports %s; only internal/runtime may start processes", rel, path)
