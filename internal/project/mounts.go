@@ -38,13 +38,15 @@ type Volume struct {
 
 // sensitivePaths below the home directory (SECURITY.md T8). The home directory itself, each
 // directory above it, "/" and /var/run are also sensitive.
-var sensitiveInHome = []string{".ssh", ".gnupg", ".aws", ".config/gcloud", "Library/Keychains"}
+var sensitiveInHome = []string{".ssh", ".gnupg", ".aws", ".config/gcloud", ".config/gh", ".kube", ".docker",
+	".netrc", ".password-store", "Library/Keychains", "Library/Application Support/container-compose"}
 
 type mountContext struct {
 	project        string
 	projectDir     string // canonical
 	home           string // canonical
 	allowSensitive bool
+	allowOutside   bool
 	volumes        map[string]types.VolumeConfig
 	networks       map[string]Network
 }
@@ -122,32 +124,75 @@ func (mc mountContext) checkBind(source string, find func(Severity, string, stri
 		find(Failure, "volumes", fmt.Sprintf("bind source %s contains ':', which the runtime cannot mount", strconv.Quote(resolved)))
 		return "", nil
 	}
-	if why := mc.sensitive(resolved); why != "" {
-		if !mc.allowSensitive {
-			return "", Errorf("bind source %s (%s) is %s; use --allow-sensitive-mounts if you trust this file", q, strconv.Quote(resolved), why)
-		}
-		find(Warning, "volumes", fmt.Sprintf("bind source %s is %s (allowed with --allow-sensitive-mounts)", strconv.Quote(resolved), why))
-	} else if !within(mc.projectDir, resolved) {
-		find(Warning, "volumes", fmt.Sprintf("bind source %s is outside the project directory", strconv.Quote(resolved)))
+	if err := mc.checkHostPath("bind source", q, resolved, "volumes", find); err != nil {
+		return "", err
 	}
 	return resolved, nil
 }
 
+// checkHostPath applies T8 to a resolved host path that goes into a container or an image: a path
+// outside the project needs --allow-outside-mounts, a sensitive path needs --allow-sensitive-mounts.
+func (mc mountContext) checkHostPath(what, q, resolved, area string, find func(Severity, string, string)) error {
+	r := strconv.Quote(resolved)
+	if why := mc.sensitive(resolved); why != "" {
+		if !mc.allowSensitive {
+			return Errorf("%s %s (%s) is %s; use --allow-sensitive-mounts if you trust this file", what, q, r, why)
+		}
+		find(Warning, area, fmt.Sprintf("%s %s is %s (allowed with --allow-sensitive-mounts)", what, r, why))
+		return nil
+	}
+	if sameOrBelow(mc.projectDir, resolved) {
+		return nil
+	}
+	if !mc.allowOutside {
+		return Errorf("%s %s (%s) is outside the project directory; use --allow-outside-mounts if you trust this file", what, q, r)
+	}
+	find(Warning, area, fmt.Sprintf("%s %s is outside the project directory (allowed with --allow-outside-mounts)", what, r))
+	return nil
+}
+
 func (mc mountContext) sensitive(p string) string {
 	switch {
-	case p == "/":
+	case p == "/" || sameFile(p, "/"):
 		return "the root directory"
-	case within(p, mc.home):
+	case sameOrBelow(p, mc.home):
 		return "your home directory or a directory above it"
-	case within("/var/run", p) || within("/private/var/run", p):
+	case sameOrBelow("/var/run", p) || sameOrBelow("/private/var/run", p):
 		return "below /var/run"
 	}
 	for _, d := range sensitiveInHome {
-		if within(filepath.Join(mc.home, d), p) {
+		if sameOrBelow(filepath.Join(mc.home, d), p) {
 			return "below ~/" + d
 		}
 	}
 	return ""
+}
+
+// sameOrBelow reports whether p is dir or below dir. It compares the strings and also the file
+// identity of p and each directory above it: an APFS firmlink (/System/Volumes/Data/...) or other
+// letter case gives a different string for the same directory.
+func sameOrBelow(dir, p string) bool {
+	if within(dir, p) {
+		return true
+	}
+	di, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for q := p; ; q = filepath.Dir(q) {
+		if fi, err := os.Stat(q); err == nil && os.SameFile(di, fi) {
+			return true
+		}
+		if q == filepath.Dir(q) {
+			return false
+		}
+	}
+}
+
+func sameFile(a, b string) bool {
+	ai, err1 := os.Stat(a)
+	bi, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(ai, bi)
 }
 
 // within reports whether p is dir or below dir. Both are clean absolute paths.

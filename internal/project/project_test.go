@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -573,20 +574,30 @@ func TestBindMountRules(t *testing.T) {
 	const (
 		ok want = iota
 		warning
-		failure // an error finding
-		refused // a load error
+		failure        // an error finding
+		refused        // a load error
+		outsideRefused // a load error, unless --allow-outside-mounts
 	)
 	cases := map[string]want{
 		"./data:/d":                 ok,
 		"./missing:/d":              failure,
-		outside + ":/d":             warning,
+		outside + ":/d":             outsideRefused,
 		"~/.ssh:/d":                 refused,
 		"./keys:/d":                 refused, // a symlink to ~/.ssh
 		"../..:/d":                  refused, // the home directory
 		"/:/host":                   refused,
 		home + "/.config/gcloud:/g": refused,
 		"/var/run:/r":               refused,
+		home + "/.kube:/k":          refused,
 	}
+	if goruntime.GOOS == "darwin" {
+		// The same directories through an APFS firmlink and in other letter case (review finding 1).
+		real, _ := filepath.EvalSymlinks(home)
+		cases["/System/Volumes/Data"+real+"/.ssh:/d"] = refused
+		cases[home+"/.SSH:/d"] = refused
+		cases[strings.ToUpper(home)+":/d"] = refused
+	}
+	os.MkdirAll(filepath.Join(home, ".kube"), 0o755)
 	for spec, w := range cases {
 		t.Run(spec, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {a: {image: alpine, volumes: ['"+spec+"']}}"), 0o644); err != nil {
@@ -603,6 +614,14 @@ func TestBindMountRules(t *testing.T) {
 					t.Errorf("--allow-sensitive-mounts: %v %v", err, p2.Err())
 				}
 				return
+			case w == outsideRefused:
+				if err == nil || !strings.Contains(err.Error(), "allow-outside-mounts") {
+					t.Errorf("got %v, want a refusal", err)
+				}
+				if p, err = load(t, Options{AllowOutsideMounts: true}); err != nil {
+					t.Fatalf("--allow-outside-mounts: %v", err)
+				}
+				w = warning
 			case err != nil:
 				t.Fatalf("load: %v", err)
 			}

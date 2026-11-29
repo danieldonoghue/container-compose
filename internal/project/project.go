@@ -51,6 +51,8 @@ type Options struct {
 	Strict           bool
 	// AllowSensitiveMounts permits bind mounts of sensitive host paths (SECURITY.md T8).
 	AllowSensitiveMounts bool
+	// AllowOutsideMounts permits bind mounts and build inputs outside the project directory.
+	AllowOutsideMounts bool
 }
 
 type Project struct {
@@ -455,7 +457,7 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	mc := mountContext{project: tp.Name, projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, volumes: tp.Volumes, networks: netByKey}
+	mc := mountContext{project: tp.Name, projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, allowOutside: opts.AllowOutsideMounts, volumes: tp.Volumes, networks: netByKey}
 	for _, name := range sortedKeys(tp.Services) {
 		s, findings, err := normaliseService(tp.Services[name], mc)
 		if err != nil {

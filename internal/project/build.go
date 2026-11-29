@@ -143,13 +143,8 @@ func (mc mountContext) checkBuildPath(p, what string, dir bool, find func(Severi
 		find(Failure, "build", fmt.Sprintf("%s %s has the wrong type", what, q))
 		return "", nil
 	}
-	if why := mc.sensitive(resolved); why != "" {
-		if !mc.allowSensitive {
-			return "", Errorf("%s %s (%s) is %s; use --allow-sensitive-mounts if you trust this file", what, q, strconv.Quote(resolved), why)
-		}
-		find(Warning, "build", fmt.Sprintf("%s %s is %s (allowed with --allow-sensitive-mounts)", what, strconv.Quote(resolved), why))
-	} else if !within(mc.projectDir, resolved) {
-		find(Warning, "build", fmt.Sprintf("%s %s is outside the project directory", what, strconv.Quote(resolved)))
+	if err := mc.checkHostPath(what, q, resolved, "build", find); err != nil {
+		return "", err
 	}
 	if strings.ContainsFunc(resolved, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return "", Errorf("%s %s contains control characters", what, q)
