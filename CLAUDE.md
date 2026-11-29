@@ -19,8 +19,10 @@ local development only. It does not replace Docker Compose.
 
 1. **Security is more important than functions.** If a change makes a rule in SECURITY.md weaker, write
    the reason in SECURITY.md.
-2. **Only `internal/runtime` starts processes.** Use `exec.CommandContext` with argv only. Never use
-   `sh -c` on the host. `internal/archtest` makes sure of this.
+2. **Only `internal/runtime` starts processes.** Use `exec.CommandContext` with argv only. Exception:
+   interactive calls (`exec`, and `secret set` and `secret rm`) use `exec.Command`, because the user
+   stops them with Ctrl-C (SECURITY.md §5). Never use `sh -c` on the host. `internal/archtest` makes
+   sure of this.
 3. **A string from a Compose file never becomes a path.** Files in the state directory get their names
    from a hash. Write them only through `os.Root`.
 4. **Validate each identifier** with `internal/validate` before it goes into argv or a generated file.
