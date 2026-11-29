@@ -1,0 +1,4 @@
+services:
+  a: {image: alpine, volumes: ["v:/d"]}
+volumes:
+  v: {name: "v\n--privileged"}

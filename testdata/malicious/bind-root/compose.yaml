@@ -1,0 +1,2 @@
+services:
+  a: {image: alpine, volumes: ["/:/host"]}

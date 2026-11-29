@@ -1,0 +1,3 @@
+services:
+  a: {image: alpine}
+include: [{path: inc.yaml, env_file: /etc/hosts}]

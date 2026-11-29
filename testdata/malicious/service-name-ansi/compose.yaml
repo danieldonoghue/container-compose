@@ -1,0 +1,2 @@
+services:
+  "a\e[31mb": {image: alpine}

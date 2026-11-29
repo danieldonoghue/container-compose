@@ -1,0 +1,4 @@
+services:
+  a: {image: alpine, networks: [n]}
+networks:
+  n: {name: ../n}

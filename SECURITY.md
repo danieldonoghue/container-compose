@@ -201,5 +201,15 @@ the tool rejects it before a runtime call. (The fake runtime records zero calls.
 - environment names with `=` or spaces;
 - dangerous values (newlines, NUL, values that look like `--flag`), which must go through safely as values;
 - a state directory that is a symlink, and symlinks in it;
-- bind mounts of sensitive paths;
+- bind mounts of sensitive paths and of paths outside the project, also through a symlink;
+- `env_file`, secret files, `include`, `extends` and `COMPOSE_FILE` in `.env` that name a file outside
+  the project, and a `.env` symlink that points out;
+- labels with the prefix of the tool, or a key that starts with `-`;
+- dangerous settings (`privileged`, `network_mode: host`, `devices`);
 - very large files and dependency cycles.
+
+`internal/cli/malicious_test.go` runs them. It also makes the cases with symlinks and a very large
+file. compose-go normalises a hostile project name (`name: "-p"` becomes `p`), so that case is a
+test of the loader. The fuzz tests (`make fuzz`; `make check` runs their seeds) cover the validators,
+the argv builders, `Redact`, the runtime JSON, the image tar parser, the hosts files, the log prefix,
+`Escape` and the loader.

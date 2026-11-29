@@ -1,0 +1,4 @@
+services:
+  a:
+    image: alpine
+    extra_hosts: ["evil\n1.2.3.4 bank.example:10.0.0.1"]

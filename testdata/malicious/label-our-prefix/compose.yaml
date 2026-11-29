@@ -1,0 +1,2 @@
+services:
+  a: {image: alpine, labels: {dev.container-compose.project: other}}

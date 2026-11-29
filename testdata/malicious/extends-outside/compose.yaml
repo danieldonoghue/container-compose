@@ -1,0 +1,3 @@
+services:
+  a:
+    extends: {file: /etc/compose.yaml, service: b}

@@ -1,0 +1,4 @@
+services:
+  a:
+    image: alpine
+    environment: {"A B": x}

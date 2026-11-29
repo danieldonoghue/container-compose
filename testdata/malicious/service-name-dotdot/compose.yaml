@@ -1,0 +1,2 @@
+services:
+  "../x": {image: alpine}

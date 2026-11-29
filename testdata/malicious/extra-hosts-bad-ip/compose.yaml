@@ -1,0 +1,4 @@
+services:
+  a:
+    image: alpine
+    extra_hosts: ["h:999.1.1.1"]

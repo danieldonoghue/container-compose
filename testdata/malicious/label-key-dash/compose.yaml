@@ -1,0 +1,2 @@
+services:
+  a: {image: alpine, labels: {"-x": y}}

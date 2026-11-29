@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/compose-spec/compose-go/v2/types"
+
+	"github.com/danieldonoghue/container-compose/internal/validate"
 )
 
 // Each field of types.ServiceConfig must have a group. A new compose-go version can add fields.
@@ -1210,5 +1212,16 @@ func TestProjectDirIsCanonical(t *testing.T) {
 	want, _ := filepath.EvalSymlinks(dir)
 	if err != nil || p.Dir != want {
 		t.Errorf("got %q, %v, want %q", p.Dir, err, want)
+	}
+}
+
+// compose-go normalises a hostile name. The result must be a safe name, not the value from the file.
+func TestHostileProjectNameIsNormalised(t *testing.T) {
+	for _, name := range []string{"-p", "../p", "P;id"} {
+		writeProject(t, "x", map[string]string{"compose.yaml": "name: '" + name + "'\nservices: {a: {image: alpine}}\n"})
+		p, err := load(t, Options{})
+		if err == nil && (validate.ProjectName(p.Name) != nil || p.Name == name) {
+			t.Errorf("%q gave the name %q", name, p.Name)
+		}
 	}
 }

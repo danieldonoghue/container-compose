@@ -1,0 +1,4 @@
+services:
+  a: {image: alpine, secrets: [s]}
+secrets:
+  s: {file: /etc/passwd}

@@ -1,0 +1,2 @@
+services:
+  a: {image: alpine, devices: ["/dev/disk0:/dev/disk0"]}

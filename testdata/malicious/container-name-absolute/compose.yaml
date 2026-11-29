@@ -1,0 +1,2 @@
+services:
+  a: {image: alpine, container_name: /etc/x}

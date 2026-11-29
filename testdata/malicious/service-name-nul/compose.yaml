@@ -1,0 +1,2 @@
+services:
+  "a\0b": {image: alpine}
