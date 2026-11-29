@@ -134,20 +134,16 @@ seconds. We saw 35 s for the first start of `alpine`. After that, a start took a
 
 ### `stop -t` when the process ignores SIGTERM [run]
 
-Test: two `ccprobe-` containers from `alpine:3.20`. One ran `trap "" TERM` and a loop. The other ran
-`trap "exit 0" TERM` and a loop. We did `container stop -t 3` on each.
+Test: two `ccprobe-` containers from `alpine:3.20` on a custom network. One ran `trap "" TERM` and a
+loop. The other ran `trap "exit 0" TERM` and a loop. We did `container stop -t 3` on each.
 
-- The process that ignores SIGTERM exited with code **137** (SIGKILL) approximately 3 s after the stop
-  command. The process that obeys SIGTERM exited with code 0 at once. The runtime log
-  (`container system logs`) shows the exit codes (`init process exited [status=…]`).
-- Thus the runtime sends SIGKILL after the `-t` time limit. The orchestrator does not need its own kill
-  step. `down` uses `-t 10`, the Compose default.
-- On this system, both stop commands then failed with exit code 1 and
-  `VZErrorDomain Code=1 "The virtual machine stopped unexpectedly"`, and `list` still showed the containers
-  as `running`. `delete --force` removed them. At the same time, `network create` did not complete (see
-  the note at the end of §4). We think that the runtime was in a bad condition, and that this failure is
-  not the normal behavior. Thus `down` continues after a failed `stop`, and the forced delete stops the
-  container.
+| Process | `stop` exit code | Duration | Exit code of the process (`container system logs`) |
+|---|---|---|---|
+| Ignores SIGTERM | 0 | 3.4 s | **137** (SIGKILL) |
+| Obeys SIGTERM | 0 | 0.7 s | 0 |
+
+Thus the runtime sends SIGKILL after the `-t` time limit, and `stop` completes successfully. The
+orchestrator does not need its own kill step. `down` uses `-t 10`, the Compose default.
 
 ### Errors for resources that do not exist [run]
 
@@ -218,11 +214,18 @@ not contain `=`.
 - `network delete` of a network that does not exist gives only
   `failed to delete one or more networks: ["<name>"]`. The message does not tell why. Thus the tool
   reads `network list` first. [run]
-- Note [run]: on 2026-11-29, one `network create ccprobe-net` did not complete in 5 minutes. The vmnet
-  helper of the network stopped after the log line `starting vmnet network`. After we stopped the
-  command, `network list` did not show the network, but `network delete` failed and the helper process
-  continued to run. The cause is not known. Every runtime call of the tool has a time limit for this
-  reason (SECURITY.md T12).
+- Note [run]: on 2026-11-29, `network create` did not complete, and `container stop` failed with
+  `VZErrorDomain Code=1 "The virtual machine stopped unexpectedly"`. The cause was the macOS daemon
+  `InternetSharing` (launchd `system/com.apple.NetworkSharing`). The vmnet helper asks this daemon for
+  each network. The daemon stopped to answer after the log line `VM interface create submitted, waiting
+  for mis_vmnet_interface_attached_callback`, while probe containers were deleted. Networks that ran
+  before continued to operate. A restart of the container services did not help: then the `default`
+  network also did not start. SIP blocks `launchctl kickstart` for this daemon. `sudo killall -9
+  InternetSharing` (launchd starts it again on demand), then `container system stop` and `container
+  system start`, repaired it. A network that did not complete stays as a record that `network list`
+  does not show and `network delete` cannot delete. To remove it, create the network again with the
+  same name, then delete it. Every runtime call of the tool has a time limit for this reason
+  (SECURITY.md T12).
 
 ### IP addresses [run]
 
