@@ -7,8 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"container-compose/internal/runtime"
-	"container-compose/internal/validate"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/validate"
 )
 
 const (

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"container-compose/internal/project"
-	"container-compose/internal/runtime"
-	"container-compose/internal/runtime/fake"
+	"github.com/danieldonoghue/container-compose/internal/project"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/runtime/fake"
 )
 
 func testProject() *project.Project {

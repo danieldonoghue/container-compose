@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"container-compose/internal/runtime"
-	"container-compose/internal/runtime/fake"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/runtime/fake"
 )
 
 func TestUsageName(t *testing.T) {

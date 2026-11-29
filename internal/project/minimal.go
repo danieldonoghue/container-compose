@@ -18,7 +18,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"container-compose/internal/validate"
+	"github.com/danieldonoghue/container-compose/internal/validate"
 )
 
 const (

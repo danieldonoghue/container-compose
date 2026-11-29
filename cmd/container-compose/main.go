@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"container-compose/internal/cli"
+	"github.com/danieldonoghue/container-compose/internal/cli"
 )
 
 func main() {

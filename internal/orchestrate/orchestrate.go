@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"container-compose/internal/project"
-	"container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/project"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
 )
 
 const (

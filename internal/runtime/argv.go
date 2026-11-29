@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"container-compose/internal/validate"
+	"github.com/danieldonoghue/container-compose/internal/validate"
 )
 
 // The argv builders are pure. They validate each value again, because they are the last step before

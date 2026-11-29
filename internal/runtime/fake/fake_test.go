@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
 )
 
 func TestLifecycleAndNewIPAtRestart(t *testing.T) {

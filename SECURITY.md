@@ -140,8 +140,8 @@ are:
 
 ## 8. Report a vulnerability
 
-The project does not have a public location yet. Until it has one, report security problems to the
-maintainer privately, not in a public issue.
+The repository `github.com/danieldonoghue/container-compose` is private for now. Report security
+problems to the maintainer privately, not in a public issue.
 
 ## 9. Security tests
 

@@ -7,7 +7,7 @@ PKG         := ./cmd/container-compose
 DIST        := dist
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
-LDFLAGS     := -s -w -X container-compose/internal/version.Version=$(VERSION) -X container-compose/internal/version.Commit=$(COMMIT)
+LDFLAGS     := -s -w -X github.com/danieldonoghue/container-compose/internal/version.Version=$(VERSION) -X github.com/danieldonoghue/container-compose/internal/version.Commit=$(COMMIT)
 GOFLAGS_REL := -trimpath -buildvcs=true
 
 PREFIX      ?= $(HOME)/.local

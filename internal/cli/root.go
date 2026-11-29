@@ -16,12 +16,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"container-compose/internal/orchestrate"
-	"container-compose/internal/project"
-	"container-compose/internal/runtime"
-	"container-compose/internal/state"
-	"container-compose/internal/validate"
-	"container-compose/internal/version"
+	"github.com/danieldonoghue/container-compose/internal/orchestrate"
+	"github.com/danieldonoghue/container-compose/internal/project"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/state"
+	"github.com/danieldonoghue/container-compose/internal/validate"
+	"github.com/danieldonoghue/container-compose/internal/version"
 )
 
 var ErrNotImplemented = errors.New("not implemented yet (see ROADMAP.md)")

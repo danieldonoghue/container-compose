@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
 )
 
 type Runtime struct {

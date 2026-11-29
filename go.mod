@@ -1,4 +1,4 @@
-module container-compose
+module github.com/danieldonoghue/container-compose
 
 go 1.26.5
 

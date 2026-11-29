@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"container-compose/internal/validate"
+	"github.com/danieldonoghue/container-compose/internal/validate"
 )
 
 // The JSON types hold only the fields that we use. encoding/json ignores the other fields, so a new
