@@ -30,3 +30,31 @@ func TestPluginWarnings(t *testing.T) {
 		t.Errorf("no mode warning: %q", w)
 	}
 }
+
+// A symlinked plugin directory: the walk must also examine its target (third review, finding 4).
+func TestPluginWarningsFollowSymlinks(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.MkdirAll(filepath.Join(real, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(real, "bin", "compose"), nil, 0o755)
+	os.Chmod(real, 0o777)
+	link := filepath.Join(base, "plugins", "compose")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	w := strings.Join(pluginWarnings(filepath.Join(link, "bin", "compose")), "\n")
+	if !strings.Contains(w, "can write to "+strconv.Quote(mustReal(t, real))) {
+		t.Errorf("no warning for the target of the link: %q", w)
+	}
+}
+
+func mustReal(t *testing.T, p string) string {
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}

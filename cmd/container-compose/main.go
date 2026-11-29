@@ -43,11 +43,17 @@ func warnPluginPermissions(argv0 string) {
 func pluginWarnings(argv0 string) []string {
 	var out []string
 	// Each directory above the binary counts: the owner of a parent can rename and replace its children.
+	// The path after symlinks counts too: a link can point to a directory or a binary of a user.
+	starts := []string{filepath.Clean(argv0)}
+	if real, err := filepath.EvalSymlinks(argv0); err == nil && real != starts[0] {
+		starts = append(starts, real)
+	}
 	var paths []string
-	for p := filepath.Clean(argv0); ; p = filepath.Dir(p) {
-		paths = append(paths, p)
-		if p == filepath.Dir(p) {
-			break
+	seen := map[string]bool{}
+	for _, start := range starts {
+		for p := start; !seen[p]; p = filepath.Dir(p) {
+			seen[p] = true
+			paths = append(paths, p)
 		}
 	}
 	for _, p := range paths {
