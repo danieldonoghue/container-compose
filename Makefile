@@ -8,6 +8,11 @@ DIST        := dist
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS     := -s -w -X github.com/danieldonoghue/container-compose/internal/version.Version=$(VERSION) -X github.com/danieldonoghue/container-compose/internal/version.Commit=$(COMMIT)
+# VERSION goes into a quoted shell word below. A tag name with a quote or a shell character must stop
+# here, before the shell sees it.
+UNSAFE_CHARS := ' " ` $$ \ ; | & ( ) < > *
+$(foreach c,$(UNSAFE_CHARS),$(if $(findstring $(c),$(VERSION)$(COMMIT)),$(error unsafe character in VERSION or COMMIT)))
+$(if $(filter-out 1,$(words $(VERSION)) $(words $(COMMIT))),$(error VERSION and COMMIT must be one word))
 GOFLAGS_REL := -trimpath -buildvcs=true
 # The exact Go of go.mod, also when a newer Go is installed. Then the same commit gives the same binary.
 GO_VERSION  := $(shell awk '/^go /{print $$2}' go.mod)
