@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/netip"
@@ -107,6 +108,26 @@ func StartAttachedArgs(id string) ([]string, error) {
 		return nil, err
 	}
 	return []string{"start", "--attach", args[1]}, nil
+}
+
+// ExecArgs: the first word of the command must not start with '-', because the runtime would read it
+// as an option of exec.
+func ExecArgs(id string, argv []string) ([]string, error) {
+	if err := validate.ContainerName(id); err != nil {
+		return nil, err
+	}
+	if len(argv) == 0 || argv[0] == "" {
+		return nil, errors.New("exec: the command is empty")
+	}
+	if strings.HasPrefix(argv[0], "-") {
+		return nil, fmt.Errorf("exec: command %s: %w", strconv.Quote(argv[0]), validate.ErrLeadingDash)
+	}
+	for _, a := range argv {
+		if strings.IndexByte(a, 0) >= 0 {
+			return nil, fmt.Errorf("exec: argument %s contains a NUL byte", strconv.Quote(a))
+		}
+	}
+	return append([]string{"exec", id}, argv...), nil
 }
 
 func StopArgs(id string, timeout time.Duration) ([]string, error) {

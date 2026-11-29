@@ -27,6 +27,7 @@ type Runtime struct {
 	calls      []string
 	failures   map[string]error
 	exits      map[string]attachedResult
+	execs      map[string][]attachedResult
 	now        time.Time
 }
 
@@ -51,6 +52,7 @@ func New() *Runtime {
 		nextIP:   2,
 		failures: map[string]error{},
 		exits:    map[string]attachedResult{},
+		execs:    map[string][]attachedResult{},
 		now:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 }
@@ -263,6 +265,40 @@ func (f *Runtime) RunAttached(ctx context.Context, id string, out io.Writer) (in
 		return -1, err
 	}
 	return r.code, nil
+}
+
+// SetExecResults gives the results of the next Exec calls on id, one for each call. After the last
+// one, Exec gives exit code 0.
+func (f *Runtime) SetExecResults(id string, codes ...int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range codes {
+		f.execs[id] = append(f.execs[id], attachedResult{code: c, output: fmt.Sprintf("check gave %d\n", c)})
+	}
+}
+
+func (f *Runtime) Exec(ctx context.Context, id string, argv []string, out io.Writer) (int, error) {
+	f.mu.Lock()
+	if err := f.record("exec", id); err != nil {
+		f.mu.Unlock()
+		return -1, err
+	}
+	if _, err := runtime.ExecArgs(id, argv); err != nil {
+		f.mu.Unlock()
+		return -1, err
+	}
+	e, ok := f.containers[id]
+	if !ok || e.state != runtime.StateRunning {
+		f.mu.Unlock()
+		return -1, fmt.Errorf("container %s is not running", id)
+	}
+	var r attachedResult
+	if q := f.execs[id]; len(q) > 0 {
+		r, f.execs[id] = q[0], q[1:]
+	}
+	f.mu.Unlock()
+	io.WriteString(out, r.output)
+	return r.code, ctx.Err()
 }
 
 func (f *Runtime) Stop(ctx context.Context, id string, timeout time.Duration) error {

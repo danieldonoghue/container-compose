@@ -119,7 +119,7 @@ must know how the user started it only to show the correct name in the help text
 | `stop` | `-s` signal (default SIGTERM), `-t` seconds (default 5), `--all`. If the process ignores the signal, the runtime kills it after `-t` seconds (see below) |
 | `kill` | `-s` (default KILL) |
 | `delete` / `rm` | `-f/--force`, `--all` |
-| `exec` | `-i -t -d -e -u -w`. **It gives the exit code of the process**. It gives 127 if the process cannot start |
+| `exec` | `-i -t -d -e -u -w`. **It gives the exit code of the process** [run]. If the executable does not exist, it gives exit code **1** and `failed to find target executable` [run; an earlier note said 127, which is not correct] |
 | `logs` | `-f`, `-n N`, `--boot` (boot log of the VM) |
 | `list` / `ls` | `-a`, `-q`, `--format json\|yaml\|toml\|table`. **No filters** |
 | `inspect` | A JSON array. Each object is the same as in `list --format json` |

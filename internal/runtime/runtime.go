@@ -108,6 +108,9 @@ type Runtime interface {
 	// out. If the context is cancelled, the client sends SIGTERM to the process (APPLE_CONTAINER.md §2).
 	RunAttached(ctx context.Context, id string, out io.Writer) (exitCode int, err error)
 	Stop(ctx context.Context, id string, timeout time.Duration) error
+	// Exec runs a command in a running container and gives its exit code. The output goes to out. A
+	// command that cannot start gives exit code 1 (APPLE_CONTAINER.md §2).
+	Exec(ctx context.Context, id string, argv []string, out io.Writer) (exitCode int, err error)
 	Delete(ctx context.Context, id string, force bool) error
 	ListNetworks(ctx context.Context) ([]Network, error)
 	CreateNetwork(ctx context.Context, spec NetworkSpec) error

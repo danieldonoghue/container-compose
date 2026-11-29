@@ -82,6 +82,7 @@ func TestArgvGolden(t *testing.T) {
 	checkGolden(t, "inspect", must(InspectArgs("p-s-1")))
 	checkGolden(t, "start", must(StartArgs("p-s-1")))
 	checkGolden(t, "start-attached", must(StartAttachedArgs("p-s-1")))
+	checkGolden(t, "exec", must(ExecArgs("p-s-1", []string{"/bin/sh", "-c", "pg_isready -U postgres || exit 1"})))
 	checkGolden(t, "stop", must(StopArgs("p-s-1", 1500*time.Millisecond)))
 	checkGolden(t, "delete-force", must(DeleteArgs("p-s-1", true)))
 	checkGolden(t, "delete", must(DeleteArgs("p-s-1", false)))
@@ -144,6 +145,17 @@ func TestArgvRejects(t *testing.T) {
 	}
 	if _, err := NetworkCreateArgs(NetworkSpec{Name: "Upper"}); err == nil {
 		t.Error("NetworkCreateArgs accepted an uppercase name")
+	}
+}
+
+func TestExecArgsRejects(t *testing.T) {
+	for _, argv := range [][]string{nil, {""}, {"--privileged"}, {"sh", "a\x00b"}} {
+		if args, err := ExecArgs("p-s-1", argv); err == nil {
+			t.Errorf("ExecArgs(%q) accepted: %q", argv, args)
+		}
+	}
+	if _, err := ExecArgs("-x", []string{"true"}); err == nil {
+		t.Error("accepted an ID that starts with '-'")
 	}
 }
 

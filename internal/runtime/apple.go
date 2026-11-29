@@ -161,6 +161,11 @@ func (a *Apple) RunAttached(ctx context.Context, id string, out io.Writer) (int,
 	if err != nil {
 		return -1, err
 	}
+	return a.runStreaming(ctx, args, out, "start --attach")
+}
+
+// runStreaming sends the output to out and gives the exit code of the process in the container.
+func (a *Apple) runStreaming(ctx context.Context, args []string, out io.Writer, verb string) (int, error) {
 	w := &syncWriter{w: out}
 	cmd := exec.CommandContext(ctx, a.bin, args...)
 	cmd.Env = os.Environ()
@@ -169,7 +174,7 @@ func (a *Apple) RunAttached(ctx context.Context, id string, out io.Writer) (int,
 	cmd.Stderr = w
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = waitDelay
-	err = cmd.Run()
+	err := cmd.Run()
 	if err == nil {
 		return 0, nil
 	}
@@ -181,7 +186,16 @@ func (a *Apple) RunAttached(ctx context.Context, id string, out io.Writer) (int,
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() >= 0 {
 		return ee.ExitCode(), nil
 	}
-	return -1, &RunError{Verb: "start --attach", ExitCode: -1, Err: err}
+	return -1, &RunError{Verb: verb, ExitCode: -1, Err: err}
+}
+
+// Exec has no call time limit of its own. The caller sets the limit with ctx (the health check timeout).
+func (a *Apple) Exec(ctx context.Context, id string, argv []string, out io.Writer) (int, error) {
+	args, err := ExecArgs(id, argv)
+	if err != nil {
+		return -1, err
+	}
+	return a.runStreaming(ctx, args, out, "exec")
 }
 
 func (a *Apple) Stop(ctx context.Context, id string, timeout time.Duration) error {

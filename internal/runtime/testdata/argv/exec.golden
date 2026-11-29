@@ -1,0 +1,5 @@
+"exec"
+"p-s-1"
+"/bin/sh"
+"-c"
+"pg_isready -U postgres || exit 1"
