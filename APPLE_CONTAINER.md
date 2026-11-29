@@ -145,6 +145,26 @@ loop. The other ran `trap "exit 0" TERM` and a loop. We did `container stop -t 3
 Thus the runtime sends SIGKILL after the `-t` time limit, and `stop` completes successfully. The
 orchestrator does not need its own kill step. `down` uses `-t 10`, the Compose default.
 
+### `start -a` for one-shot services [run]
+
+Test: a `ccprobe-` container from `alpine:3.20` that runs `echo out-line; echo err-line >&2; exit 3`.
+
+- `container start -a` gives the exit code of the process (3). The output of the process goes to the
+  stdout and stderr of the client, separately. A second `start -a` on the same stopped container runs
+  the process again and gives the same result.
+- The client sends signals to the process. SIGTERM to the client went to the process (its `TERM` trap
+  ran), and the client exit code was the exit code of the process (0). SIGINT to the client gave exit
+  code 130. **In both cases the container stopped.** Thus an attached run does not continue after its
+  client stops. If the user pushes Ctrl-C during `up`, a one-shot service stops too.
+
+### `--entrypoint` [run]
+
+`--entrypoint <executable>` replaces the entrypoint of the image and **also removes its CMD**.
+`--entrypoint echo alpine:3.20` printed an empty line, and `--entrypoint echo alpine:3.20 a b` printed
+`a b`. Thus the runtime does the same as the Compose specification: the init process gets the words
+after the image as arguments. The option takes one executable. Further words of a Compose `entrypoint`
+list go before the `command` words.
+
 ### Errors for resources that do not exist [run]
 
 `inspect`, `start`, `stop` and `delete` give exit code 1 and a message that contains `not found`, for
@@ -370,8 +390,6 @@ We will do a test for each question in the milestone that needs the answer:
    and `create`? If yes, secret values do not appear in argv. (Milestone 4)
 2. With `[dns] domain` set: do `<id>.<domain>` and fully qualified aliases resolve between containers on a
    custom network? Does `--dns-search <project>.<domain>` make bare service names resolve? (Milestone 4)
-3. Does `container start -a` on a created container give the exit code correctly for one-shot services?
-   If we disconnect, does the container continue to run? (Milestone 3 or 4)
 4. Can a container connect to a service on the host through the gateway IP address of its network?
    (Milestone 4)
 6. Does `container build` accept a build context outside the current directory? Does it accept
