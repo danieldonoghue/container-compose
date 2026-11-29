@@ -63,6 +63,7 @@ To upgrade, do the same command again. To remove the tool, do `make uninstall` a
 make check         # gofmt, go vet, unit tests (you do not need the runtime)
 make integration   # tests with the container system (it must operate)
 make vuln          # scan for known vulnerabilities (govulncheck; it needs the network)
+make fuzz          # run each fuzz test for FUZZTIME (default 30s); check runs only the seeds
 ```
 
 ## License

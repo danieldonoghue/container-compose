@@ -17,7 +17,7 @@ PREFIX      ?= $(HOME)/.local
 PLUGIN_ROOT ?= /usr/local/libexec/container-plugins
 PLUGIN_DIR  := $(PLUGIN_ROOT)/compose
 
-.PHONY: all build test check vet fmt-check integration clean install uninstall install-plugin uninstall-plugin checksums vuln help
+.PHONY: all build test check vet fmt-check integration fuzz clean install uninstall install-plugin uninstall-plugin checksums vuln help
 
 all: check build ## Run all checks and build the binary
 
@@ -38,6 +38,17 @@ check: fmt-check vet test ## Run formatting, vet, and test checks
 # Not part of check: it needs the network (vuln.go.dev), and a new database entry must not block commits.
 vuln: ## Scan for known vulnerabilities in code that we call (needs network)
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+# Not part of check: it takes FUZZTIME for each target, and its results can change from run to run.
+# check runs the seeds and the saved failures in testdata/fuzz. Save each new failure there.
+FUZZTIME ?= 30s
+fuzz: ## Run each fuzz test for FUZZTIME (default 30s)
+	@for pkg in $$(go list ./...); do \
+		for fn in $$(go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
+			echo "== $$pkg $$fn"; \
+			go test $$pkg -run '^$$' -fuzz "^$$fn\$$" -fuzztime $(FUZZTIME) || exit 1; \
+		done; \
+	done
 
 # Needs a running Apple container system. Creates and removes its own uniquely named projects.
 integration: ## Run integration tests against Apple container
