@@ -311,6 +311,9 @@ func (o *Orchestrator) PS(ctx context.Context, proj string, services []string, a
 			continue
 		}
 		r := Row{Name: c.ID, Service: svc, State: c.State, Image: c.Image, Ports: c.Ports, IPs: []string{}}
+		if r.Ports == nil {
+			r.Ports = []runtime.Port{} // JSON output gives [] and not null
+		}
 		for _, a := range c.Networks {
 			if a.IPv4.IsValid() {
 				r.IPs = append(r.IPs, a.IPv4.Addr().String())

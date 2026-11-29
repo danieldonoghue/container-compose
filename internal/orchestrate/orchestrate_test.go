@@ -253,7 +253,7 @@ func TestPS(t *testing.T) {
 		Labels: map[string]string{LabelProject: "web", LabelService: "app"}}, true)
 
 	rows, err := o.PS(ctx, "web", nil, false)
-	if err != nil || len(rows) != 1 || rows[0].Name != "web-app-1" || len(rows[0].IPs) != 1 {
+	if err != nil || len(rows) != 1 || rows[0].Name != "web-app-1" || len(rows[0].IPs) != 1 || rows[0].Ports == nil {
 		t.Fatalf("got %+v, %v", rows, err)
 	}
 	rows, _ = o.PS(ctx, "web", nil, true)
