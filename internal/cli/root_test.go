@@ -134,6 +134,18 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+func TestPluginHelpName(t *testing.T) {
+	var out bytes.Buffer
+	root := NewRoot("/usr/local/libexec/container-plugins/compose/bin/compose", &out, &bytes.Buffer{})
+	root.SetArgs([]string{"up", "--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "container compose up [SERVICE...]") {
+		t.Errorf("help does not show the plugin name:\n%s", out.String())
+	}
+}
+
 func TestEscape(t *testing.T) {
 	in := "container \"a\" exists\x1b[2J\nnext"
 	if got, want := Escape(in), `container "a" exists\x1b[2J\nnext`; got != want {

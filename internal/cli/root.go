@@ -92,7 +92,9 @@ func NewRoot(argv0 string, stdout, stderr io.Writer) *cobra.Command {
 func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	opts := &GlobalOptions{}
 	root := &cobra.Command{
-		Use:           UsageName(argv0),
+		Use: UsageName(argv0),
+		// Cobra uses only the first word of Use. Without this, help shows "container [command]".
+		Annotations:   map[string]string{cobra.CommandDisplayNameAnnotation: UsageName(argv0)},
 		Short:         "Run multi-container development stacks from a Compose file on Apple's container runtime",
 		SilenceUsage:  true,
 		SilenceErrors: true,
