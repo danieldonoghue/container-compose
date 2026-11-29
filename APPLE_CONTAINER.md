@@ -372,6 +372,11 @@ the command. Thus the orchestrator can do a Compose `healthcheck` itself. It run
 - `save -o /dev/stdout` is not usable: the command also writes the image name to stdout, so the output
   is not a valid tar.
 - `container build` starts the builder VM (`buildkit`). It continues to run after the build.
+- The same test with an image that **Docker** built (Docker 29.9.3, `docker save`, then
+  `container image load -i`) gave the same results. Docker showed `Config.Healthcheck`. `container image
+  inspect` dropped it. The config blob from `container image save` had it.
+- A container from such an image ran normally, but the runtime **did not run the check** and showed no
+  health status: `status` had only `networks`, `startedDate` and `state`, and no key with "health".
 
 ---
 
