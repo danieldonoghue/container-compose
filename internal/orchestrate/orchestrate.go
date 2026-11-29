@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -251,4 +252,30 @@ func (o *Orchestrator) PS(ctx context.Context, proj string, services []string, a
 	}
 	sort.Slice(rows, func(i, k int) bool { return rows[i].Name < rows[k].Name })
 	return rows, nil
+}
+
+// ProjectIDs gives the project-id labels of the containers, networks and volumes of the project. With
+// only -p, down uses them to find the state directories.
+func (o *Orchestrator) ProjectIDs(ctx context.Context, proj string) ([]string, error) {
+	ids := map[string]bool{}
+	containers, err := o.RT.ListContainers(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range containers {
+		if ownsContainer(c, proj, o.ProjectID) {
+			ids[c.Labels[LabelProjectID]] = true
+		}
+	}
+	nets, err := o.RT.ListNetworks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range nets {
+		if ownsNetwork(n, proj, o.ProjectID) {
+			ids[n.Labels[LabelProjectID]] = true
+		}
+	}
+	delete(ids, "")
+	return slices.Sorted(maps.Keys(ids)), nil
 }

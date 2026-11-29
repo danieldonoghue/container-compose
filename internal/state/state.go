@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const dirName = "container-compose"
@@ -104,9 +105,26 @@ type Dir struct {
 
 // Project opens projects/<id>/ and makes it if it does not exist.
 func (r *Root) Project(canonicalDir, project string) (*Dir, error) {
-	for _, p := range []string{"projects", filepath.Join("projects", ProjectID(canonicalDir, project))} {
-		if err := r.root.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return nil, err
+	return r.open(ProjectID(canonicalDir, project), true)
+}
+
+var reProjectID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// ExistingProject opens the directory of a project ID from a label (down -p without a Compose file). It
+// gives fs.ErrNotExist if the directory does not exist.
+func (r *Root) ExistingProject(id string) (*Dir, error) {
+	if !reProjectID.MatchString(id) {
+		return nil, fmt.Errorf("invalid project ID %s", strconv.Quote(id))
+	}
+	return r.open(id, false)
+}
+
+func (r *Root) open(id string, create bool) (*Dir, error) {
+	for _, p := range []string{"projects", filepath.Join("projects", id)} {
+		if create {
+			if err := r.root.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+				return nil, err
+			}
 		}
 		fi, err := r.root.Lstat(p)
 		if err != nil {
@@ -116,11 +134,35 @@ func (r *Root) Project(canonicalDir, project string) (*Dir, error) {
 			return nil, err
 		}
 	}
-	sub, err := r.root.OpenRoot(filepath.Join("projects", ProjectID(canonicalDir, project)))
+	sub, err := r.root.OpenRoot(filepath.Join("projects", id))
 	if err != nil {
 		return nil, err
 	}
-	return &Dir{root: sub, path: filepath.Join(r.path, "projects", ProjectID(canonicalDir, project))}, nil
+	d := &Dir{root: sub, path: filepath.Join(r.path, "projects", id)}
+	d.removeStale()
+	return d, nil
+}
+
+// StaleAge: an env file, an image tar or a temporary file of this age is from a process that stopped
+// before it removed the file. The normal use of each is a few seconds or minutes.
+const StaleAge = time.Hour
+
+// removeStale removes such files. A failure is not an error: the next open tries again.
+func (d *Dir) removeStale() {
+	f, err := d.root.Open(".")
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	names, _ := f.Readdirnames(-1)
+	for _, n := range names {
+		if !strings.HasPrefix(n, "env-") && !strings.HasPrefix(n, "image-") && !strings.HasPrefix(n, ".tmp-") {
+			continue
+		}
+		if fi, err := d.root.Lstat(n); err == nil && time.Since(fi.ModTime()) > StaleAge {
+			d.root.Remove(n)
+		}
+	}
 }
 
 func (d *Dir) Close() error { return d.root.Close() }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newRoot(t *testing.T) (*Root, string) {
@@ -282,5 +283,45 @@ func TestSecretFiles(t *testing.T) {
 	key := filepath.Join(filepath.Dir(p1), "hmac-key")
 	if fi, err := os.Stat(key); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("hmac key: %v %v", fi, err)
+	}
+}
+
+func TestOpenRemovesStaleFiles(t *testing.T) {
+	r, _ := newRoot(t)
+	d, err := r.Project("/src/a", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * StaleAge)
+	for _, n := range []string{"env-old", "image-old", ".tmp-old", "env-new", "secret-old", "hosts-old"} {
+		if err := d.root.WriteFile(n, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(n, "-old") {
+			d.root.Chtimes(n, old, old)
+		}
+	}
+	d.Close()
+	d, err = r.ExistingProject(ProjectID("/src/a", "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for n, want := range map[string]bool{"env-old": false, "image-old": false, ".tmp-old": false, "env-new": true, "secret-old": true, "hosts-old": true} {
+		if _, err := d.root.Lstat(n); (err == nil) != want {
+			t.Errorf("%s: exists %v, want %v", n, err == nil, want)
+		}
+	}
+}
+
+func TestExistingProject(t *testing.T) {
+	r, _ := newRoot(t)
+	for _, id := range []string{"../x", "ABCDEF0123456789abcdef0123456789", "", "abc"} {
+		if _, err := r.ExistingProject(id); err == nil {
+			t.Errorf("accepted %q", id)
+		}
+	}
+	if _, err := r.ExistingProject(ProjectID("/src/none", "none")); !os.IsNotExist(err) {
+		t.Errorf("missing project: %v", err)
 	}
 }

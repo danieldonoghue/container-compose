@@ -112,11 +112,15 @@ func TestUpPsDown(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {a: {image: alpine, command: [sleep, infinity]}}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {a: {image: alpine, command: [sleep, infinity], configs: [c]}}\nconfigs: {c: {content: hi}}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rt := fake.New()
 	deps := testDeps(t, rt, dir, map[string]string{BinEnv: "/opt/container"})
+	secretFiles := func() []string {
+		m, _ := filepath.Glob(filepath.Join(deps.StateDir, "projects", "*", "secret-*"))
+		return m
+	}
 
 	if _, stderr, err := run(t, deps, "up", "-d"); err != nil || !strings.Contains(stderr, "demo-a-1  Started") {
 		t.Fatalf("up: %v %q", err, stderr)
@@ -130,13 +134,19 @@ func TestUpPsDown(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 1 {
 		t.Fatalf("ps json: %v %q", err, out)
 	}
-	// down needs no file when -p gives the name.
+	if len(secretFiles()) != 1 {
+		t.Fatalf("secret files %v", secretFiles())
+	}
+	// down needs no file when -p gives the name. The project-id label gives the state directory.
 	t.Chdir(t.TempDir())
 	if _, stderr, err := run(t, deps, "-p", "demo", "down"); err != nil || !strings.Contains(stderr, "demo_default  Removed") {
 		t.Fatalf("down: %v %q", err, stderr)
 	}
 	if cs, _ := rt.ListContainers(context.Background(), true); len(cs) != 0 {
 		t.Errorf("left %v", cs)
+	}
+	if f := secretFiles(); len(f) != 0 {
+		t.Errorf("down -p left %v", f)
 	}
 }
 

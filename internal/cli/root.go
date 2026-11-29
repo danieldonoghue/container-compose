@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -366,23 +367,47 @@ func (e *env) downCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// With a Compose file, down knows the state directory and removes the hosts files. With
-			// only -p, they stay; the next up of the project removes them.
-			if p, err := project.Load(cmd.Context(), e.projectOptions()); err == nil && p.Name == name {
-				do.Order = stopOrder(p)
-				sr, err := state.Open(e.deps.StateDir)
-				if err != nil {
-					return err
-				}
-				defer sr.Close()
-				d, err := sr.Project(p.Dir, p.Name)
-				if err != nil {
-					return err
-				}
-				defer d.Close()
-				o.Hosts = d
-				o.Secrets = d
+			sr, err := state.Open(e.deps.StateDir)
+			if err != nil {
+				return err
 			}
+			defer sr.Close()
+			// With a Compose file, down knows the state directory. With only -p, the project-id labels
+			// of the resources give the directories, so down removes the hosts and secret files too.
+			p, err := project.Load(cmd.Context(), e.projectOptions())
+			if err != nil || p.Name != name {
+				ids, err := o.ProjectIDs(cmd.Context(), name)
+				if err != nil {
+					return err
+				}
+				if err := o.Down(cmd.Context(), name, do); err != nil {
+					return err
+				}
+				for _, id := range ids {
+					d, err := sr.ExistingProject(id)
+					if errors.Is(err, fs.ErrNotExist) {
+						continue
+					}
+					if err != nil {
+						return err
+					}
+					err = errors.Join(d.RemoveHostsFiles(nil), d.RemoveSecretFiles())
+					d.Close()
+					if err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			o.ProjectID = state.ProjectID(p.Dir, p.Name)
+			do.Order = stopOrder(p)
+			d, err := sr.Project(p.Dir, p.Name)
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			o.Hosts = d
+			o.Secrets = d
 			return o.Down(cmd.Context(), name, do)
 		},
 	}
