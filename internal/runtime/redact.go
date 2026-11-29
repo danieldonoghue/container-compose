@@ -39,11 +39,12 @@ func redactPair(a string) string {
 			prefix, body = opt+"=", rest
 		}
 	}
+	// A secret option name hides all of its value, also a value that contains '='.
+	if prefix != "" && reSecretKey.MatchString(prefix) {
+		return prefix + "***"
+	}
 	k, _, ok := strings.Cut(body, "=")
 	if !ok || !reSecretKey.MatchString(k) {
-		if prefix != "" && reSecretKey.MatchString(prefix) {
-			return prefix + "***"
-		}
 		return a
 	}
 	return prefix + k + "=***"
