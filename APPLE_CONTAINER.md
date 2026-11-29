@@ -355,11 +355,23 @@ access to services on the host. See the open questions.
 
 ---
 
-## 7. Health checks [src]
+## 7. Health checks [src, run]
 
 The runtime has **no health checks**. The JSON output has no health status. `exec` gives the exit code of
 the command. Thus the orchestrator can do a Compose `healthcheck` itself. It runs the test command with
 `container exec` at the configured interval, with a time limit for each attempt.
+
+**A `HEALTHCHECK` in the image** [run]. Test: a `ccprobe-` image built with `container build` from
+`FROM alpine:3.20` and `HEALTHCHECK --interval=3s … CMD test -f /tmp/ready`.
+
+- `container image inspect` shows the image config (`variants[].config.config`) with `Cmd`, `Env` and
+  `WorkingDir`, but **without `Healthcheck`**. The runtime drops this Docker extension of the OCI
+  config.
+- `container image save -o <file>` writes an OCI tar. Its config blob **has** `config.Healthcheck`
+  (`Test: ["CMD-SHELL", "test -f /tmp/ready"]`, the durations in nanoseconds, `Retries`).
+- `save -o /dev/stdout` is not usable: the command also writes the image name to stdout, so the output
+  is not a valid tar.
+- `container build` starts the builder VM (`buildkit`). It continues to run after the build.
 
 ---
 
