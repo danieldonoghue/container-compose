@@ -2,9 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"container-compose/internal/runtime"
+	"container-compose/internal/runtime/fake"
 )
 
 func TestUsageName(t *testing.T) {
@@ -47,5 +54,88 @@ func TestVersion(t *testing.T) {
 	}
 	if !strings.HasPrefix(out.String(), "container-compose ") {
 		t.Errorf("unexpected output %q", out.String())
+	}
+}
+
+func testDeps(t *testing.T, rt runtime.Runtime, wd string, env map[string]string) Deps {
+	t.Helper()
+	return Deps{
+		NewRuntime: func(bin string) (runtime.Runtime, error) {
+			if bin != "" && bin != "/opt/container" {
+				t.Errorf("unexpected binary %q", bin)
+			}
+			return rt, nil
+		},
+		Getenv:   func(k string) string { return env[k] },
+		Getwd:    func() (string, error) { return wd, nil },
+		StateDir: filepath.Join(t.TempDir(), "state"),
+	}
+}
+
+func run(t *testing.T, deps Deps, args ...string) (string, string, error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	root := newRoot("container-compose", &out, &errOut, deps)
+	root.SetArgs(args)
+	err := root.ExecuteContext(context.Background())
+	return out.String(), errOut.String(), err
+}
+
+func TestUpPsDown(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {a: {image: alpine, command: [sleep, infinity]}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fake.New()
+	deps := testDeps(t, rt, dir, map[string]string{BinEnv: "/opt/container"})
+
+	if _, stderr, err := run(t, deps, "up", "-d"); err != nil || !strings.Contains(stderr, "demo-a-1  Started") {
+		t.Fatalf("up: %v %q", err, stderr)
+	}
+	out, _, err := run(t, deps, "ps")
+	if err != nil || !strings.Contains(out, "demo-a-1") || !strings.Contains(out, "running") {
+		t.Fatalf("ps: %v %q", err, out)
+	}
+	out, _, err = run(t, deps, "ps", "--format", "json")
+	var rows []map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 1 {
+		t.Fatalf("ps json: %v %q", err, out)
+	}
+	// down needs no file when -p gives the name.
+	deps.Getwd = func() (string, error) { return t.TempDir(), nil }
+	if _, stderr, err := run(t, deps, "-p", "demo", "down"); err != nil || !strings.Contains(stderr, "demo_default  Removed") {
+		t.Fatalf("down: %v %q", err, stderr)
+	}
+	if cs, _ := rt.ListContainers(context.Background(), true); len(cs) != 0 {
+		t.Errorf("left %v", cs)
+	}
+}
+
+func TestExitCodes(t *testing.T) {
+	deps := testDeps(t, fake.New(), t.TempDir(), nil)
+	for _, args := range [][]string{
+		{"up"},                              // not implemented without -d
+		{"up", "-d"},                        // no Compose file
+		{"-p", "Bad/Name", "ps"},            // validation
+		{"ps", "--format", "yaml"},          // usage
+		{"ps", "--nothere"},                 // unknown flag
+		{"--profile", "x", "-p", "a", "ps"}, // not implemented
+	} {
+		_, _, err := run(t, deps, args...)
+		if code := ExitCode(err); code != 2 {
+			t.Errorf("%q: exit code %d (%v), want 2", args, code, err)
+		}
+	}
+	if ExitCode(errors.New("runtime failed")) != 1 || ExitCode(nil) != 0 {
+		t.Error("wrong exit code for a runtime error or nil")
+	}
+}
+
+func TestSafe(t *testing.T) {
+	if safe("ok-1") != "ok-1" || safe("a\x1b[31mb") != `"a\x1b[31mb"` {
+		t.Error("safe does not quote control characters")
 	}
 }

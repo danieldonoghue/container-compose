@@ -2,14 +2,25 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
+	"container-compose/internal/orchestrate"
+	"container-compose/internal/project"
+	"container-compose/internal/runtime"
+	"container-compose/internal/state"
+	"container-compose/internal/validate"
 	"container-compose/internal/version"
 )
 
@@ -17,6 +28,9 @@ var ErrNotImplemented = errors.New("not implemented yet (see ROADMAP.md)")
 
 // The runtime starts <plugins>/compose/bin/compose with argv[0] set to that absolute path.
 const PluginName = "compose"
+
+// BinEnv can give the absolute path of the container binary (D16).
+const BinEnv = "CONTAINER_COMPOSE_BIN"
 
 type GlobalOptions struct {
 	Files            []string
@@ -28,6 +42,42 @@ type GlobalOptions struct {
 	ContainerBin     string
 }
 
+// Deps holds what the commands get from outside. Tests replace it.
+type Deps struct {
+	NewRuntime func(bin string) (runtime.Runtime, error)
+	Getenv     func(string) string
+	Getwd      func() (string, error)
+	StateDir   string // empty: state.DefaultDir()
+}
+
+func defaultDeps() Deps {
+	return Deps{
+		NewRuntime: func(bin string) (runtime.Runtime, error) { return runtime.NewApple(bin) },
+		Getenv:     os.Getenv,
+		Getwd:      os.Getwd,
+	}
+}
+
+// usageError gives exit code 2.
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+// ExitCode: 0 for success, 2 for a usage or validation error, 1 for all other errors (DESIGN.md §10).
+func ExitCode(err error) int {
+	var ue usageError
+	var ve *validate.Error
+	var pe *project.Error
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, ErrNotImplemented), errors.As(err, &ue), errors.As(err, &ve), errors.As(err, &pe):
+		return 2
+	}
+	return 1
+}
+
 func UsageName(argv0 string) string {
 	if filepath.Base(argv0) == PluginName {
 		return "container " + PluginName
@@ -36,6 +86,10 @@ func UsageName(argv0 string) string {
 }
 
 func NewRoot(argv0 string, stdout, stderr io.Writer) *cobra.Command {
+	return newRoot(argv0, stdout, stderr, defaultDeps())
+}
+
+func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	opts := &GlobalOptions{}
 	root := &cobra.Command{
 		Use:           UsageName(argv0),
@@ -45,6 +99,7 @@ func NewRoot(argv0 string, stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 
 	pf := root.PersistentFlags()
 	pf.StringArrayVarP(&opts.Files, "file", "f", nil, "Compose file (repeatable)")
@@ -55,13 +110,12 @@ func NewRoot(argv0 string, stdout, stderr io.Writer) *cobra.Command {
 	pf.BoolVar(&opts.Debug, "debug", false, "Print debug output (secrets are redacted)")
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
+	e := &env{opts: opts, deps: deps}
+	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd())
 	for _, c := range []struct{ use, short string }{
-		{"up [SERVICE...]", "Create and start the services"},
-		{"down", "Stop and remove containers and networks (volumes with -v)"},
 		{"start [SERVICE...]", "Start existing containers"},
 		{"stop [SERVICE...]", "Stop running containers"},
 		{"restart [SERVICE...]", "Restart containers"},
-		{"ps [SERVICE...]", "List the project's containers"},
 		{"logs [SERVICE...]", "Show container output"},
 		{"exec SERVICE COMMAND [ARG...]", "Run a command in a running service container"},
 		{"build [SERVICE...]", "Build service images"},
@@ -78,6 +132,191 @@ func NewRoot(argv0 string, stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.AddCommand(newVersionCmd())
 	return root
+}
+
+type env struct {
+	opts *GlobalOptions
+	deps Deps
+}
+
+func (e *env) check() error {
+	switch {
+	case len(e.opts.EnvFiles) > 0:
+		return fmt.Errorf("--env-file: %w", ErrNotImplemented)
+	case len(e.opts.Profiles) > 0:
+		return fmt.Errorf("--profile: %w", ErrNotImplemented)
+	case e.opts.Debug:
+		return fmt.Errorf("--debug: %w", ErrNotImplemented)
+	}
+	return nil
+}
+
+func (e *env) projectOptions() (project.Options, error) {
+	wd, err := e.deps.Getwd()
+	if err != nil {
+		return project.Options{}, err
+	}
+	return project.Options{
+		Files:            e.opts.Files,
+		ProjectName:      e.opts.ProjectName,
+		ProjectDirectory: e.opts.ProjectDirectory,
+		WorkDir:          wd,
+		Getenv:           e.deps.Getenv,
+	}, nil
+}
+
+// projectName needs no Compose file if -p or COMPOSE_PROJECT_NAME gives the name.
+func (e *env) projectName() (string, error) {
+	po, err := e.projectOptions()
+	if err != nil {
+		return "", err
+	}
+	if name, ok, err := project.ResolveName(po); ok || err != nil {
+		return name, err
+	}
+	p, err := project.Load(po)
+	if err != nil {
+		return "", err
+	}
+	return p.Name, nil
+}
+
+func (e *env) orchestrator(progress io.Writer) (*orchestrate.Orchestrator, error) {
+	bin := e.opts.ContainerBin
+	if bin == "" {
+		bin = e.deps.Getenv(BinEnv)
+	}
+	rt, err := e.deps.NewRuntime(bin)
+	if err != nil {
+		return nil, usageError{err}
+	}
+	return &orchestrate.Orchestrator{RT: rt, Progress: progress, Version: version.Version}, nil
+}
+
+func (e *env) upCmd() *cobra.Command {
+	var detach bool
+	cmd := &cobra.Command{
+		Use:   "up [SERVICE...]",
+		Short: "Create and start the services",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := e.check(); err != nil {
+				return err
+			}
+			if !detach {
+				return fmt.Errorf("up without -d: %w", ErrNotImplemented)
+			}
+			po, err := e.projectOptions()
+			if err != nil {
+				return err
+			}
+			p, err := project.Load(po)
+			if err != nil {
+				return err
+			}
+			// Examine the state root at each up (SECURITY.md §3). Milestone 2 writes no files yet.
+			sr, err := state.Open(e.deps.StateDir)
+			if err != nil {
+				return err
+			}
+			defer sr.Close()
+			d, err := sr.Project(p.Dir, p.Name)
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			o, err := e.orchestrator(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			return o.Up(cmd.Context(), p, args)
+		},
+	}
+	cmd.Flags().BoolVarP(&detach, "detach", "d", false, "Start the containers in the background")
+	return cmd
+}
+
+func (e *env) downCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "down",
+		Short: "Stop and remove the containers and networks of the project",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := e.check(); err != nil {
+				return err
+			}
+			name, err := e.projectName()
+			if err != nil {
+				return err
+			}
+			o, err := e.orchestrator(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			return o.Down(cmd.Context(), name)
+		},
+	}
+}
+
+func (e *env) psCmd() *cobra.Command {
+	var all bool
+	var format string
+	cmd := &cobra.Command{
+		Use:   "ps [SERVICE...]",
+		Short: "List the containers of the project",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := e.check(); err != nil {
+				return err
+			}
+			if format != "table" && format != "json" {
+				return usageError{fmt.Errorf("--format must be table or json, not %s", strconv.Quote(format))}
+			}
+			name, err := e.projectName()
+			if err != nil {
+				return err
+			}
+			o, err := e.orchestrator(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			rows, err := o.PS(cmd.Context(), name, args, all)
+			if err != nil {
+				return err
+			}
+			if format == "json" {
+				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc.SetIndent("", "  ")
+				return enc.Encode(rows)
+			}
+			return writeTable(cmd.OutOrStdout(), rows)
+		},
+	}
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "Also show stopped containers")
+	cmd.Flags().StringVar(&format, "format", "table", "Output format: table or json")
+	return cmd
+}
+
+func writeTable(w io.Writer, rows []orchestrate.Row) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tSERVICE\tSTATE\tIMAGE\tIP\tPORTS")
+	for _, r := range rows {
+		var ports []string
+		for _, p := range r.Ports {
+			ports = append(ports, fmt.Sprintf("%s:%d->%d/%s", p.HostIP, p.HostPort, p.ContainerPort, p.Protocol))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", safe(r.Name), safe(r.Service), safe(string(r.State)),
+			safe(r.Image), strings.Join(r.IPs, ","), strings.Join(ports, ","))
+	}
+	return tw.Flush()
+}
+
+// safe quotes a runtime value that contains characters that cannot be printed (SECURITY.md T13).
+func safe(s string) string {
+	for _, r := range s {
+		if !unicode.IsPrint(r) || r == '\t' {
+			return strconv.Quote(s)
+		}
+	}
+	return s
 }
 
 func newVersionCmd() *cobra.Command {
