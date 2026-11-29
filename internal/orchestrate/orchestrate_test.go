@@ -29,7 +29,7 @@ func newOrch(rt runtime.Runtime) (*Orchestrator, *bytes.Buffer) {
 func mutating(calls []string) []string {
 	var out []string
 	for _, c := range calls {
-		if !strings.HasPrefix(c, "list") && !strings.HasPrefix(c, "network list") && !strings.HasPrefix(c, "inspect") {
+		if !strings.HasPrefix(c, "list") && !strings.HasPrefix(c, "network list") && !strings.HasPrefix(c, "volume list") && !strings.HasPrefix(c, "inspect") {
 			out = append(out, strings.TrimSpace(c))
 		}
 	}
@@ -198,7 +198,7 @@ func TestDownDeletesOnlyOwned(t *testing.T) {
 	_ = o.Up(ctx, other, UpOptions{})
 	out.Reset()
 
-	if err := o.Down(ctx, "web"); err != nil {
+	if err := o.Down(ctx, "web", DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cs, _ := rt.ListContainers(ctx, true)
@@ -227,7 +227,7 @@ func TestDownContinuesWhenStopFails(t *testing.T) {
 	o, _ := newOrch(rt)
 	_ = o.Up(ctx, testProject(), UpOptions{})
 	rt.FailOn("stop", "web-app-1", errors.New("VZErrorDomain"))
-	if err := o.Down(ctx, "web"); err != nil {
+	if err := o.Down(ctx, "web", DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if cs, _ := rt.ListContainers(ctx, true); len(cs) != 0 {
@@ -241,7 +241,7 @@ func TestDownReportsDeleteFailure(t *testing.T) {
 	o, _ := newOrch(rt)
 	_ = o.Up(ctx, testProject(), UpOptions{})
 	rt.FailOn("delete", "web-app-1", errors.New("boom"))
-	err := o.Down(ctx, "web")
+	err := o.Down(ctx, "web", DownOptions{})
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -319,7 +319,7 @@ func TestContainerNameAndEntrypoint(t *testing.T) {
 	// A container with the custom-name label, but another ID, is not ours.
 	rt.AddContainer(runtime.ContainerSpec{Name: "other-db", Image: "alpine",
 		Labels: map[string]string{LabelProject: "web", LabelService: "db", LabelContainerName: "my-db"}}, false)
-	if err := o.Down(ctx, "web"); err != nil {
+	if err := o.Down(ctx, "web", DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cs, _ := rt.ListContainers(ctx, true)

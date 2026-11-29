@@ -24,6 +24,9 @@ const (
 	LabelVersion    = LabelPrefix + "version"
 	// LabelContainerName is set only for a container_name from the file.
 	LabelContainerName = LabelPrefix + "container-name"
+	LabelVolume        = LabelPrefix + "volume"
+	// LabelVolumeName is set only for a volume with a `name:` from the file.
+	LabelVolumeName = LabelPrefix + "volume-name"
 
 	defaultNetworkKey = "default"
 )
@@ -61,6 +64,19 @@ func serviceContainerName(project string, s project.Service) (string, error) {
 	return ContainerName(project, s.Name)
 }
 
+// ownsVolume: the label and the name must agree, the same as for containers (SECURITY.md T9).
+// An external volume has no labels, so the project never owns it.
+func ownsVolume(v runtime.Volume, project string) bool {
+	key := v.Labels[LabelVolume]
+	if v.Labels[LabelProject] != project || key == "" {
+		return false
+	}
+	if custom := v.Labels[LabelVolumeName]; custom != "" {
+		return v.Name == custom
+	}
+	return v.Name == project+"_"+key
+}
+
 func ownsNetwork(n runtime.Network, project string) bool {
 	if n.Labels[LabelProject] != project {
 		return false
@@ -79,9 +95,10 @@ func configHash(spec runtime.ContainerSpec, env map[string]string) string {
 		Command    []string
 		WorkingDir string
 		Env        map[string]string // json sorts the keys
+		Mounts     []runtime.Mount
 		Networks   []string
 		Ports      []runtime.Port
-	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, env, spec.Networks, spec.Ports})
+	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, env, spec.Mounts, spec.Networks, spec.Ports})
 	sum := sha256.Sum256(append([]byte("v1\x00"), b...))
 	return hex.EncodeToString(sum[:])
 }

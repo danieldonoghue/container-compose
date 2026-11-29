@@ -277,3 +277,101 @@ func TestUpEnvironment(t *testing.T) {
 		t.Error("up without an env writer accepted environment values")
 	}
 }
+
+func volProject() *project.Project {
+	return &project.Project{Name: "vp",
+		Volumes: []project.Volume{{Key: "data", Name: "vp_data"}, {Key: "named", Name: "my-named"}, {Key: "ext", Name: "shared", External: true}},
+		Services: []project.Service{{Name: "db", Image: "postgres:17", Mounts: []project.Mount{
+			{Type: project.MountVolume, Source: "vp_data", Target: "/data"},
+			{Type: project.MountVolume, Source: "my-named", Target: "/named"},
+			{Type: project.MountVolume, Source: "shared", Target: "/shared", ReadOnly: true},
+			{Type: project.MountTmpfs, Target: "/tmp"},
+		}}},
+	}
+}
+
+func volumeNames(t *testing.T, rt *fake.Runtime) []string {
+	t.Helper()
+	vs, _ := rt.ListVolumes(context.Background())
+	var names []string
+	for _, v := range vs {
+		names = append(names, v.Name)
+	}
+	return names
+}
+
+func TestUpVolumes(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, volProject(), UpOptions{}); err == nil || !strings.Contains(err.Error(), `external volume "shared" does not exist`) {
+		t.Fatalf("got %v", err)
+	}
+	if got := mutating(rt.Calls()); len(got) != 0 {
+		t.Errorf("changes before the check: %q", got)
+	}
+	rt.AddVolume(runtime.Volume{Name: "shared", Labels: map[string]string{}})
+	if err := o.Up(ctx, volProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := volumeNames(t, rt); !slices.Equal(got, []string{"my-named", "shared", "vp_data"}) {
+		t.Errorf("volumes %q", got)
+	}
+	args, _ := runtime.CreateArgs(rt.Spec("vp-db-1"))
+	if j := strings.Join(args, " "); !strings.Contains(j, "--volume vp_data:/data") || !strings.Contains(j, "--volume shared:/shared:ro") || !strings.Contains(j, "--tmpfs /tmp") {
+		t.Errorf("argv %q", j)
+	}
+	// A second up uses the volumes again.
+	before := len(rt.Calls())
+	if err := o.Up(ctx, volProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rt.Calls()[before:] {
+		if strings.HasPrefix(c, "volume create") {
+			t.Errorf("second up: %s", c)
+		}
+	}
+	// down without -v keeps the volumes; down -v removes only the volumes of the project.
+	if err := o.Down(ctx, "vp", DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := volumeNames(t, rt); len(got) != 3 {
+		t.Errorf("down without -v removed volumes: %q", got)
+	}
+	if err := o.Down(ctx, "vp", DownOptions{Volumes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := volumeNames(t, rt); !slices.Equal(got, []string{"shared"}) {
+		t.Errorf("after down -v: %q", got)
+	}
+}
+
+func TestUpForeignVolume(t *testing.T) {
+	rt := fake.New()
+	rt.AddVolume(runtime.Volume{Name: "shared", Labels: map[string]string{}})
+	rt.AddVolume(runtime.Volume{Name: "vp_data", Labels: map[string]string{}})
+	o, _ := newOrch(rt)
+	if err := o.Up(context.Background(), volProject(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Errorf("got %v", err)
+	}
+	// down -v never deletes a volume without our labels.
+	if err := o.Down(context.Background(), "vp", DownOptions{Volumes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := volumeNames(t, rt); len(got) != 2 {
+		t.Errorf("down -v deleted a foreign volume: %q", got)
+	}
+}
+
+func TestRollbackKeepsVolumes(t *testing.T) {
+	rt := fake.New()
+	rt.AddVolume(runtime.Volume{Name: "shared", Labels: map[string]string{}})
+	rt.FailOn("start", "vp-db-1", errors.New("boom"))
+	o, _ := newOrch(rt)
+	if err := o.Up(context.Background(), volProject(), UpOptions{}); err == nil {
+		t.Fatal("no error")
+	}
+	if got := volumeNames(t, rt); len(got) != 3 {
+		t.Errorf("the rollback deleted volumes: %q", got)
+	}
+}

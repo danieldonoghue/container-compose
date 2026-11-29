@@ -122,7 +122,7 @@ var serviceFields = map[string]rule{
 	"StopSignal":        warnUntil("Milestone 5"),
 	"StorageOpt":        warnNever(),
 	"Sysctls":           errorNever(),
-	"Tmpfs":             errorUntil("Milestone 4"),
+	"Tmpfs":             sup(),
 	"Ulimits":           warnNever(),
 	"Umask":             warnNever(),
 	"UseAPISocket":      errorNever(),
@@ -130,7 +130,7 @@ var serviceFields = map[string]rule{
 	"UserNSMode":        errorNever(),
 	"Uts":               errorNever(),
 	"VolumeDriver":      warnNever(),
-	"Volumes":           errorUntil("Milestone 4"),
+	"Volumes":           sup(),
 	"VolumesFrom":       errorNever(),
 	"WorkingDir":        sup(),
 

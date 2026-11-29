@@ -48,7 +48,11 @@ func (o *Orchestrator) stopTimeout() time.Duration {
 
 // Down stops and deletes all containers and networks that the project owns. It deletes nothing that
 // has a correct label but a wrong name, and it tells the user about such resources.
-func (o *Orchestrator) Down(ctx context.Context, proj string) error {
+type DownOptions struct {
+	Volumes bool // also delete the volumes of the project; never external volumes
+}
+
+func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) error {
 	containers, err := o.RT.ListContainers(ctx, true)
 	if err != nil {
 		return err
@@ -95,6 +99,25 @@ func (o *Orchestrator) Down(ctx context.Context, proj string) error {
 			o.say("Network", n.ID, "Removed")
 		case n.Labels[LabelProject] == proj:
 			o.say("Network", strconv.Quote(n.ID), "Skipped (project label, but the name does not agree)")
+		}
+	}
+	if !opts.Volumes {
+		return errors.Join(errs...)
+	}
+	vols, err := o.RT.ListVolumes(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, v := range vols {
+		switch {
+		case ownsVolume(v, proj):
+			if err := o.RT.DeleteVolume(ctx, v.Name); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			o.say("Volume", v.Name, "Removed")
+		case v.Labels[LabelProject] == proj:
+			o.say("Volume", strconv.Quote(v.Name), "Skipped (project label, but the name does not agree)")
 		}
 	}
 	return errors.Join(errs...)

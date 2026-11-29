@@ -1,0 +1,204 @@
+package project
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/compose-spec/compose-go/v2/types"
+
+	"github.com/danieldonoghue/container-compose/internal/validate"
+)
+
+const (
+	MountBind   = "bind"
+	MountVolume = "volume"
+	MountTmpfs  = "tmpfs"
+)
+
+// Mount: Source is the resolved host path (bind) or the final volume name (volume).
+type Mount struct {
+	Type     string `json:"type"`
+	Source   string `json:"source,omitempty"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// Volume is a named volume of the project. The tool never makes or deletes an external volume.
+type Volume struct {
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	External bool   `json:"external,omitempty"`
+}
+
+// sensitivePaths below the home directory (SECURITY.md T8). The home directory itself, each
+// directory above it, "/" and /var/run are also sensitive.
+var sensitiveInHome = []string{".ssh", ".gnupg", ".aws", ".config/gcloud", "Library/Keychains"}
+
+type mountContext struct {
+	projectDir     string // canonical
+	home           string // canonical
+	allowSensitive bool
+	volumes        map[string]types.VolumeConfig
+}
+
+func (mc mountContext) normalise(v types.ServiceVolumeConfig, find func(Severity, string, string)) (Mount, bool, error) {
+	if err := validate.ContainerPath(v.Target); err != nil {
+		return Mount{}, false, err
+	}
+	if strings.ContainsRune(v.Target, ':') {
+		return Mount{}, false, Errorf("mount target %s contains ':'", strconv.Quote(v.Target))
+	}
+	m := Mount{Type: v.Type, Target: v.Target, ReadOnly: v.ReadOnly}
+	switch v.Type {
+	case types.VolumeTypeVolume:
+		if v.Source == "" {
+			find(Failure, "volumes", fmt.Sprintf("%s: an anonymous volume is not supported; give the volume a name", strconv.Quote(v.Target)))
+			return Mount{}, false, nil
+		}
+		vc, ok := mc.volumes[v.Source]
+		if !ok {
+			return Mount{}, false, Errorf("volume %s is not in the top-level volumes", strconv.Quote(v.Source))
+		}
+		if err := validate.VolumeName(vc.Name); err != nil {
+			return Mount{}, false, err
+		}
+		m.Source = vc.Name
+		if v.Volume != nil {
+			if v.Volume.NoCopy || v.Volume.Subpath != "" {
+				find(Failure, "volumes", fmt.Sprintf("%s: nocopy and subpath are not supported", strconv.Quote(v.Target)))
+				return Mount{}, false, nil
+			}
+			if len(v.Volume.Labels) > 0 {
+				find(Warning, "volumes", fmt.Sprintf("%s: volume labels in a service are not supported", strconv.Quote(v.Target)))
+			}
+		}
+	case types.VolumeTypeBind:
+		src, err := mc.checkBind(v.Source, find)
+		if err != nil || src == "" {
+			return Mount{}, false, err
+		}
+		m.Source = src
+		if v.Bind != nil && (v.Bind.Propagation != "" || v.Bind.Recursive != "") {
+			find(Warning, "volumes", fmt.Sprintf("%s: propagation and recursive are not supported", strconv.Quote(v.Target)))
+		}
+	case types.VolumeTypeTmpfs:
+		if v.ReadOnly {
+			find(Failure, "volumes", fmt.Sprintf("%s: a read-only tmpfs is not supported", strconv.Quote(v.Target)))
+			return Mount{}, false, nil
+		}
+		if v.Tmpfs != nil && (v.Tmpfs.Size != 0 || v.Tmpfs.Mode != 0) {
+			find(Warning, "volumes", fmt.Sprintf("%s: tmpfs size and mode are not supported; the runtime uses its defaults", strconv.Quote(v.Target)))
+		}
+	default:
+		find(Failure, "volumes", fmt.Sprintf("%s: mount type %s is not supported", strconv.Quote(v.Target), strconv.Quote(v.Type)))
+		return Mount{}, false, nil
+	}
+	return m, true, nil
+}
+
+// checkBind gives the resolved source path, or "" after a finding. compose-go made the path
+// absolute. The tool mounts the resolved path, so a later change of a symlink has no effect.
+func (mc mountContext) checkBind(source string, find func(Severity, string, string)) (string, error) {
+	q := strconv.Quote(source)
+	resolved, err := filepath.EvalSymlinks(source)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Docker makes a missing directory. The tool never makes host directories for a file that it
+		// does not trust.
+		find(Failure, "volumes", fmt.Sprintf("bind source %s does not exist; make it first", q))
+		return "", nil
+	}
+	if err != nil {
+		return "", Errorf("bind source %s: %s", q, quoteMsg(err.Error()))
+	}
+	if strings.ContainsRune(resolved, ':') {
+		find(Failure, "volumes", fmt.Sprintf("bind source %s contains ':', which the runtime cannot mount", strconv.Quote(resolved)))
+		return "", nil
+	}
+	if why := mc.sensitive(resolved); why != "" {
+		if !mc.allowSensitive {
+			return "", Errorf("bind source %s (%s) is %s; use --allow-sensitive-mounts if you trust this file", q, strconv.Quote(resolved), why)
+		}
+		find(Warning, "volumes", fmt.Sprintf("bind source %s is %s (allowed with --allow-sensitive-mounts)", strconv.Quote(resolved), why))
+	} else if !within(mc.projectDir, resolved) {
+		find(Warning, "volumes", fmt.Sprintf("bind source %s is outside the project directory", strconv.Quote(resolved)))
+	}
+	return resolved, nil
+}
+
+func (mc mountContext) sensitive(p string) string {
+	switch {
+	case p == "/":
+		return "the root directory"
+	case within(p, mc.home):
+		return "your home directory or a directory above it"
+	case within("/var/run", p) || within("/private/var/run", p):
+		return "below /var/run"
+	}
+	for _, d := range sensitiveInHome {
+		if within(filepath.Join(mc.home, d), p) {
+			return "below ~/" + d
+		}
+	}
+	return ""
+}
+
+// within reports whether p is dir or below dir. Both are clean absolute paths.
+func within(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// tmpfsMounts changes the service setting `tmpfs` ("path[:options]") into mounts.
+func tmpfsMounts(entries []string, find func(Severity, string, string)) ([]Mount, error) {
+	var out []Mount
+	for _, e := range entries {
+		target, opts, _ := strings.Cut(e, ":")
+		if err := validate.ContainerPath(target); err != nil {
+			return nil, err
+		}
+		if opts != "" {
+			find(Warning, "tmpfs", fmt.Sprintf("%s: options are not supported; the runtime uses its defaults", strconv.Quote(target)))
+		}
+		out = append(out, Mount{Type: MountTmpfs, Target: target})
+	}
+	return out, nil
+}
+
+// projectVolumes checks the top-level volumes.
+func projectVolumes(tp *types.Project) ([]Volume, []Finding, error) {
+	var vols []Volume
+	var fs []Finding
+	for _, key := range sortedKeys(tp.Volumes) {
+		vc := tp.Volumes[key]
+		if err := validate.VolumeName(vc.Name); err != nil {
+			return nil, nil, Errorf("volume %s: %v", strconv.Quote(key), err)
+		}
+		field := "volumes." + key
+		if vc.Driver != "" && vc.Driver != "local" {
+			fs = append(fs, Finding{Severity: Failure, Field: field, Message: fmt.Sprintf("driver %s is not supported", strconv.Quote(vc.Driver))})
+		}
+		if len(vc.DriverOpts) > 0 {
+			fs = append(fs, Finding{Severity: Failure, Field: field, Message: "driver_opts are not supported"})
+		}
+		if len(vc.Labels) > 0 {
+			fs = append(fs, Finding{Severity: Warning, Field: field, Message: "labels are not supported"})
+		}
+		vols = append(vols, Volume{Key: key, Name: vc.Name, External: bool(vc.External)})
+	}
+	sort.Slice(vols, func(i, j int) bool { return vols[i].Key < vols[j].Key })
+	return vols, fs, nil
+}
+
+func canonicalHome() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(home)
+}

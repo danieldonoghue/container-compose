@@ -199,7 +199,7 @@ x-container-compose:
 		"a/restart": Warning, "a/labels": Warning,
 		"a/privileged": Failure, "a/depends_on": Failure,
 		"b/healthcheck": Warning, "b/networks": Failure,
-		"/networks.other": Failure, "/volumes": Failure, "/x-container-compose.discovery": Failure,
+		"/networks.other": Failure, "/x-container-compose.discovery": Failure,
 	}
 	for k, sev := range want {
 		if got[k] != sev {
@@ -497,6 +497,137 @@ func TestPortsRejects(t *testing.T) {
 		"duplicate":    `["8080:80", "8080:81"]`,
 	} {
 		writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine, ports: " + ports + "}}"})
+		p, err := load(t, Options{})
+		if err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestMounts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, d := range []string{".ssh", "projects/app/src"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(home, "projects", "app")
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(`
+services:
+  a:
+    image: alpine
+    volumes:
+      - data:/data
+      - ext:/ext:ro
+      - ./src:/src
+      - type: tmpfs
+        target: /cache
+    tmpfs: ["/run:size=1m"]
+volumes:
+  data: {}
+  ext: {external: true, name: shared-cache}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := p.Service("a")
+	canonical, _ := filepath.EvalSymlinks(filepath.Join(dir, "src"))
+	want := []Mount{
+		{Type: MountVolume, Source: "app_data", Target: "/data"},
+		{Type: MountVolume, Source: "shared-cache", Target: "/ext", ReadOnly: true},
+		{Type: MountBind, Source: canonical, Target: "/src"},
+		{Type: MountTmpfs, Target: "/cache"},
+		{Type: MountTmpfs, Target: "/run"},
+	}
+	if !reflect.DeepEqual(a.Mounts, want) {
+		t.Errorf("mounts %+v", a.Mounts)
+	}
+	wantVols := []Volume{{Key: "data", Name: "app_data"}, {Key: "ext", Name: "shared-cache", External: true}}
+	if !reflect.DeepEqual(p.Volumes, wantVols) {
+		t.Errorf("volumes %+v", p.Volumes)
+	}
+	if p.Err() != nil || len(p.Findings) != 1 || p.Findings[0].Field != "tmpfs" {
+		t.Errorf("findings %v", p.Findings)
+	}
+}
+
+func TestBindMountRules(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, d := range []string{".ssh", ".config/gcloud", "projects/app/data"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(home, "projects", "app")
+	if err := os.Symlink(filepath.Join(home, ".ssh"), filepath.Join(dir, "keys")); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	type want int
+	const (
+		ok want = iota
+		warning
+		failure // an error finding
+		refused // a load error
+	)
+	cases := map[string]want{
+		"./data:/d":                 ok,
+		"./missing:/d":              failure,
+		outside + ":/d":             warning,
+		"~/.ssh:/d":                 refused,
+		"./keys:/d":                 refused, // a symlink to ~/.ssh
+		"../..:/d":                  refused, // the home directory
+		"/:/host":                   refused,
+		home + "/.config/gcloud:/g": refused,
+		"/var/run:/r":               refused,
+	}
+	for spec, w := range cases {
+		t.Run(spec, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {a: {image: alpine, volumes: ['"+spec+"']}}"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(dir)
+			p, err := load(t, Options{})
+			switch {
+			case w == refused:
+				if err == nil || !strings.Contains(err.Error(), "allow-sensitive-mounts") {
+					t.Errorf("got %v, want a refusal", err)
+				}
+				if p2, err := load(t, Options{AllowSensitiveMounts: true}); err != nil || p2.Err() != nil {
+					t.Errorf("--allow-sensitive-mounts: %v %v", err, p2.Err())
+				}
+				return
+			case err != nil:
+				t.Fatalf("load: %v", err)
+			}
+			var sev Severity
+			for _, f := range p.Findings {
+				if f.Field == "volumes" {
+					sev = f.Severity
+				}
+			}
+			if map[want]Severity{ok: "", warning: Warning, failure: Failure}[w] != sev {
+				t.Errorf("severity %q, findings %v", sev, p.Findings)
+			}
+		})
+	}
+}
+
+func TestVolumeRejects(t *testing.T) {
+	for name, content := range map[string]string{
+		"anonymous": "services: {a: {image: alpine, volumes: ['/data']}}",
+		"driver":    "services: {a: {image: alpine, volumes: ['v:/v']}}\nvolumes: {v: {driver: nfs}}",
+		"nocopy":    "services: {a: {image: alpine, volumes: [{type: volume, source: v, target: /v, volume: {nocopy: true}}]}}\nvolumes: {v: {}}",
+		"bad name":  "services: {a: {image: alpine, volumes: ['v:/v']}}\nvolumes: {v: {name: '../x'}}",
+		"target":    "services: {a: {image: alpine, volumes: ['v:/a:b']}}\nvolumes: {v: {}}",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": content})
 		p, err := load(t, Options{})
 		if err == nil && p.Err() == nil {
 			t.Errorf("%s: accepted", name)

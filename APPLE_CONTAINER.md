@@ -336,6 +336,9 @@ access to services on the host. See the open questions.
 - `volume delete` does not delete a volume that a container uses, also if the container is stopped.
 - `--rm` does not delete anonymous volumes.
 - `volume list --format json` operates. The labels are in `.configuration.labels`.
+- [run] `-v <dir>:<target>:ro`, `-v <file>:<target>:ro` and `-v <volume>:<target>` operate. A write to a
+  read-only bind mount gives `Read-only file system`. Data in a named volume stays after the container
+  is deleted.
 
 ---
 

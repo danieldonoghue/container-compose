@@ -53,6 +53,9 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service, netName str
 		WorkingDir: s.WorkingDir,
 		Networks:   []string{netName},
 	}
+	for _, m := range s.Mounts {
+		spec.Mounts = append(spec.Mounts, runtime.Mount{Type: runtime.MountType(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+	}
 	for _, p := range s.Ports {
 		spec.Ports = append(spec.Ports, runtime.Port{HostIP: p.HostIP, HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Protocol})
 	}
@@ -148,6 +151,10 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 			existing[svc] = &containers[i]
 		}
 	}
+	createVolumes, err := o.checkVolumes(ctx, p, specs)
+	if err != nil {
+		return err
+	}
 
 	j := &journal{}
 	defer func() {
@@ -169,7 +176,59 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		j.network = netName
 		o.say("Network", netName, "Created")
 	}
+	// A rollback never deletes a volume, also one that this up made (D13).
+	for _, v := range createVolumes {
+		labels := map[string]string{LabelProject: p.Name, LabelVolume: v.Key, LabelVersion: o.Version}
+		if v.Name != p.Name+"_"+v.Key {
+			labels[LabelVolumeName] = v.Name
+		}
+		if err := o.RT.CreateVolume(ctx, runtime.VolumeSpec{Name: v.Name, Labels: labels}); err != nil {
+			return err
+		}
+		o.say("Volume", v.Name, "Created")
+	}
 	return o.execute(ctx, pl, specs, existing, j, opts)
+}
+
+// checkVolumes finds the volumes that the selected services use. It gives the volumes to make. An
+// external volume must exist. A volume that exists must belong to the project.
+func (o *Orchestrator) checkVolumes(ctx context.Context, p *project.Project, specs map[string]container) ([]project.Volume, error) {
+	needed := map[string]bool{}
+	for _, c := range specs {
+		for _, m := range c.spec.Mounts {
+			if m.Type == runtime.MountVolume {
+				needed[m.Source] = true
+			}
+		}
+	}
+	if len(needed) == 0 {
+		return nil, nil
+	}
+	vols, err := o.RT.ListVolumes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]runtime.Volume{}
+	for _, v := range vols {
+		have[v.Name] = v
+	}
+	var create []project.Volume
+	for _, v := range p.Volumes {
+		if !needed[v.Name] {
+			continue
+		}
+		rv, exists := have[v.Name]
+		switch {
+		case v.External && !exists:
+			return nil, fmt.Errorf("external volume %s does not exist; make it first", strconv.Quote(v.Name))
+		case v.External:
+		case !exists:
+			create = append(create, v)
+		case !ownsVolume(rv, p.Name) || rv.Labels[LabelVolume] != v.Key:
+			return nil, fmt.Errorf("volume %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(v.Name), strconv.Quote(p.Name))
+		}
+	}
+	return create, nil
 }
 
 type outcome struct {

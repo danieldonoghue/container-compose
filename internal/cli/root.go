@@ -42,6 +42,7 @@ type GlobalOptions struct {
 	EnvFiles         []string
 	Profiles         []string
 	Strict           bool
+	AllowSensitive   bool
 	Debug            bool
 	ContainerBin     string
 }
@@ -114,6 +115,7 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringArrayVar(&opts.EnvFiles, "env-file", nil, "Environment file (repeatable)")
 	pf.StringArrayVar(&opts.Profiles, "profile", nil, "Profile to enable (repeatable)")
 	pf.BoolVar(&opts.Strict, "strict", false, "Treat each unsupported setting as an error")
+	pf.BoolVar(&opts.AllowSensitive, "allow-sensitive-mounts", false, "Permit bind mounts of sensitive host paths, such as ~/.ssh or your home directory")
 	pf.BoolVar(&opts.Debug, "debug", false, "Print debug output (secrets are redacted)")
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
@@ -161,6 +163,8 @@ func (e *env) projectOptions() project.Options {
 		Profiles:         e.opts.Profiles,
 		Environ:          e.deps.Environ(),
 		Strict:           e.opts.Strict,
+
+		AllowSensitiveMounts: e.opts.AllowSensitive,
 	}
 }
 
@@ -263,9 +267,10 @@ func (e *env) upCmd() *cobra.Command {
 }
 
 func (e *env) downCmd() *cobra.Command {
-	return &cobra.Command{
+	var do orchestrate.DownOptions
+	cmd := &cobra.Command{
 		Use:   "down",
-		Short: "Stop and remove the containers and networks of the project",
+		Short: "Stop and remove the containers and networks of the project (volumes with -v)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := e.check(); err != nil {
@@ -279,9 +284,11 @@ func (e *env) downCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return o.Down(cmd.Context(), name)
+			return o.Down(cmd.Context(), name, do)
 		},
 	}
+	cmd.Flags().BoolVarP(&do.Volumes, "volumes", "v", false, "Also remove the named volumes of the project (never external volumes)")
+	return cmd
 }
 
 // configCmd shows the model and all findings. It gives exit code 2 if a finding stops `up`, so it can

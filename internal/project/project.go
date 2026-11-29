@@ -47,13 +47,16 @@ type Options struct {
 	Profiles         []string
 	Environ          []string // the environment for interpolation; nil means os.Environ()
 	Strict           bool
+	// AllowSensitiveMounts permits bind mounts of sensitive host paths (SECURITY.md T8).
+	AllowSensitiveMounts bool
 }
 
 type Project struct {
 	Name         string    `json:"name"`
 	Dir          string    `json:"directory"` // canonical project directory
 	ComposeFiles []string  `json:"files"`
-	Services     []Service `json:"services"` // sorted by name
+	Services     []Service `json:"services"`          // sorted by name
+	Volumes      []Volume  `json:"volumes,omitempty"` // sorted by key
 	Findings     []Finding `json:"findings"`
 	Strict       bool      `json:"strict"`
 }
@@ -70,6 +73,7 @@ type Service struct {
 	ContainerName string            `json:"container_name,omitempty"`
 	DependsOn     []Dependency      `json:"depends_on,omitempty"` // sorted by service name
 	Ports         []Port            `json:"ports,omitempty"`
+	Mounts        []Mount           `json:"mounts,omitempty"`
 }
 
 // A Port without HostIP binds to 127.0.0.1 (D9). The runtime cannot choose a host port.
@@ -214,7 +218,7 @@ func Load(ctx context.Context, opts Options) (*Project, error) {
 			shell[k] = v
 		}
 	}
-	p, err := normalise(tp, opts.Strict)
+	p, err := normalise(tp, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +336,8 @@ func checkFiles(files []string) error {
 	return nil
 }
 
-func normalise(tp *types.Project, strict bool) (*Project, error) {
+func normalise(tp *types.Project, opts Options) (*Project, error) {
+	strict := opts.Strict
 	if err := validate.ProjectName(tp.Name); err != nil {
 		return nil, err
 	}
@@ -352,8 +357,24 @@ func normalise(tp *types.Project, strict bool) (*Project, error) {
 	if err != nil {
 		return nil, Errorf("%s", quoteMsg(err.Error()))
 	}
+	vols, volFindings, err := projectVolumes(tp)
+	if err != nil {
+		return nil, err
+	}
+	p.Volumes = vols
+	p.Findings = append(p.Findings, volFindings...)
+	projectDir, err := filepath.EvalSymlinks(tp.WorkingDir)
+	if err != nil {
+		return nil, err
+	}
+	// compose-go expands "~" with os.UserHomeDir, so the check uses the same home directory.
+	home, err := canonicalHome()
+	if err != nil {
+		return nil, err
+	}
+	mc := mountContext{projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, volumes: tp.Volumes}
 	for _, name := range sortedKeys(tp.Services) {
-		s, findings, err := normaliseService(tp.Services[name])
+		s, findings, err := normaliseService(tp.Services[name], mc)
 		if err != nil {
 			return nil, err
 		}
@@ -383,9 +404,6 @@ func projectFindings(tp *types.Project, strict *bool) []Finding {
 		if name != "default" || !reflectZero(n) {
 			add(Failure, "networks."+name, "networks other than a plain default network are not supported yet (Milestone 4)")
 		}
-	}
-	if len(tp.Volumes) > 0 {
-		add(Failure, "volumes", "volumes are not supported yet (Milestone 4)")
 	}
 	if len(tp.Secrets) > 0 {
 		add(Failure, "secrets", "not supported")
@@ -429,7 +447,7 @@ func extensionFindings(ext any, strict *bool) []Finding {
 	return fs
 }
 
-func normaliseService(s types.ServiceConfig) (Service, []Finding, error) {
+func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Finding, error) {
 	if err := validate.ServiceName(s.Name); err != nil {
 		return Service{}, nil, err
 	}
@@ -498,6 +516,20 @@ func normaliseService(s types.ServiceConfig) (Service, []Finding, error) {
 		}
 		out.ContainerName = s.ContainerName
 	}
+	for _, v := range s.Volumes {
+		m, ok, err := mc.normalise(v, find)
+		if err != nil {
+			return Service{}, nil, Errorf("%s: %v", where("volumes"), err)
+		}
+		if ok {
+			out.Mounts = append(out.Mounts, m)
+		}
+	}
+	tmpfs, err := tmpfsMounts(s.Tmpfs, find)
+	if err != nil {
+		return Service{}, nil, Errorf("%s: %v", where("tmpfs"), err)
+	}
+	out.Mounts = append(out.Mounts, tmpfs...)
 	for _, sp := range s.Ports {
 		port, msg := normalisePort(sp)
 		if msg != "" {
