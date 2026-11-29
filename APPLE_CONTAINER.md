@@ -396,6 +396,19 @@ Test [run]: a small HTTP server on the Mac, bound to one address at a time, and 
 
 ---
 
+### Build: context, Dockerfile and arguments [run]
+
+Test: `container build` with the working directory in another place, an absolute context directory, a
+Dockerfile outside the context (`-f`), `--build-arg 'WITH_EQ=a=b=c'` and `--build-arg FROM_ENV` (with
+`FROM_ENV` set in the environment).
+
+- A context outside the working directory operates. A Dockerfile outside the context operates.
+- A `--build-arg` value can contain `=`: the value was `a=b=c`.
+- `--build-arg KEY` without a value does **not** take the value from the environment: the value was
+  empty. Thus each build argument value is in argv. For secrets, `--secret id=<id>,env=<VAR>` or
+  `src=<path>` exists.
+- `container build` starts the builder VM (`buildkit`), which continues to run.
+
 ## 7. Health checks [src, run]
 
 The runtime has **no health checks**. The JSON output has no health status. `exec` gives the exit code of
@@ -488,5 +501,4 @@ values: a container started correctly after the tool deleted the file.
 
 We will do a test for each question in the milestone that needs the answer:
 
-6. Does `container build` accept a build context outside the current directory? Does it accept
-   `--build-arg` values that contain `=`? (Milestone 5)
+(No open questions remain. The answered questions keep their numbers, because other documents refer to them.)
