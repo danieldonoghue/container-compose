@@ -50,12 +50,15 @@ type Network struct {
 }
 
 type ContainerSpec struct {
-	Name     string
-	Image    string
-	Command  []string // arguments of the init process, after the image
-	Labels   map[string]string
-	Networks []string
-	Ports    []Port
+	Name  string
+	Image string
+	// Entrypoint replaces the entrypoint of the image and removes its CMD (APPLE_CONTAINER.md §2).
+	Entrypoint string
+	Command    []string // arguments of the init process, after the image
+	WorkingDir string
+	Labels     map[string]string
+	Networks   []string
+	Ports      []Port
 }
 
 type NetworkSpec struct {

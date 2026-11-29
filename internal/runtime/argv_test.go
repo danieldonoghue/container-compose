@@ -52,8 +52,10 @@ func mustArgs(t *testing.T) func([]string, error) []string {
 func TestArgvGolden(t *testing.T) {
 	must := mustArgs(t)
 	full := ContainerSpec{
-		Name:  "web-app-1",
-		Image: "docker.io/library/nginx:1.27",
+		Name:       "web-app-1",
+		Image:      "docker.io/library/nginx:1.27",
+		Entrypoint: "-x",
+		WorkingDir: "/srv/app",
 		// Arguments that look like options or contain shell characters stay values after the image.
 		Command: []string{"--config=/etc/x", "-c", "echo $HOME; rm -rf / && `id`", "line1\nline2"},
 		Labels: map[string]string{
@@ -99,6 +101,9 @@ func TestArgvRejects(t *testing.T) {
 		"port zero":          func(s *ContainerSpec) { s.Ports = []Port{{HostPort: 0, ContainerPort: 80}} },
 		"port proto":         func(s *ContainerSpec) { s.Ports = []Port{{HostPort: 1, ContainerPort: 1, Protocol: "sctp"}} },
 		"command NUL":        func(s *ContainerSpec) { s.Command = []string{"a\x00b"} },
+		"entrypoint NUL":     func(s *ContainerSpec) { s.Entrypoint = "a\x00" },
+		"workdir relative":   func(s *ContainerSpec) { s.WorkingDir = "tmp" },
+		"workdir dotdot":     func(s *ContainerSpec) { s.WorkingDir = "/a/../b" },
 	}
 	for name, mutate := range cases {
 		s := ok

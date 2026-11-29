@@ -5,6 +5,8 @@
 "dev.container-compose.project=web"
 "--label"
 "dev.container-compose.service=app"
+"--entrypoint=-x"
+"--workdir=/srv/app"
 "--network"
 "web_default"
 "--publish"

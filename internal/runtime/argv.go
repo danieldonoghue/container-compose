@@ -46,6 +46,19 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 	}
 	args = append(args, labels...)
 
+	if s.Entrypoint != "" {
+		if strings.IndexByte(s.Entrypoint, 0) >= 0 {
+			return nil, fmt.Errorf("invalid entrypoint %s: contains a NUL byte", strconv.Quote(s.Entrypoint))
+		}
+		// The '=' form keeps a value that starts with '-' a value.
+		args = append(args, "--entrypoint="+s.Entrypoint)
+	}
+	if s.WorkingDir != "" {
+		if err := validate.ContainerPath(s.WorkingDir); err != nil {
+			return nil, err
+		}
+		args = append(args, "--workdir="+s.WorkingDir)
+	}
 	for _, n := range s.Networks {
 		if err := validate.NetworkName(n); err != nil {
 			return nil, err
