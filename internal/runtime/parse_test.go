@@ -75,11 +75,16 @@ func TestParseNetworks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ns) != 1 || ns[0].ID != "default" || ns[0].Labels["com.apple.container.resource.role"] != "builtin" {
+	if len(ns) != 2 {
 		t.Fatalf("got %+v", ns)
 	}
-	if ns[0].Subnet != netip.MustParsePrefix("192.168.64.0/24") {
-		t.Errorf("subnet %v", ns[0].Subnet)
+	probe, def := ns[0], ns[1]
+	if probe.ID != "ccprobe-net" || probe.Labels["dev.container-compose.project"] != "ccprobe" ||
+		probe.Labels["dev.container-compose.network"] != "net" || probe.Subnet != netip.MustParsePrefix("192.168.65.0/24") {
+		t.Errorf("user network %+v", probe)
+	}
+	if def.ID != "default" || def.Labels["com.apple.container.resource.role"] != "builtin" || def.Subnet != netip.MustParsePrefix("192.168.64.0/24") {
+		t.Errorf("default network %+v", def)
 	}
 }
 

@@ -1,1 +1,39 @@
-[{"configuration":{"creationDate":"2026-11-29T15:58:25Z","labels":{"com.apple.container.resource.role":"builtin"},"mode":"nat","name":"default","options":{},"plugin":"container-network-vmnet"},"id":"default","status":{"ipv4Gateway":"192.168.64.1","ipv4Subnet":"192.168.64.0/24","ipv6Subnet":"fd9f:6e2a:cac5:7862::/64"}}]
+[
+  {
+    "configuration": {
+      "creationDate": "2026-11-29T17:41:09Z",
+      "labels": {
+        "dev.container-compose.network": "net",
+        "dev.container-compose.project": "ccprobe"
+      },
+      "mode": "nat",
+      "name": "ccprobe-net",
+      "options": {},
+      "plugin": "container-network-vmnet"
+    },
+    "id": "ccprobe-net",
+    "status": {
+      "ipv4Gateway": "192.168.65.1",
+      "ipv4Subnet": "192.168.65.0/24",
+      "ipv6Subnet": "fd88:a1eb:181b:48ed::/64"
+    }
+  },
+  {
+    "configuration": {
+      "creationDate": "2026-11-29T17:40:30Z",
+      "labels": {
+        "com.apple.container.resource.role": "builtin"
+      },
+      "mode": "nat",
+      "name": "default",
+      "options": {},
+      "plugin": "container-network-vmnet"
+    },
+    "id": "default",
+    "status": {
+      "ipv4Gateway": "192.168.64.1",
+      "ipv4Subnet": "192.168.64.0/24",
+      "ipv6Subnet": "fd9f:6e2a:cac5:7862::/64"
+    }
+  }
+]
