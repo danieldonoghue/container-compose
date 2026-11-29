@@ -76,6 +76,7 @@ type Service struct {
 	Ports         []Port            `json:"ports,omitempty"`
 	Mounts        []Mount           `json:"mounts,omitempty"`
 	Networks      []string          `json:"networks,omitempty"` // final names; the first gets the ports
+	Health        *HealthCheck      `json:"healthcheck,omitempty"`
 }
 
 // A Port without HostIP binds to 127.0.0.1 (D9). The runtime cannot choose a host port.
@@ -402,6 +403,7 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err := checkPorts(p.Services); err != nil {
 		return nil, err
 	}
+	checkHealthDependencies(p)
 	return p, nil
 }
 
@@ -573,6 +575,11 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 	if s.Scale != nil && *s.Scale != 1 {
 		find(Failure, "scale", "only one container for each service is supported")
 	}
+	hc, err := normaliseHealth(s.HealthCheck, find)
+	if err != nil {
+		return Service{}, nil, Errorf("%s: %v", where("healthcheck"), err)
+	}
+	out.Health = hc
 	nets, err := serviceNetworks(s, mc.networks, find)
 	if err != nil {
 		return Service{}, nil, Errorf("%s: %v", where("networks"), err)
@@ -583,7 +590,6 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		switch d.Condition {
 		case ConditionStarted, ConditionCompleted:
 		case ConditionHealthy:
-			find(Failure, "depends_on", fmt.Sprintf("%s: condition service_healthy is not supported yet (Milestone 4)", strconv.Quote(dep)))
 		default:
 			find(Failure, "depends_on", fmt.Sprintf("%s: unknown condition %s", strconv.Quote(dep), strconv.Quote(d.Condition)))
 		}

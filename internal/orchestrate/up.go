@@ -39,8 +39,9 @@ func ContainerNameFor(p *project.Project, service string) string {
 
 // container is what up needs to make one container. env goes into an env file at create.
 type container struct {
-	spec runtime.ContainerSpec
-	env  map[string]string
+	spec   runtime.ContainerSpec
+	env    map[string]string
+	health *project.HealthCheck
 }
 
 func (o *Orchestrator) containerSpec(proj string, s project.Service) (container, error) {
@@ -82,7 +83,7 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service) (container,
 	if s.ContainerName != "" {
 		spec.Labels[LabelContainerName] = s.ContainerName
 	}
-	return container{spec: spec, env: s.Environment}, nil
+	return container{spec: spec, env: s.Environment, health: s.Health}, nil
 }
 
 // journal holds what this `up` changed, so a failure can reverse it (D13).
@@ -268,9 +269,26 @@ func (o *Orchestrator) checkVolumes(ctx context.Context, p *project.Project, spe
 	return create, nil
 }
 
+// outcome has two signals. started: a service_started dependent can start. done: all work for the
+// service has finished (completion of a one-shot service, a healthy check, or a failure).
 type outcome struct {
-	done chan struct{}
-	err  error // set before done is closed
+	started, done chan struct{}
+	once          sync.Once
+	startErr      error // set before started is closed
+	err           error // set before done is closed
+}
+
+func (o *outcome) markStarted(err error) {
+	o.once.Do(func() {
+		o.startErr = err
+		close(o.started)
+	})
+}
+
+func (o *outcome) finish(err error) {
+	o.markStarted(err)
+	o.err = err
+	close(o.done)
 }
 
 // errSkipped marks a service that did not start because of an earlier failure. It is not a cause.
@@ -283,8 +301,10 @@ func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[str
 	defer fail()
 	sem := make(chan struct{}, opts.Parallel)
 	outcomes := map[string]*outcome{}
+	steps := map[string]plan.Step{}
 	for _, st := range pl.Steps {
-		outcomes[st.Service] = &outcome{done: make(chan struct{})}
+		outcomes[st.Service] = &outcome{started: make(chan struct{}), done: make(chan struct{})}
+		steps[st.Service] = st
 	}
 
 	var wg sync.WaitGroup
@@ -293,9 +313,9 @@ func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[str
 		go func() {
 			defer wg.Done()
 			out := outcomes[st.Service]
-			defer close(out.done)
-			out.err = o.runStep(ctx, failCtx, st, specs[st.Service], existing[st.Service], outcomes, sem, j, opts)
-			if out.err != nil && !errors.Is(out.err, errSkipped) {
+			err := o.runStep(ctx, failCtx, st, specs[st.Service], existing[st.Service], outcomes, steps, sem, j, opts)
+			out.finish(err)
+			if err != nil && !errors.Is(err, errSkipped) {
 				fail()
 			}
 		}()
@@ -314,31 +334,56 @@ func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[str
 	return errors.Join(errs...)
 }
 
-func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, want container,
-	c *runtime.Container, outcomes map[string]*outcome, sem chan struct{}, j *journal, opts UpOptions) error {
-	// A one-shot dependency is done when it completes; a service with service_started is done when it
-	// starts. Both close done. The outcome tells which.
+// waitFor waits until the dependency meets the condition. A one-shot service signals started only
+// when it completes, so its service_started dependents wait for the completion.
+func waitFor(failCtx context.Context, w plan.Wait, dep *outcome) error {
+	ch, errp := dep.done, &dep.err
+	if w.Condition == project.ConditionStarted {
+		ch, errp = dep.started, &dep.startErr
+	}
+	select {
+	case <-ch:
+	case <-failCtx.Done():
+		return errSkipped
+	}
+	if *errp != nil {
+		return errSkipped
+	}
+	return nil
+}
+
+func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, want container, c *runtime.Container,
+	outcomes map[string]*outcome, steps map[string]plan.Step, sem chan struct{}, j *journal, opts UpOptions) error {
 	for _, w := range st.Waits {
-		dep := outcomes[w.Service]
-		select {
-		case <-dep.done:
-		case <-failCtx.Done():
-			return errSkipped
-		}
-		if dep.err != nil {
-			return errSkipped
+		if err := waitFor(failCtx, w, outcomes[w.Service]); err != nil {
+			return err
 		}
 	}
 	select {
 	case sem <- struct{}{}:
-		defer func() { <-sem }()
 	case <-failCtx.Done():
 		return errSkipped
 	}
-	if failCtx.Err() != nil {
-		return errSkipped
+	err := func() error {
+		defer func() { <-sem }()
+		if failCtx.Err() != nil {
+			return errSkipped
+		}
+		return o.bringUp(ctx, st, want, c, j, opts)
+	}()
+	if err != nil || st.OneShot {
+		return err
 	}
+	outcomes[st.Service].markStarted(nil)
+	if st.NeedsHealth {
+		return o.waitHealthy(ctx, want.spec.Name, want.health, opts.WaitTimeout)
+	}
+	return nil
+}
 
+// bringUp makes the container (or uses the existing one) and starts it. A one-shot service runs to
+// completion.
+func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container, c *runtime.Container, j *journal, opts UpOptions) error {
 	spec := want.spec
 	if c != nil {
 		if c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash] {
@@ -383,6 +428,54 @@ func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, want 
 	}
 	o.say("Container", spec.Name, "Started")
 	return nil
+}
+
+// waitHealthy runs the check with the Docker timing rules: the first check after one interval; in
+// the start period, the start interval and no count of failures; healthy at the first success;
+// unhealthy after Retries failures in a row. limit is the time limit for the full wait.
+func (o *Orchestrator) waitHealthy(ctx context.Context, id string, hc *project.HealthCheck, limit time.Duration) error {
+	if hc == nil {
+		return errors.New("internal error: no healthcheck")
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	o.say("Container", id, "Waiting until healthy")
+	start := time.Now()
+	failures := 0
+	var last *tailBuffer
+	for {
+		inStart := time.Since(start) < hc.StartPeriod
+		next := hc.Interval
+		if inStart {
+			next = hc.StartInterval
+		}
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("did not become healthy in %v%s", limit, last.lines(tailLines))
+			}
+			return ctx.Err()
+		case <-time.After(next):
+		}
+		last = &tailBuffer{max: 16 << 10}
+		checkCtx, checkCancel := context.WithTimeout(ctx, hc.Timeout)
+		code, err := o.RT.Exec(checkCtx, id, hc.Test, last)
+		timedOut := errors.Is(checkCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+		checkCancel()
+		switch {
+		case err == nil && code == 0:
+			o.say("Container", id, "Healthy")
+			return nil
+		case err != nil && !timedOut && ctx.Err() == nil:
+			return err
+		}
+		if !inStart {
+			failures++
+		}
+		if failures >= hc.Retries {
+			return fmt.Errorf("unhealthy after %d failed checks%s", failures, last.lines(tailLines))
+		}
+	}
 }
 
 // create writes the environment to a file only for the time of the create. The runtime stores the
@@ -468,6 +561,9 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 }
 
 func (t *tailBuffer) lines(n int) string {
+	if t == nil {
+		return ""
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	ls := strings.Split(strings.TrimRight(string(bytes.ToValidUTF8(t.buf, []byte("?"))), "\n"), "\n")

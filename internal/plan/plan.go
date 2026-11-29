@@ -23,7 +23,9 @@ type Step struct {
 	// OneShot is true if a selected service waits for this service to complete successfully. The
 	// executor then runs it attached and reads its exit code (D11).
 	OneShot bool
-	Waits   []Wait // sorted by service name
+	// NeedsHealth is true if a selected service waits for this service with service_healthy.
+	NeedsHealth bool
+	Waits       []Wait // sorted by service name
 }
 
 type Wait struct {
@@ -89,17 +91,23 @@ func Build(p *project.Project, names []string) (*Plan, error) {
 	}
 
 	order := topoSort(selected, waits)
-	oneShot := map[string]bool{}
+	oneShot, health := map[string]bool{}, map[string]bool{}
 	for _, ws := range waits {
 		for _, w := range ws {
-			if w.Condition == project.ConditionCompleted {
+			switch w.Condition {
+			case project.ConditionCompleted:
 				oneShot[w.Service] = true
+			case project.ConditionHealthy:
+				health[w.Service] = true
 			}
 		}
 	}
 	pl := &Plan{Project: p.Name}
 	for _, n := range order {
-		pl.Steps = append(pl.Steps, Step{Service: n, OneShot: oneShot[n], Waits: waits[n]})
+		if oneShot[n] && health[n] {
+			return nil, project.Errorf("service %s: one service cannot wait for it to complete and another for it to be healthy", strconv.Quote(n))
+		}
+		pl.Steps = append(pl.Steps, Step{Service: n, OneShot: oneShot[n], NeedsHealth: health[n], Waits: waits[n]})
 	}
 	return pl, nil
 }
@@ -178,8 +186,11 @@ func topoSort(nodes map[string]bool, waits map[string][]Wait) []string {
 func (pl *Plan) Write(w io.Writer, containerName func(service string) string) error {
 	for i, s := range pl.Steps {
 		action := "create and start"
-		if s.OneShot {
+		switch {
+		case s.OneShot:
 			action = "create and run to completion (attached)"
+		case s.NeedsHealth:
+			action = "create, start and wait until healthy"
 		}
 		line := fmt.Sprintf("%d. %s (container %s): %s", i+1, s.Service, containerName(s.Service), action)
 		if len(s.Waits) > 0 {

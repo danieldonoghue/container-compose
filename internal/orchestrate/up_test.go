@@ -442,3 +442,95 @@ func TestUpNetworkRollbackAndForeign(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func healthProject(hc *project.HealthCheck) *project.Project {
+	return &project.Project{Name: "hp", Services: []project.Service{
+		{Name: "app", Image: "alpine", DependsOn: []project.Dependency{dep("db", project.ConditionHealthy)}},
+		{Name: "db", Image: "postgres:17", Health: hc},
+		{Name: "log", Image: "alpine", DependsOn: []project.Dependency{dep("db", project.ConditionStarted)}},
+	}}
+}
+
+func fastCheck() *project.HealthCheck {
+	return &project.HealthCheck{Test: []string{"pg_isready"}, Interval: 5 * time.Millisecond, Timeout: time.Second,
+		Retries: 3, StartInterval: time.Millisecond}
+}
+
+func TestUpHealthy(t *testing.T) {
+	rt := fake.New()
+	rt.SetExecResults("hp-db-1", 1, 1) // two failures, then healthy
+	o, out := newOrch(rt)
+	if err := o.Up(context.Background(), healthProject(fastCheck()), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()
+	var execs int
+	for _, c := range calls {
+		if c == "exec hp-db-1" {
+			execs++
+		}
+	}
+	if execs != 3 {
+		t.Errorf("%d checks, want 3", execs)
+	}
+	lastExec := slices.Index(calls, "exec hp-db-1") + execs - 1
+	if appCreate := indexOf(calls, "create hp-app-1"); appCreate < lastExec {
+		t.Errorf("app started before db was healthy: %q", calls)
+	}
+	if !strings.Contains(out.String(), "hp-db-1  Healthy") {
+		t.Errorf("output %q", out.String())
+	}
+}
+
+func TestUpUnhealthy(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetExecResults("hp-db-1", 1, 1, 1, 1)
+	o, _ := newOrch(rt)
+	err := o.Up(ctx, healthProject(fastCheck()), UpOptions{})
+	if err == nil || !strings.Contains(err.Error(), `service "db": unhealthy after 3 failed checks`) || !strings.Contains(err.Error(), "check gave 1") {
+		t.Fatalf("got %v", err)
+	}
+	if indexOf(rt.Calls(), "create hp-app-1") >= 0 {
+		t.Error("app was made after db failed its checks")
+	}
+	if cs, _ := rt.ListContainers(ctx, true); len(cs) != 0 {
+		t.Errorf("rollback left %v", cs)
+	}
+}
+
+func TestUpStartPeriodDoesNotCount(t *testing.T) {
+	rt := fake.New()
+	rt.SetExecResults("hp-db-1", 1, 1, 1, 1, 1, 1)
+	hc := fastCheck()
+	hc.StartPeriod = time.Hour // all failures are in the start period
+	o, _ := newOrch(rt)
+	if err := o.Up(context.Background(), healthProject(hc), UpOptions{}); err != nil {
+		t.Fatalf("failures in the start period counted: %v", err)
+	}
+}
+
+func TestUpHealthTimeout(t *testing.T) {
+	rt := fake.New()
+	hc := fastCheck()
+	hc.Interval = time.Hour
+	o, _ := newOrch(rt)
+	err := o.Up(context.Background(), healthProject(hc), UpOptions{WaitTimeout: 30 * time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "did not become healthy in 30ms") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A service_started dependent does not wait for the checks.
+func TestStartedDependentDoesNotWaitForHealth(t *testing.T) {
+	rt := fake.New()
+	rt.SetExecResults("hp-db-1", 1, 1)
+	o, _ := newOrch(rt)
+	if err := o.Up(context.Background(), healthProject(fastCheck()), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()
+	if logStart, firstExec := indexOf(calls, "start hp-log-1"), indexOf(calls, "exec hp-db-1"); logStart < 0 || logStart > indexOf(calls, "create hp-app-1") || firstExec < 0 {
+		t.Errorf("sequence %q", calls)
+	}
+}

@@ -139,7 +139,7 @@ var serviceFields = map[string]rule{
 	"DependsOn":   orch(),
 	"Dockerfile":  errorUntil("Milestone 5"),
 	"Expose":      harmless(), // containers on one network can connect to all ports
-	"HealthCheck": warnUntil("Milestone 4"),
+	"HealthCheck": orch(),     // runs through container exec (D10)
 	"Ports":       sup(),
 	"StdinOpen":   warnNever(),
 	"Tty":         warnNever(),

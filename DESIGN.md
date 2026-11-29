@@ -167,6 +167,14 @@ deletes a resource that has a correct name but no label.
   `--wait-timeout` limits the run. If the exit code is not 0, the error shows the last 20 lines of its
   output. A stopped one-shot container with the same configuration runs again at each `up`. If it runs,
   `up` gives an error.
+- **Health checks:** if a selected service waits for a service with `service_healthy`, the executor runs
+  the `healthcheck` test of that service with `container exec`, after the start and outside the
+  `--parallel` limit. The timing is the same as in Docker: the first check after one `interval`; in the
+  `start_period`, checks at `start_interval` and failures do not count; healthy at the first success;
+  unhealthy after `retries` failures in a row. `timeout` limits each check, and `--wait-timeout` limits
+  the full wait. The tool cannot read a check that is in the image, so `service_healthy` needs a
+  `healthcheck` with a `test` in the Compose file. A `service_started` dependent does not wait for the
+  checks.
 - **Wait:** no fixed delays. Each wait polls at a short fixed interval and stops at a time limit
   (`--wait-timeout`, default 120 s). Health checks use their own `interval`, `timeout`, `retries`,
   `start_period` and `start_interval`. Each wait stops when the context is cancelled (Ctrl-C).

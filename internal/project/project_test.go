@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/compose-spec/compose-go/v2/types"
 )
@@ -197,8 +198,7 @@ x-container-compose:
 	}
 	want := map[string]Severity{
 		"a/restart": Warning, "a/labels": Warning,
-		"a/privileged": Failure, "a/depends_on": Failure,
-		"b/healthcheck":                  Warning,
+		"a/privileged":                   Failure,
 		"/x-container-compose.discovery": Failure,
 	}
 	for k, sev := range want {
@@ -675,6 +675,60 @@ func TestNetworkRejects(t *testing.T) {
 		"fixed ip":   "services: {a: {image: alpine, networks: {n: {ipv4_address: 10.1.0.5}}}}\nnetworks: {n: {}}",
 		"bad name":   "services: {a: {image: alpine, networks: [n]}}\nnetworks: {n: {name: Upper_Case}}",
 		"driver_opt": "services: {a: {image: alpine, networks: [n]}}\nnetworks: {n: {driver_opts: {mtu: '1400'}}}",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": content})
+		p, err := load(t, Options{})
+		if err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestHealthCheck(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  app:
+    image: alpine
+    depends_on: {db: {condition: service_healthy}}
+  db:
+    image: postgres:17
+    healthcheck:
+      test: pg_isready -U postgres
+      interval: 2s
+      retries: 5
+      start_period: 10s
+  cache:
+    image: alpine
+    healthcheck: {test: ["CMD", "redis-cli", "ping"]}
+  off:
+    image: alpine
+    healthcheck: {disable: true}
+`})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	db, _ := p.Service("db")
+	want := &HealthCheck{Test: []string{"/bin/sh", "-c", "pg_isready -U postgres"}, Interval: 2 * time.Second,
+		Timeout: DefaultHealthTimeout, Retries: 5, StartPeriod: 10 * time.Second, StartInterval: DefaultHealthStartInterval}
+	if !reflect.DeepEqual(db.Health, want) {
+		t.Errorf("db health %+v", db.Health)
+	}
+	if c, _ := p.Service("cache"); !slices.Equal(c.Health.Test, []string{"redis-cli", "ping"}) {
+		t.Errorf("cache health %+v", c.Health)
+	}
+	if o, _ := p.Service("off"); o.Health != nil {
+		t.Error("a disabled check is not nil")
+	}
+}
+
+func TestHealthCheckRejects(t *testing.T) {
+	for name, content := range map[string]string{
+		"no check":     "services: {a: {image: alpine, depends_on: {b: {condition: service_healthy}}}, b: {image: alpine}}",
+		"option first": "services: {a: {image: alpine, healthcheck: {test: [CMD, --x]}}}",
+		"interval 0":   "services: {a: {image: alpine, healthcheck: {test: [CMD, 'true'], interval: 0s}}}",
+		"interval 2h":  "services: {a: {image: alpine, healthcheck: {test: [CMD, 'true'], interval: 2h}}}",
+		"retries 0":    "services: {a: {image: alpine, healthcheck: {test: [CMD, 'true'], retries: 0}}}",
 	} {
 		writeProject(t, "p", map[string]string{"compose.yaml": content})
 		p, err := load(t, Options{})

@@ -132,3 +132,17 @@ func TestMissingDependencies(t *testing.T) {
 		t.Error("accepted an unknown service")
 	}
 }
+
+func TestHealthSteps(t *testing.T) {
+	p := &project.Project{Name: "h", Services: []project.Service{
+		svc("app", dep("db", project.ConditionHealthy)), svc("db"),
+	}}
+	pl, err := Build(p, nil)
+	if err != nil || len(pl.Steps) != 2 || !pl.Steps[0].NeedsHealth || pl.Steps[1].NeedsHealth {
+		t.Fatalf("got %+v, %v", pl, err)
+	}
+	p.Services = append(p.Services, svc("job", dep("db", completed)))
+	if _, err := Build(p, nil); err == nil {
+		t.Error("accepted a service that is one-shot and health-checked")
+	}
+}
