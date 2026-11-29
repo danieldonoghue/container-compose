@@ -1,6 +1,8 @@
 package state
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,5 +247,40 @@ func TestHostsFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(p3); err != nil {
 		t.Error("a used hosts file was removed")
+	}
+}
+
+func TestSecretFiles(t *testing.T) {
+	r, _ := newRoot(t)
+	d, _ := r.Project("/src/app", "app")
+	defer d.Close()
+	p1, err := d.WriteSecretFile([]byte("hunter2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, _ := d.WriteSecretFile([]byte("hunter2"))
+	p3, _ := d.WriteSecretFile([]byte("other"))
+	if p1 != p2 || p1 == p3 {
+		t.Errorf("names: %s %s %s", p1, p2, p3)
+	}
+	sum := sha256.Sum256([]byte("hunter2"))
+	if strings.Contains(p1, hex.EncodeToString(sum[:])) {
+		t.Error("the name is a plain hash of the value")
+	}
+	// Another project has another key, so the same value gives another name.
+	d2, _ := r.Project("/src/other", "other")
+	defer d2.Close()
+	if q, _ := d2.WriteSecretFile([]byte("hunter2")); filepath.Base(q) == filepath.Base(p1) {
+		t.Error("two projects share an HMAC key")
+	}
+	if err := d.RemoveSecretFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p1); !os.IsNotExist(err) {
+		t.Error("a secret file stays")
+	}
+	key := filepath.Join(filepath.Dir(p1), "hmac-key")
+	if fi, err := os.Stat(key); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("hmac key: %v %v", fi, err)
 	}
 }

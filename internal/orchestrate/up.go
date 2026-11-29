@@ -54,7 +54,8 @@ type container struct {
 	obsolete []string // containers of this service with an earlier name
 }
 
-func (o *Orchestrator) containerSpec(proj string, s project.Service) (container, error) {
+func (o *Orchestrator) containerSpec(p *project.Project, s project.Service) (container, error) {
+	proj := p.Name
 	name, err := serviceContainerName(proj, s)
 	if err != nil {
 		return container{}, err
@@ -89,6 +90,13 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service) (container,
 	for _, m := range s.Mounts {
 		spec.Mounts = append(spec.Mounts, runtime.Mount{Type: runtime.MountType(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 	}
+	for _, f := range s.Files {
+		src, err := o.fileSource(p, f)
+		if err != nil {
+			return container{}, err
+		}
+		spec.Mounts = append(spec.Mounts, runtime.Mount{Type: runtime.MountBind, Source: src, Target: f.Target, ReadOnly: true})
+	}
 	for _, p := range s.Ports {
 		spec.Ports = append(spec.Ports, runtime.Port{HostIP: p.HostIP, HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Protocol})
 	}
@@ -118,6 +126,24 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service) (container,
 		spec.Labels[LabelStopTimeout] = strconv.Itoa(int((s.StopTimeout + time.Second - 1) / time.Second))
 	}
 	return container{spec: spec, env: s.Environment, health: s.Health, svc: s}, nil
+}
+
+// fileSource gives the host path of a secret or a config: the file in the project, or a written file
+// for a value from environment or content.
+func (o *Orchestrator) fileSource(p *project.Project, f project.FileMount) (string, error) {
+	for _, src := range p.Files {
+		if src.Kind != f.Kind || src.Key != f.Key {
+			continue
+		}
+		if !src.Inline {
+			return src.File, nil
+		}
+		if o.Secrets == nil {
+			return "", errors.New("internal error: no writer for secrets")
+		}
+		return o.Secrets.WriteSecretFile([]byte(src.Content))
+	}
+	return "", fmt.Errorf("%s %s is not in the project", f.Kind, strconv.Quote(f.Key))
 }
 
 // journal holds what this `up` changed, so a failure can reverse it (D13).
@@ -160,7 +186,7 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	specs := map[string]container{}
 	for _, st := range pl.Steps {
 		s, _ := p.Service(st.Service)
-		c, err := o.containerSpec(p.Name, s)
+		c, err := o.containerSpec(p, s)
 		if err != nil {
 			return err
 		}

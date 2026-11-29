@@ -1011,3 +1011,59 @@ func TestStopSettingsLoad(t *testing.T) {
 		t.Error("accepted a bad signal")
 	}
 }
+
+func TestSecretsAndConfigs(t *testing.T) {
+	dir := writeProject(t, "p", map[string]string{
+		"compose.yaml": `
+services:
+  a:
+    image: alpine
+    secrets: [db_pass, {source: api_key, target: api.txt}]
+    configs: [{source: app_conf, target: /etc/app.conf}, inline]
+secrets:
+  db_pass: {file: ./secrets/db.txt}
+  api_key: {environment: API_KEY}
+configs:
+  app_conf: {file: ./app.conf}
+  inline: {content: "hello"}
+`,
+		"app.conf": "x=1\n",
+	})
+	os.MkdirAll(filepath.Join(dir, "secrets"), 0o700)
+	os.WriteFile(filepath.Join(dir, "secrets", "db.txt"), []byte("pw"), 0o600)
+	p, err := load(t, Options{Environ: []string{"API_KEY=key-value-123"}})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	a, _ := p.Service("a")
+	var targets []string
+	for _, f := range a.Files {
+		targets = append(targets, f.Kind+":"+f.Key+"->"+f.Target)
+	}
+	want := []string{"config:app_conf->/etc/app.conf", "config:inline->/inline", "secret:api_key->/run/secrets/api.txt", "secret:db_pass->/run/secrets/db_pass"}
+	if !slices.Equal(targets, want) {
+		t.Errorf("mounts %q", targets)
+	}
+	b, _ := json.Marshal(p)
+	if strings.Contains(string(b), "key-value-123") || strings.Contains(string(b), `"hello"`) {
+		t.Errorf("a value is in the output: %s", b)
+	}
+}
+
+func TestSecretsReject(t *testing.T) {
+	outside := t.TempDir()
+	os.WriteFile(filepath.Join(outside, "id_rsa"), []byte("key"), 0o600)
+	for name, content := range map[string]string{
+		"outside file": "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {file: " + filepath.Join(outside, "id_rsa") + "}}",
+		"missing file": "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {file: ./nothere}}",
+		"external":     "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {external: true}}",
+		"unset env":    "services: {a: {image: alpine, secrets: [s]}}\nsecrets: {s: {environment: NOT_SET_X}}",
+		"bad target":   "services: {a: {image: alpine, configs: [{source: c, target: 'a:b'}]}}\nconfigs: {c: {content: x}}",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": content})
+		p, err := load(t, Options{})
+		if err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -3,6 +3,7 @@
 package state
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -263,6 +264,46 @@ func (d *Dir) TempFile() (path string, open func() (io.ReadCloser, error), remov
 		return d.root.Open(name)
 	}
 	return filepath.Join(d.path, name), open, func() { d.root.Remove(name) }, nil
+}
+
+// WriteSecretFile writes the value of a secret or a config (from environment or content). The name is
+// an HMAC of the value with a random key of the project, so the same value gives the same file (no new
+// container at each up), and the name does not help to guess a weak secret. Mode 0644: a user in the
+// container must read it; the state directory has mode 0700.
+func (d *Dir) WriteSecretFile(content []byte) (string, error) {
+	key, err := d.hmacKey()
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write(content)
+	name := "secret-" + hex.EncodeToString(mac.Sum(nil))
+	if fi, err := d.root.Lstat(name); err == nil {
+		if !fi.Mode().IsRegular() {
+			return "", fmt.Errorf("state file %s is not a regular file", strconv.Quote(name))
+		}
+	} else if err := d.WriteFile(name, content, 0o644); err != nil {
+		return "", err
+	}
+	return filepath.Join(d.path, name), nil
+}
+
+// RemoveSecretFiles removes the written values of secrets and configs (down).
+func (d *Dir) RemoveSecretFiles() error { return d.removeUnused("secret-", nil) }
+
+func (d *Dir) hmacKey() ([]byte, error) {
+	key, err := d.root.ReadFile("hmac-key")
+	if err == nil && len(key) == 32 {
+		return key, nil
+	}
+	key = make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := d.WriteFile("hmac-key", key, 0o600); err != nil {
+		return nil, err
+	}
+	return key, nil
 }
 
 func (d *Dir) ReadFile(name string) ([]byte, error) {

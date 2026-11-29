@@ -72,7 +72,7 @@ var serviceFields = map[string]rule{
 	"CPUSet":            warnNever(),
 	"CPUShares":         warnNever(),
 	"Command":           sup(),
-	"Configs":           errorNever(),
+	"Configs":           sup(), // read-only file mounts (files.go)
 	"CredentialSpec":    warnNever(),
 	"DeviceCgroupRules": errorNever(),
 	"Devices":           errorNever(),
@@ -115,7 +115,7 @@ var serviceFields = map[string]rule{
 	"PullRefreshAfter":  warnNever(),
 	"ReadOnly":          sup(),
 	"Runtime":           errorNever(),
-	"Secrets":           errorNever(),
+	"Secrets":           sup(), // read-only file mounts (files.go)
 	"SecurityOpt":       errorNever(),
 	"ShmSize":           sup(),
 	"StopGracePeriod":   orch(), // a label; stop and down use it

@@ -323,6 +323,7 @@ func (e *env) upOrchestrator(cmd *cobra.Command, p *project.Project) (*orchestra
 	}
 	o.Env = d
 	o.Hosts = d
+	o.Secrets = d
 	o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
 		return imagehealth.Lookup(ctx, o.RT, d, image)
 	}
@@ -360,6 +361,7 @@ func (e *env) downCmd() *cobra.Command {
 				}
 				defer d.Close()
 				o.Hosts = d
+				o.Secrets = d
 			}
 			return o.Down(cmd.Context(), name, do)
 		},

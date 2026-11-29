@@ -101,6 +101,12 @@ stay:
   `../../.aws/credentials`, or a symlink in a cloned repository that points out. The tool tells
   compose-go not to read these files. It refuses each path that is not in the project directory after
   symlinks are resolved. In Milestone 4 the tool reads the files itself, after this check.
+- **`secrets` and `configs` with `file:`** get the same rule: the file must be in the project directory
+  after symlinks. Values from `environment:` or `content:` go to files in the project state directory.
+  Their names are an HMAC of the value with a random key of the project (`hmac-key`, mode 0600), so a
+  name does not help to guess a weak secret. `config` never shows these values, and `down` removes the
+  files. A read-only bind mount does not keep the host permissions: a user in the container could
+  read a file with mode 0600 (APPLE_CONTAINER.md §5).
 - **`include` and `extends`** can also name files outside the project directory. **The tool does not
   check these paths.** This is weaker than the rule for `env_file`. The reasons:
   - compose-go reads them through its internal loader. It makes a relative path absolute only inside

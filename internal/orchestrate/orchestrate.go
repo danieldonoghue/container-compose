@@ -17,15 +17,22 @@ import (
 
 const DefaultStopTimeout = 10 * time.Second // the Compose default
 
+// SecretWriter writes the value of a secret or a config to a file and gives its path.
+type SecretWriter interface {
+	WriteSecretFile(content []byte) (string, error)
+	RemoveSecretFiles() error
+}
+
 // EnvWriter writes the environment values of one container to a file that only the user can read.
 type EnvWriter interface {
 	WriteEnvFile(data []byte) (path string, remove func(), err error)
 }
 
 type Orchestrator struct {
-	RT    runtime.Runtime
-	Env   EnvWriter   // needed only for services with environment values
-	Hosts HostsWriter // nil: no generated hosts files
+	RT      runtime.Runtime
+	Env     EnvWriter   // needed only for services with environment values
+	Hosts   HostsWriter // nil: no generated hosts files
+	Secrets SecretWriter
 	// ImageHealth gives the HEALTHCHECK of an image, or nil. up uses it only for a service_healthy
 	// dependency without a check in the Compose file.
 	ImageHealth func(ctx context.Context, image string) (*project.HealthCheck, error)
@@ -172,6 +179,11 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 	}
 	if o.Hosts != nil && len(errs) == 0 {
 		if err := o.Hosts.RemoveHostsFiles(nil); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if o.Secrets != nil && len(errs) == 0 {
+		if err := o.Secrets.RemoveSecretFiles(); err != nil {
 			errs = append(errs, err)
 		}
 	}

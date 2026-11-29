@@ -53,14 +53,15 @@ type Options struct {
 }
 
 type Project struct {
-	Name         string    `json:"name"`
-	Dir          string    `json:"directory"` // canonical project directory
-	ComposeFiles []string  `json:"files"`
-	Services     []Service `json:"services"`           // sorted by name
-	Networks     []Network `json:"networks,omitempty"` // sorted by key
-	Volumes      []Volume  `json:"volumes,omitempty"`  // sorted by key
-	Findings     []Finding `json:"findings"`
-	Strict       bool      `json:"strict"`
+	Name         string       `json:"name"`
+	Dir          string       `json:"directory"` // canonical project directory
+	ComposeFiles []string     `json:"files"`
+	Services     []Service    `json:"services"`           // sorted by name
+	Networks     []Network    `json:"networks,omitempty"` // sorted by key
+	Files        []FileSource `json:"secrets_and_configs,omitempty"`
+	Volumes      []Volume     `json:"volumes,omitempty"` // sorted by key
+	Findings     []Finding    `json:"findings"`
+	Strict       bool         `json:"strict"`
 }
 
 type Service struct {
@@ -79,6 +80,7 @@ type Service struct {
 	Mounts        []Mount           `json:"mounts,omitempty"`
 	Networks      []string          `json:"networks,omitempty"` // final names; the first gets the ports
 	Health        *HealthCheck      `json:"healthcheck,omitempty"`
+	Files         []FileMount       `json:"secrets_and_configs,omitempty"`
 	Build         *Build            `json:"build,omitempty"`
 	Process       Process           `json:"process,omitzero"`
 	StopSignal    string            `json:"stop_signal,omitempty"`
@@ -382,6 +384,12 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if tp, err = tp.WithServicesLabelsResolved(false); err != nil {
 		return nil, Errorf("%s", quoteMsg(err.Error()))
 	}
+	files, fileFindings, err := fileSources(tp, tp.WorkingDir)
+	if err != nil {
+		return nil, err
+	}
+	p.Files = files
+	p.Findings = append(p.Findings, fileFindings...)
 	nets, netFindings, err := projectNetworks(tp)
 	if err != nil {
 		return nil, err
@@ -432,12 +440,6 @@ func projectFindings(tp *types.Project, strict *bool) []Finding {
 	var fs []Finding
 	add := func(sev Severity, field, msg string) {
 		fs = append(fs, Finding{Severity: sev, Field: field, Message: msg})
-	}
-	if len(tp.Secrets) > 0 {
-		add(Failure, "secrets", "not supported")
-	}
-	if len(tp.Configs) > 0 {
-		add(Failure, "configs", "not supported")
 	}
 	if len(tp.Models) > 0 {
 		add(Failure, "models", "not supported")
@@ -607,6 +609,11 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		}
 		out.Environment[k] = *v
 	}
+	fm, err := fileMounts(s, find)
+	if err != nil {
+		return Service{}, nil, Errorf("%s: %v", where("secrets and configs"), err)
+	}
+	out.Files = fm
 	normaliseResources(s, &out, find)
 	if s.StopSignal != "" {
 		if err := validate.Signal(s.StopSignal); err != nil {
@@ -699,6 +706,8 @@ func checkServiceFiles(projectDir string, s types.ServiceConfig) error {
 	}
 	return nil
 }
+
+func evalSymlinks(p string) (string, error) { return filepath.EvalSymlinks(p) }
 
 func insideDir(dir, path string) error {
 	root, err := filepath.EvalSymlinks(dir)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 	"os"
@@ -1060,5 +1061,57 @@ func TestStopSettings(t *testing.T) {
 	}
 	if got := rt.Signals(); got[len(got)-1] != "ss-db-1 SIGINT 5s" {
 		t.Errorf("stop -t did not replace the time limit: %q", got)
+	}
+}
+
+type dirSecrets struct{ dir string }
+
+func (d dirSecrets) WriteSecretFile(content []byte) (string, error) {
+	sum := sha256.Sum256(append([]byte("test-key"), content...))
+	p := filepath.Join(d.dir, "secret-"+hex.EncodeToString(sum[:8]))
+	return p, os.WriteFile(p, content, 0o644)
+}
+
+func (d dirSecrets) RemoveSecretFiles() error {
+	m, _ := filepath.Glob(filepath.Join(d.dir, "secret-*"))
+	for _, f := range m {
+		os.Remove(f)
+	}
+	return nil
+}
+
+func TestSecretMounts(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	dir := t.TempDir()
+	o.Secrets = dirSecrets{dir}
+	p := &project.Project{Name: "sec",
+		Files: []project.FileSource{{Kind: "secret", Key: "pw", Inline: true, Content: "hunter2"}, {Kind: "config", Key: "c", File: "/src/sec/app.conf"}},
+		Services: []project.Service{{Name: "a", Image: "alpine", Files: []project.FileMount{
+			{Kind: "secret", Key: "pw", Target: "/run/secrets/pw"}, {Kind: "config", Key: "c", Target: "/etc/app.conf"}}}}}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var mounts []string
+	for _, m := range rt.Spec("sec-a-1").Mounts {
+		mounts = append(mounts, fmt.Sprintf("%s->%s ro=%v", filepath.Base(m.Source), m.Target, m.ReadOnly))
+	}
+	if len(mounts) != 2 || !strings.HasSuffix(mounts[1], "app.conf->/etc/app.conf ro=true") || !strings.HasPrefix(mounts[0], "secret-") {
+		t.Errorf("mounts %q", mounts)
+	}
+	args, _ := runtime.CreateArgs(rt.Spec("sec-a-1"))
+	if strings.Contains(strings.Join(args, " "), "hunter2") {
+		t.Error("a secret value is in argv")
+	}
+	// A second up changes nothing: the file name is the same for the same value.
+	before := len(rt.Calls())
+	_ = o.Up(ctx, p, UpOptions{})
+	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
+		t.Errorf("second up: %q", got)
+	}
+	_ = o.Down(ctx, "sec", DownOptions{})
+	if m, _ := filepath.Glob(filepath.Join(dir, "secret-*")); len(m) != 0 {
+		t.Errorf("down left %v", m)
 	}
 }

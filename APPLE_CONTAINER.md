@@ -375,6 +375,8 @@ Test [run]: a small HTTP server on the Mac, bound to one address at a time, and 
 - `volume delete` does not delete a volume that a container uses, also if the container is stopped.
 - `--rm` does not delete anonymous volumes.
 - `volume list --format json` operates. The labels are in `.configuration.labels`.
+- [run] A read-only bind mount of a single file does not keep the host permissions: the user `nobody`
+  in the container read a file with mode 0600 that belongs to the user on the Mac.
 - [run] **The root of a new volume is not empty:** it has `lost+found` (the volume is an ext4 image).
   A Docker volume starts empty. Programs that need an empty directory fail. Example: PostgreSQL gives
   `initdb: error: directory "/var/lib/postgresql/data" exists but is not empty`. Mount the volume one
