@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -123,6 +124,32 @@ func verb(args []string) string {
 		return args[0]
 	}
 	return ""
+}
+
+// TestedVersion is the runtime version of the tests (APPLE_CONTAINER.md).
+const TestedVersion = "1.7.1"
+
+var reVersion = regexp.MustCompile(`version (\d+)\.(\d+)\.(\d+)`)
+
+// Version gives the version of the container CLI, for example "1.7.1".
+func (a *Apple) Version(ctx context.Context) (string, error) {
+	out, err := a.run(ctx, []string{"--version"})
+	if err != nil {
+		return "", err
+	}
+	m := reVersion.FindStringSubmatch(string(out))
+	if m == nil {
+		return "", fmt.Errorf("cannot read the version from %q", strings.TrimSpace(string(out)))
+	}
+	return m[1] + "." + m[2] + "." + m[3], nil
+}
+
+// VersionWarning gives a warning if the version is not 1.7.x, or "".
+func VersionWarning(v string) string {
+	if strings.HasPrefix(v, "1.7.") {
+		return ""
+	}
+	return fmt.Sprintf("container %s is not the tested version %s; some functions can be different", v, TestedVersion)
 }
 
 func (a *Apple) ListContainers(ctx context.Context, all bool) ([]Container, error) {

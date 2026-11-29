@@ -210,7 +210,7 @@ func (e *env) projectName(ctx context.Context) (string, error) {
 	return p.Name, nil
 }
 
-func (e *env) orchestrator(progress io.Writer) (*orchestrate.Orchestrator, error) {
+func (e *env) orchestrator(ctx context.Context, progress io.Writer) (*orchestrate.Orchestrator, error) {
 	bin := e.opts.ContainerBin
 	if bin == "" {
 		bin = e.deps.Getenv(BinEnv)
@@ -222,6 +222,16 @@ func (e *env) orchestrator(progress io.Writer) (*orchestrate.Orchestrator, error
 	if l := e.logger(progress); l != nil {
 		if a, ok := rt.(interface{ SetLogger(*slog.Logger) }); ok {
 			a.SetLogger(l)
+		}
+	}
+	// Only the real adapter has a version. A failure here is not an error: the next call shows it.
+	if a, ok := rt.(interface {
+		Version(context.Context) (string, error)
+	}); ok && ctx != nil {
+		if v, err := a.Version(ctx); err == nil {
+			if w := runtime.VersionWarning(v); w != "" {
+				fmt.Fprintln(progress, "Warning: "+Escape(w))
+			}
 		}
 	}
 	return &orchestrate.Orchestrator{RT: rt, Progress: progress, Version: version.Version}, nil
@@ -306,7 +316,7 @@ func (e *env) upOrchestrator(cmd *cobra.Command, p *project.Project) (*orchestra
 		return nil, nil, nil, err
 	}
 	closeAll := func() { d.Close(); sr.Close() }
-	o, err := e.orchestrator(cmd.ErrOrStderr())
+	o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
 	if err != nil {
 		closeAll()
 		return nil, nil, nil, err
@@ -331,7 +341,7 @@ func (e *env) downCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			o, err := e.orchestrator(cmd.ErrOrStderr())
+			o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -391,7 +401,7 @@ func (e *env) execCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			o, err := e.orchestrator(cmd.ErrOrStderr())
+			o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -490,7 +500,7 @@ func (e *env) stop(cmd *cobra.Command, args []string, timeout time.Duration) err
 	if p != nil {
 		order = stopOrder(p)
 	}
-	o, err := e.orchestrator(cmd.ErrOrStderr())
+	o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -548,7 +558,7 @@ func (e *env) buildCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			o, err := e.orchestrator(cmd.ErrOrStderr())
+			o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -569,7 +579,7 @@ func (e *env) pullCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			o, err := e.orchestrator(cmd.ErrOrStderr())
+			o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -592,7 +602,7 @@ func (e *env) logsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			o, err := e.orchestrator(cmd.ErrOrStderr())
+			o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -661,7 +671,7 @@ func (e *env) psCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			o, err := e.orchestrator(cmd.ErrOrStderr())
+			o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}

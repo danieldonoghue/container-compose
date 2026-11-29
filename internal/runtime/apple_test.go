@@ -49,6 +49,9 @@ func helper(mode string, args []string) int {
 		fmt.Println("line from the process")
 		fmt.Fprintln(os.Stderr, "error line")
 		return 7
+	case "version":
+		fmt.Println("container CLI version 1.8.0 (build: release, commit: 0000000)")
+		return 0
 	case "sleep":
 		time.Sleep(time.Minute)
 		return 0
@@ -161,5 +164,16 @@ func TestAppleRunAttached(t *testing.T) {
 	defer cancel()
 	if _, err := a.RunAttached(ctx, "p-s-1", &out); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("got %v, want DeadlineExceeded", err)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	a := helperRuntime(t, "version")
+	v, err := a.Version(context.Background())
+	if err != nil || v != "1.8.0" {
+		t.Fatalf("got %q, %v", v, err)
+	}
+	if VersionWarning(v) == "" || VersionWarning("1.7.1") != "" || VersionWarning("1.7.4") != "" {
+		t.Error("wrong warnings")
 	}
 }
