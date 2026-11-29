@@ -612,6 +612,9 @@ func TestBindMountRules(t *testing.T) {
 		cases["/System/Volumes/Data"+real+"/.ssh:/d"] = refused
 		cases[home+"/.SSH:/d"] = refused
 		cases[strings.ToUpper(home)+":/d"] = refused
+		// Directories above the home directory through the firmlink root (third review, finding 3).
+		cases["/System/Volumes/Data:/d"] = refused
+		cases["/private/var:/v"] = refused
 	}
 	os.MkdirAll(filepath.Join(home, ".kube"), 0o755)
 	for spec, w := range cases {

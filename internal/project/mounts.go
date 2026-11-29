@@ -39,7 +39,8 @@ type Volume struct {
 // sensitivePaths below the home directory (SECURITY.md T8). The home directory itself, each
 // directory above it, "/" and /var/run are also sensitive.
 var sensitiveInHome = []string{".ssh", ".gnupg", ".aws", ".config/gcloud", ".config/gh", ".kube", ".docker",
-	".netrc", ".password-store", "Library/Keychains", "Library/Application Support/container-compose"}
+	".netrc", ".password-store", "Library/Keychains", "Library/Application Support/container-compose",
+	"Library/Application Support/com.apple.container"} // the data of the runtime, with all volumes
 
 type mountContext struct {
 	project        string
@@ -155,10 +156,12 @@ func (mc mountContext) sensitive(p string) string {
 	switch {
 	case p == "/" || sameFile(p, "/"):
 		return "the root directory"
-	case sameOrBelow(p, mc.home):
+	case contains(p, mc.home):
 		return "your home directory or a directory above it"
 	case sameOrBelow("/var/run", p) || sameOrBelow("/private/var/run", p):
 		return "below /var/run"
+	case contains(p, "/private/var/run"):
+		return "a directory that contains /var/run"
 	}
 	for _, d := range sensitiveInHome {
 		if sameOrBelow(filepath.Join(mc.home, d), p) {
@@ -167,11 +170,27 @@ func (mc mountContext) sensitive(p string) string {
 	}
 	// A directory that contains a sensitive directory, for example ~/.config or ~/Library.
 	for _, d := range sensitiveInHome {
-		if sameOrBelow(p, filepath.Join(mc.home, d)) {
+		if contains(p, filepath.Join(mc.home, d)) {
 			return "a directory that contains ~/" + d
 		}
 	}
 	return ""
+}
+
+// dataVolume is the APFS firmlink root: /System/Volumes/Data/Users/x is /Users/x.
+const dataVolume = "/System/Volumes/Data"
+
+// contains reports whether dir is p or a directory above p, also through the firmlink root: the walk
+// up from /Users/x never meets /System/Volumes/Data.
+func contains(dir, p string) bool {
+	if sameOrBelow(dir, p) {
+		return true
+	}
+	alias := dataVolume + p
+	if _, err := os.Lstat(alias); err == nil {
+		return sameOrBelow(dir, alias)
+	}
+	return false
 }
 
 // sameOrBelow reports whether p is dir or below dir. It compares the strings and also the file
