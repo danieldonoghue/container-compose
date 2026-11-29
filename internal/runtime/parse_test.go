@@ -1,0 +1,112 @@
+package runtime
+
+import (
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// The fixtures come from `container` 1.7.1 (APPLE_CONTAINER.md). We kept only our probe containers.
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestParseRunningContainers(t *testing.T) {
+	cs, err := ParseContainers(readFixture(t, "list-1.7.1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 2 {
+		t.Fatalf("got %d containers, want 2", len(cs))
+	}
+	byID := map[string]Container{}
+	for _, c := range cs {
+		byID[c.ID] = c
+	}
+	ok := byID["ccprobe-ok"]
+	if ok.State != StateRunning || ok.Image != "docker.io/library/alpine:3.20" {
+		t.Errorf("unexpected container %+v", ok)
+	}
+	if ok.Labels["dev.container-compose.project"] != "ccprobe" || ok.Labels["dev.container-compose.service"] != "ok" {
+		t.Errorf("labels %v", ok.Labels)
+	}
+	wantPort := Port{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: 18080, ContainerPort: 80, Protocol: "tcp"}
+	if len(ok.Ports) != 1 || ok.Ports[0] != wantPort {
+		t.Errorf("ports %+v", ok.Ports)
+	}
+	if len(ok.Networks) != 1 || ok.Networks[0].Network != "default" || ok.Networks[0].IPv4 != netip.MustParsePrefix("192.168.64.7/24") {
+		t.Errorf("networks %+v", ok.Networks)
+	}
+	if ok.Started.IsZero() {
+		t.Error("startedDate not parsed")
+	}
+}
+
+func TestParseCreatedContainers(t *testing.T) {
+	cs, err := ParseContainers(readFixture(t, "list-created-1.7.1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		if c.State != StateStopped || len(c.Networks) != 0 || !c.Started.IsZero() {
+			t.Errorf("a created container must be stopped, with no address: %+v", c)
+		}
+	}
+}
+
+func TestParseInspect(t *testing.T) {
+	cs, err := ParseContainers(readFixture(t, "inspect-1.7.1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 1 || cs[0].ID != "ccprobe-ok" {
+		t.Fatalf("got %+v", cs)
+	}
+}
+
+func TestParseNetworks(t *testing.T) {
+	ns, err := ParseNetworks(readFixture(t, "networks-1.7.1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ns) != 1 || ns[0].ID != "default" || ns[0].Labels["com.apple.container.resource.role"] != "builtin" {
+		t.Fatalf("got %+v", ns)
+	}
+	if ns[0].Subnet != netip.MustParsePrefix("192.168.64.0/24") {
+		t.Errorf("subnet %v", ns[0].Subnet)
+	}
+}
+
+func TestParseRejectsBadValues(t *testing.T) {
+	bad := []string{
+		`{}`,
+		`[{"id":"a1","status":{"networks":[{"network":"n","ipv4Address":"1.2.3.4/24\n5.6.7.8 evil"}]}}]`,
+		`[{"id":"a1","status":{"networks":[{"network":"n","ipv4Address":"fe80::1/64"}]}}]`,
+		`[{"id":"a1","configuration":{"publishedPorts":[{"hostAddress":"1.2.3.4","hostPort":0,"containerPort":80}]}}]`,
+		`[{"id":"a1","configuration":{"publishedPorts":[{"hostAddress":"evil","hostPort":1,"containerPort":80}]}}]`,
+	}
+	for _, in := range bad {
+		if _, err := ParseContainers([]byte(in)); err == nil {
+			t.Errorf("accepted %s", in)
+		}
+	}
+	if _, err := ParseNetworks([]byte(`[{"id":"n","status":{"ipv4Subnet":"x"}}]`)); err == nil {
+		t.Error("accepted a bad subnet")
+	}
+}
+
+func TestParseUnknownStateAndFields(t *testing.T) {
+	cs, err := ParseContainers([]byte(`[{"id":"a1","newField":1,"status":{"state":"paused"}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs[0].State != StateUnknown || cs[0].Labels == nil {
+		t.Errorf("got %+v", cs[0])
+	}
+}

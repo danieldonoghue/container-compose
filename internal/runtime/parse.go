@@ -1,0 +1,139 @@
+package runtime
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"strconv"
+	"time"
+
+	"container-compose/internal/validate"
+)
+
+// The JSON types hold only the fields that we use. encoding/json ignores the other fields, so a new
+// runtime version can add fields (DESIGN.md §9).
+type jsonContainer struct {
+	ID            string `json:"id"`
+	Configuration struct {
+		Labels map[string]string `json:"labels"`
+		Image  struct {
+			Reference string `json:"reference"`
+		} `json:"image"`
+		PublishedPorts []struct {
+			HostAddress   string `json:"hostAddress"`
+			HostPort      int    `json:"hostPort"`
+			ContainerPort int    `json:"containerPort"`
+			Proto         string `json:"proto"`
+		} `json:"publishedPorts"`
+	} `json:"configuration"`
+	Status struct {
+		State    string `json:"state"`
+		Networks []struct {
+			Network     string `json:"network"`
+			IPv4Address string `json:"ipv4Address"`
+		} `json:"networks"`
+		StartedDate string `json:"startedDate"`
+	} `json:"status"`
+}
+
+type jsonNetwork struct {
+	ID            string `json:"id"`
+	Configuration struct {
+		Labels map[string]string `json:"labels"`
+	} `json:"configuration"`
+	Status struct {
+		IPv4Subnet string `json:"ipv4Subnet"`
+	} `json:"status"`
+}
+
+// ParseContainers parses `list --format json` and `inspect`. The runtime output is only partly
+// trusted (SECURITY.md §1), so the parser validates IP addresses and ports again.
+func ParseContainers(data []byte) ([]Container, error) {
+	var raw []jsonContainer
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parse container JSON: %w", err)
+	}
+	out := make([]Container, 0, len(raw))
+	for _, r := range raw {
+		c, err := r.convert()
+		if err != nil {
+			return nil, fmt.Errorf("container %s: %w", strconv.Quote(r.ID), err)
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (r jsonContainer) convert() (Container, error) {
+	c := Container{
+		ID:     r.ID,
+		Image:  r.Configuration.Image.Reference,
+		Labels: r.Configuration.Labels,
+		State:  parseState(r.Status.State),
+	}
+	if c.Labels == nil {
+		c.Labels = map[string]string{}
+	}
+	for _, p := range r.Configuration.PublishedPorts {
+		if validate.Port(p.HostPort) != nil || validate.Port(p.ContainerPort) != nil {
+			return Container{}, fmt.Errorf("invalid published port %d:%d", p.HostPort, p.ContainerPort)
+		}
+		port := Port{HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Proto}
+		if p.HostAddress != "" {
+			ip, err := validate.IP(p.HostAddress)
+			if err != nil {
+				return Container{}, err
+			}
+			port.HostIP = ip
+		}
+		c.Ports = append(c.Ports, port)
+	}
+	for _, n := range r.Status.Networks {
+		a := Attachment{Network: n.Network}
+		if n.IPv4Address != "" {
+			pfx, err := netip.ParsePrefix(n.IPv4Address)
+			if err != nil || !pfx.Addr().Is4() {
+				return Container{}, fmt.Errorf("invalid IPv4 address %s", strconv.Quote(n.IPv4Address))
+			}
+			a.IPv4 = pfx
+		}
+		c.Networks = append(c.Networks, a)
+	}
+	if r.Status.StartedDate != "" {
+		if t, err := time.Parse(time.RFC3339, r.Status.StartedDate); err == nil {
+			c.Started = t
+		}
+	}
+	return c, nil
+}
+
+func parseState(s string) State {
+	switch State(s) {
+	case StateStopped, StateRunning, StateStopping:
+		return State(s)
+	}
+	return StateUnknown
+}
+
+func ParseNetworks(data []byte) ([]Network, error) {
+	var raw []jsonNetwork
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parse network JSON: %w", err)
+	}
+	out := make([]Network, 0, len(raw))
+	for _, r := range raw {
+		n := Network{ID: r.ID, Labels: r.Configuration.Labels}
+		if n.Labels == nil {
+			n.Labels = map[string]string{}
+		}
+		if r.Status.IPv4Subnet != "" {
+			pfx, err := netip.ParsePrefix(r.Status.IPv4Subnet)
+			if err != nil {
+				return nil, fmt.Errorf("network %s: invalid subnet %s", strconv.Quote(r.ID), strconv.Quote(r.Status.IPv4Subnet))
+			}
+			n.Subnet = pfx
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}

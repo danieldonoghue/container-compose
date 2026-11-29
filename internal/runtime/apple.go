@@ -1,0 +1,219 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// DefaultBin is fixed. We never search $PATH (D16, SECURITY.md T10).
+const DefaultBin = "/usr/local/bin/container"
+
+const (
+	maxStdout   = 16 << 20
+	maxStderr   = 64 << 10
+	callTimeout = 5 * time.Minute // the first start of an image can take tens of seconds
+	waitDelay   = 10 * time.Second
+)
+
+type Apple struct {
+	bin string
+}
+
+var _ Runtime = (*Apple)(nil)
+
+func NewApple(bin string) (*Apple, error) {
+	if bin == "" {
+		bin = DefaultBin
+	}
+	if !filepath.IsAbs(bin) || filepath.Clean(bin) != bin {
+		return nil, fmt.Errorf("container binary %q must be a clean absolute path", bin)
+	}
+	return &Apple{bin: bin}, nil
+}
+
+// RunError keeps the stderr of `container` for the error message. Milestone 2 sends no secrets in
+// argv or in the environment, so stderr has none (SECURITY.md §5).
+type RunError struct {
+	Verb     string
+	ExitCode int
+	Stderr   string
+	Err      error
+}
+
+func (e *RunError) Error() string {
+	msg := strings.TrimSpace(e.Stderr)
+	msg = strings.TrimPrefix(msg, "Error: ")
+	if msg == "" && e.Err != nil {
+		msg = e.Err.Error()
+	}
+	return fmt.Sprintf("container %s: %s", e.Verb, msg)
+}
+
+func (e *RunError) Unwrap() error {
+	if strings.Contains(e.Stderr, "not found") {
+		return ErrNotFound
+	}
+	return e.Err
+}
+
+func (a *Apple) run(ctx context.Context, args []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, a.bin, args...)
+	cmd.Env = os.Environ()
+	cmd.Stdin = nil // /dev/null
+	stdout := &limitedBuffer{max: maxStdout}
+	stderr := &limitedBuffer{max: maxStderr}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = waitDelay
+
+	err := cmd.Run()
+	if err == nil && stdout.overflow {
+		err = fmt.Errorf("output is larger than %d bytes", maxStdout)
+	}
+	if err != nil {
+		re := &RunError{Verb: verb(args), ExitCode: -1, Stderr: stderr.String(), Err: err}
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			re.ExitCode = ee.ExitCode()
+		}
+		if ctx.Err() != nil {
+			re.Err = ctx.Err()
+		}
+		return nil, re
+	}
+	return stdout.Bytes(), nil
+}
+
+func verb(args []string) string {
+	if len(args) > 1 && args[0] == "network" {
+		return "network " + args[1]
+	}
+	if len(args) > 0 {
+		return args[0]
+	}
+	return ""
+}
+
+func (a *Apple) ListContainers(ctx context.Context, all bool) ([]Container, error) {
+	out, err := a.run(ctx, ListArgs(all))
+	if err != nil {
+		return nil, err
+	}
+	return ParseContainers(out)
+}
+
+func (a *Apple) Inspect(ctx context.Context, id string) (Container, error) {
+	args, err := InspectArgs(id)
+	if err != nil {
+		return Container{}, err
+	}
+	out, err := a.run(ctx, args)
+	if err != nil {
+		return Container{}, err
+	}
+	cs, err := ParseContainers(out)
+	if err != nil {
+		return Container{}, err
+	}
+	if len(cs) != 1 || cs[0].ID != id {
+		return Container{}, fmt.Errorf("inspect %q: %w", id, ErrNotFound)
+	}
+	return cs[0], nil
+}
+
+func (a *Apple) Create(ctx context.Context, spec ContainerSpec) (string, error) {
+	args, err := CreateArgs(spec)
+	if err != nil {
+		return "", err
+	}
+	out, err := a.run(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(out))
+	if id != spec.Name {
+		return "", fmt.Errorf("container create: unexpected ID %q, want %q", id, spec.Name)
+	}
+	return id, nil
+}
+
+func (a *Apple) Start(ctx context.Context, id string) error {
+	return a.simple(ctx, StartArgs, id)
+}
+
+func (a *Apple) Stop(ctx context.Context, id string, timeout time.Duration) error {
+	args, err := StopArgs(id, timeout)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, args)
+	return err
+}
+
+func (a *Apple) Delete(ctx context.Context, id string, force bool) error {
+	args, err := DeleteArgs(id, force)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, args)
+	return err
+}
+
+func (a *Apple) ListNetworks(ctx context.Context) ([]Network, error) {
+	out, err := a.run(ctx, NetworkListArgs())
+	if err != nil {
+		return nil, err
+	}
+	return ParseNetworks(out)
+}
+
+func (a *Apple) CreateNetwork(ctx context.Context, spec NetworkSpec) error {
+	args, err := NetworkCreateArgs(spec)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, args)
+	return err
+}
+
+func (a *Apple) DeleteNetwork(ctx context.Context, name string) error {
+	return a.simple(ctx, NetworkDeleteArgs, name)
+}
+
+func (a *Apple) simple(ctx context.Context, build func(string) ([]string, error), id string) error {
+	args, err := build(id)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, args)
+	return err
+}
+
+// limitedBuffer keeps the first max bytes. A runtime that writes too much cannot use all memory.
+type limitedBuffer struct {
+	bytes.Buffer
+	max      int
+	overflow bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.Len(); room < len(p) {
+		b.overflow = true
+		if room > 0 {
+			b.Buffer.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	return b.Buffer.Write(p)
+}

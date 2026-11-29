@@ -1,0 +1,131 @@
+package runtime
+
+import (
+	"flag"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files")
+
+// Each golden file has one argument on each line, quoted, so whitespace and control characters show.
+func checkGolden(t *testing.T, name string, args []string) {
+	t.Helper()
+	var b strings.Builder
+	for _, a := range args {
+		b.WriteString(strconv.Quote(a))
+		b.WriteByte('\n')
+	}
+	path := filepath.Join("testdata", "argv", name+".golden")
+	if *update {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run go test -update)", err)
+	}
+	if b.String() != string(want) {
+		t.Errorf("%s: argv differs from the golden file\ngot:\n%s\nwant:\n%s", name, b.String(), want)
+	}
+}
+
+func mustArgs(t *testing.T) func([]string, error) []string {
+	return func(args []string, err error) []string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return args
+	}
+}
+
+func TestArgvGolden(t *testing.T) {
+	must := mustArgs(t)
+	full := ContainerSpec{
+		Name:  "web-app-1",
+		Image: "docker.io/library/nginx:1.27",
+		// Arguments that look like options or contain shell characters stay values after the image.
+		Command: []string{"--config=/etc/x", "-c", "echo $HOME; rm -rf / && `id`", "line1\nline2"},
+		Labels: map[string]string{
+			"dev.container-compose.service": "app",
+			"dev.container-compose.project": "web",
+		},
+		Networks: []string{"web_default"},
+		Ports: []Port{
+			{HostPort: 8080, ContainerPort: 80},
+			{HostIP: netip.MustParseAddr("0.0.0.0"), HostPort: 8443, ContainerPort: 443, Protocol: "tcp"},
+			{HostIP: netip.MustParseAddr("::1"), HostPort: 5353, ContainerPort: 53, Protocol: "udp"},
+		},
+	}
+	checkGolden(t, "create-full", must(CreateArgs(full)))
+	checkGolden(t, "create-minimal", must(CreateArgs(ContainerSpec{Name: "p-s-1", Image: "alpine:3.20"})))
+	checkGolden(t, "list-all", ListArgs(true))
+	checkGolden(t, "list-running", ListArgs(false))
+	checkGolden(t, "inspect", must(InspectArgs("p-s-1")))
+	checkGolden(t, "start", must(StartArgs("p-s-1")))
+	checkGolden(t, "stop", must(StopArgs("p-s-1", 1500*time.Millisecond)))
+	checkGolden(t, "delete-force", must(DeleteArgs("p-s-1", true)))
+	checkGolden(t, "delete", must(DeleteArgs("p-s-1", false)))
+	checkGolden(t, "network-list", NetworkListArgs())
+	checkGolden(t, "network-create", must(NetworkCreateArgs(NetworkSpec{
+		Name:   "web_default",
+		Labels: map[string]string{"dev.container-compose.project": "web", "dev.container-compose.network": "default"},
+	})))
+	checkGolden(t, "network-delete", must(NetworkDeleteArgs("web_default")))
+}
+
+func TestArgvRejects(t *testing.T) {
+	ok := ContainerSpec{Name: "p-s-1", Image: "alpine"}
+	cases := map[string]func(*ContainerSpec){
+		"name with option":   func(s *ContainerSpec) { s.Name = "--privileged" },
+		"name with slash":    func(s *ContainerSpec) { s.Name = "../x" },
+		"name with dot":      func(s *ContainerSpec) { s.Name = "a.b" },
+		"image with option":  func(s *ContainerSpec) { s.Image = "--mount=type=bind,source=/,target=/h" },
+		"image with shell":   func(s *ContainerSpec) { s.Image = "alpine;id" },
+		"label key upper":    func(s *ContainerSpec) { s.Labels = map[string]string{"A": "b"} },
+		"label value equals": func(s *ContainerSpec) { s.Labels = map[string]string{"a": "b=c"} },
+		"label value nl":     func(s *ContainerSpec) { s.Labels = map[string]string{"a": "b\nc"} },
+		"network option":     func(s *ContainerSpec) { s.Networks = []string{"--x"} },
+		"port zero":          func(s *ContainerSpec) { s.Ports = []Port{{HostPort: 0, ContainerPort: 80}} },
+		"port proto":         func(s *ContainerSpec) { s.Ports = []Port{{HostPort: 1, ContainerPort: 1, Protocol: "sctp"}} },
+		"command NUL":        func(s *ContainerSpec) { s.Command = []string{"a\x00b"} },
+	}
+	for name, mutate := range cases {
+		s := ok
+		mutate(&s)
+		if args, err := CreateArgs(s); err == nil {
+			t.Errorf("%s: accepted, argv %q", name, args)
+		}
+	}
+	for _, id := range []string{"", "-f", "--all", "a/b", "a b", "x"} {
+		if _, err := StopArgs(id, time.Second); err == nil {
+			t.Errorf("StopArgs(%q) accepted", id)
+		}
+		if _, err := DeleteArgs(id, true); err == nil {
+			t.Errorf("DeleteArgs(%q) accepted", id)
+		}
+	}
+	if _, err := NetworkCreateArgs(NetworkSpec{Name: "Upper"}); err == nil {
+		t.Error("NetworkCreateArgs accepted an uppercase name")
+	}
+}
+
+func TestStopTimeoutRoundsUp(t *testing.T) {
+	must := mustArgs(t)
+	for d, want := range map[time.Duration]string{0: "0", -time.Second: "0", time.Millisecond: "1", 10 * time.Second: "10"} {
+		args := must(StopArgs("p-s-1", d))
+		if args[2] != want {
+			t.Errorf("timeout %v: got %q, want %q", d, args[2], want)
+		}
+	}
+}

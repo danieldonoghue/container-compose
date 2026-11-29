@@ -1,0 +1,77 @@
+// Package runtime is the only package that starts processes. It has the Runtime interface, the pure
+// argv builder and the adapter for the Apple `container` CLI (DESIGN.md §9, SECURITY.md §5).
+package runtime
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"time"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type State string
+
+const (
+	StateUnknown  State = "unknown"
+	StateStopped  State = "stopped"
+	StateRunning  State = "running"
+	StateStopping State = "stopping"
+)
+
+type Container struct {
+	ID       string
+	Image    string
+	Labels   map[string]string
+	State    State
+	Ports    []Port
+	Networks []Attachment
+	Started  time.Time
+}
+
+// An Attachment exists only while the container runs. The runtime gives a new IP at each start.
+type Attachment struct {
+	Network string
+	IPv4    netip.Prefix
+}
+
+type Port struct {
+	HostIP        netip.Addr // the zero value means 127.0.0.1 (SECURITY.md T7)
+	HostPort      int
+	ContainerPort int
+	Protocol      string // "tcp" or "udp"; empty means tcp
+}
+
+type Network struct {
+	ID     string
+	Labels map[string]string
+	Subnet netip.Prefix
+}
+
+type ContainerSpec struct {
+	Name     string
+	Image    string
+	Command  []string // arguments of the init process, after the image
+	Labels   map[string]string
+	Networks []string
+	Ports    []Port
+}
+
+type NetworkSpec struct {
+	Name   string
+	Labels map[string]string
+}
+
+// Runtime is the subset of DESIGN.md §9 that Milestone 2 needs. Later milestones add methods.
+type Runtime interface {
+	ListContainers(ctx context.Context, all bool) ([]Container, error)
+	Inspect(ctx context.Context, id string) (Container, error)
+	Create(ctx context.Context, spec ContainerSpec) (id string, err error)
+	Start(ctx context.Context, id string) error
+	Stop(ctx context.Context, id string, timeout time.Duration) error
+	Delete(ctx context.Context, id string, force bool) error
+	ListNetworks(ctx context.Context) ([]Network, error)
+	CreateNetwork(ctx context.Context, spec NetworkSpec) error
+	DeleteNetwork(ctx context.Context, name string) error
+}

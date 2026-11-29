@@ -1,0 +1,7 @@
+"network"
+"create"
+"--label"
+"dev.container-compose.network=default"
+"--label"
+"dev.container-compose.project=web"
+"web_default"
