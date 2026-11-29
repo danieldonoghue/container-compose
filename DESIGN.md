@@ -41,16 +41,16 @@ runtime has and does not have. [SECURITY.md](SECURITY.md) gives the security mod
 | D6 | Find resources by **labels**, not by name patterns | The runtime has no project concept and no label filter. Labels are reliable |
 | D7 | Name resolution with a **generated `/etc/hosts`** for each container (default) | By default, the runtime has no DNS for containers. This method needs no change to the host (see §8) |
 | D8 | (Not possible now.) An optional `dns` mode that uses the DNS of the runtime | A test showed that the built-in DNS resolves container names only after `sudo container system dns create <domain>`, which changes macOS networking (rule 8). Thus the tool has only the `hosts` mode. `x-container-compose: {discovery: ...}` gives an error finding (APPLE_CONTAINER.md §4) |
-| D9 | Published ports bind to **127.0.0.1** if the file gives no host IP | This is safer than the 0.0.0.0 default of the runtime. It is different from Docker, so we document it and show a message one time |
+| D9 | Published ports bind to **127.0.0.1** if the file gives no host IP | This is safer than the 0.0.0.0 default of the runtime. It is different from Docker, so we document it (docs/DIFFERENCES.md). A host IP that is not a loopback address gives a warning |
 | D10 | The orchestrator does health checks with `container exec` | The runtime has no health checks |
 | D11 | One-shot services (for `service_completed_successfully`) start **attached** | `inspect` does not give exit codes |
 | D12 | Each `restart:` value other than `no` gives a warning ("not supported"). `--strict` makes it an error | The runtime has no restart policy, and by design we have no daemon |
-| D13 | If `up` fails, it removes the resources that **this** `up` made (containers, networks). It never removes volumes | The system goes back to its prior condition, and no data is lost. Use `--no-rollback` to keep the resources for troubleshooting |
+| D13 | If `up` fails, it removes the resources that **this** `up` made (containers, networks). It never removes volumes | The system goes back to its prior condition, and no data is lost |
 | D14 | We keep state (generated files) in `~/Library/Application Support/container-compose/`, mode `0700` | It is for each user. It is outside the project directory. A Compose file cannot control the path |
 | D15 | Environment values go to `container` in an **env file** (`--env-file=PATH`): mode 0600, a random name in the project state directory, written through `os.Root`, deleted after `create`. Not in argv. Not in the environment of the `container` process | The first plan was `-e KEY` with the value in the environment of the child process. But then a Compose file could set variables such as `DYLD_INSERT_LIBRARIES`, `PATH`, `HOME` or `CONTAINER_*` in the environment of the `container` CLI itself. The env file has no such effect. The runtime stores the values anyway (APPLE_CONTAINER.md §8), so the short-lived file adds no new kind of exposure. The runtime reads each line raw, so a value with a line break is not supported |
 | D16 | The path of the `container` binary is fixed (`/usr/local/bin/container`). You can change it only with an absolute path in `--container-bin` or `CONTAINER_COMPOSE_BIN` | No `$PATH` search, so a dangerous directory in `$PATH` cannot supply a different binary |
 | D17 | (Replaced.) Milestone 2 used a temporary loader with `go.yaml.in/yaml/v4`. compose-go replaced it in Milestone 3. The YAML module stays as a dependency of compose-go | |
-| D18 | `make vuln` runs `govulncheck` (`golang.org/x/vuln`, pinned to **v1.9.0**) with `go run`. It is not part of `make check` | The Go team makes it. It reports only vulnerabilities in code that we can call, also in the standard library. `go run` with a version checks the download against the checksum database and adds nothing to `go.mod`. The scan needs the network, so it stays out of `make check`. Milestone 6 runs it in CI |
+| D18 | `make vuln` runs `govulncheck` (`golang.org/x/vuln`, pinned to **v1.9.0**) with `go run`. It is not part of `make check` | The Go team makes it. It reports only vulnerabilities in code that we can call, also in the standard library. `go run` with a version checks the download against the checksum database and adds nothing to `go.mod`. The scan needs the network, so it stays out of `make check`. CI runs it |
 | D19 | `internal/project` imports `github.com/sirupsen/logrus` (the version that compose-go needs) only to catch the warnings of compose-go. They become findings. Our own logs use `log/slog` (D5) | compose-go writes warnings through the global logrus logger. Without the hook they would go to stderr without escapes (SECURITY.md T13), and not with the other findings. compose-go already brings the module, so the binary gets no new code |
 | D20 | External secrets (`secrets: {x: {external: true}}`) come from the macOS login keychain: a generic password with the service `container-compose <canonical project directory>` and the secret name (or `name:`) as the account. `container-compose secret set NAME` and `secret rm NAME` manage them; `/usr/bin/security` (a fixed path) asks for the value, so it is never in argv. The call is in `internal/runtime`, so rule 2 stays true | The keychain is the secret store of a Mac. The project directory scopes the names, like a Kubernetes namespace: a Compose file cannot choose its own directory, so a cloned file in another directory cannot read the secrets of other projects. The login keychain needs no extra password. Limit: each process of the user that runs `security` can read items that `security` made |
 | D21 | `internal/project` imports `go.yaml.in/yaml/v4` (**v4.0.0-rc.4**, the version that compose-go needs) to read the `include` and `extends` entries of each file before compose-go loads them | compose-go reads these files with its internal loader, and a hook cannot see all final paths (SECURITY.md §4a). Our own read sees all of them. compose-go already brings the module, so the binary gets no new code. The version is a release candidate because compose-go uses it |
@@ -66,14 +66,16 @@ internal/validate/          checks for identifiers, hostnames, IPs, ports, paths
 internal/plan/              dependency graph and execution plans (pure; no runtime calls)
 internal/runtime/           Runtime interface and Apple CLI adapter (the ONLY package that runs commands)
 internal/runtime/fake/      Runtime in memory, for unit tests
-internal/orchestrate/       up, down, start, stop and others: runs plans with a Runtime
-internal/discovery/         hosts-file content and the settings for DNS mode
+internal/orchestrate/       up, down, start, stop and others: runs plans with a Runtime; hosts files (hosts.go)
+internal/imagehealth/       reads the HEALTHCHECK of an image from its OCI tar
 internal/state/             the state directory of the user; safe file writes (os.Root)
-internal/diag/              logs, redaction, error messages for the user
+internal/version/           the version and commit, set by the linker
+internal/archtest/          a test of the import rules
 plugin/config.toml          the plugin manifest
 ```
 
-Dependencies go in one direction: `cli → orchestrate → {plan, runtime, discovery, state} → validate`.
+Redaction of the debug log is in `internal/runtime/redact.go`. Dependencies go in one direction:
+`cli → orchestrate → {plan, runtime, imagehealth, state} → validate`.
 `project` uses `validate`. Only `runtime` imports `os/exec`. A test makes sure of this.
 
 ## 4. Data flow of `up`
@@ -97,8 +99,8 @@ compose files + .env + environment
 ## 5. Load and validation of Compose files
 
 - Files: `-f` (you can use it more than one time). Without `-f`, the tool uses the first of
-  `compose.yaml`, `compose.yml`, `docker-compose.yaml` and `docker-compose.yml` in the working directory
-  (the default search of compose-go). `--project-directory`, `--env-file`, `--profile`,
+  `compose.yaml`, `compose.yml`, `docker-compose.yml` and `docker-compose.yaml` in the working directory
+  or in the nearest directory above it (the default search of compose-go). `--project-directory`, `--env-file`, `--profile`,
   `-p/--project-name`, `COMPOSE_PROJECT_NAME`, `COMPOSE_PROFILES` and `COMPOSE_FILE` obey the Compose
   specification through compose-go. Exception: a `COMPOSE_FILE` from a `.env` file can name only files
   in the directory of that `.env` file (SECURITY.md §4a).
@@ -110,7 +112,7 @@ compose files + .env + environment
     and others).
   - **ignored-harmless**: it has no effect on a local stack. `container_name` is *not* in this group.
   - **unsupported**: it gives a finding. By default, a setting that changes behavior gives an error
-    (`privileged`, `network_mode`, `devices`, `secrets` and others). All other settings give a warning.
+    (`privileged`, `network_mode`, `devices`, `pid` and others). All other settings give a warning.
     With `--strict`, all findings are errors.
 - The tool validates all names (SECURITY.md §4) before it runs a command.
 
@@ -163,8 +165,9 @@ label is from an earlier version; both agree (SECURITY.md T9).
 - **Same result each time:** topological sequence. If two services have the same position, the service
   name sets the sequence. Each list in a plan is sorted. `up --dry-run` shows the plan. Golden tests
   compare it with a known result.
-- **Plan steps:** `EnsureNetwork`, `EnsureVolume`, `Pull` or `Build` of an image, `Create`, `Start`,
-  `WaitStarted|Healthy|Completed`. For `down`: `Stop`, `Delete`, `DeleteNetwork`, `DeleteVolume`.
+- **Plan steps:** one step for each service, in topological sequence. A step tells if the service is a
+  one-shot service, if a dependent needs its health, and for which dependencies it waits. The executor
+  makes the networks and volumes, and builds or pulls the images, before the first step.
 - **Execution:** the executor starts a service when all its dependencies have their conditions. It does
   not wait for a full level to complete. Concurrency has a limit (`--parallel`, default 4). Pulls and
   builds of images occur first. Builds occur one at a time, because one builder VM does all builds.
@@ -204,12 +207,13 @@ label is from an earlier version; both agree (SECURITY.md T9).
      containers that it only started.
 - **`up` more than one time:** if a container runs and its `config-hash` and `hosts-hash` agree, the tool
   does not change it. If the container is stopped, the tool starts it. If a hash is different, the tool
-  makes the container again. `--force-recreate` and `--no-recreate` change this behavior.
+  makes the container again.
 
 ## 8. Name resolution between services
 
 The runtime gives each container an IP address when it starts, and a new IP address at each restart.
-By default, it has no name resolution (APPLE_CONTAINER.md §4). Thus the tool has two modes.
+By default, it has no name resolution (APPLE_CONTAINER.md §4). Thus the tool has one mode: generated
+hosts files. A DNS mode is not possible now (D8).
 
 ### `hosts` mode (default)
 
@@ -244,9 +248,10 @@ Properties and limits:
   it again), the hash of the dependent changes. `up` then makes the dependent container again, in
   dependency sequence ("Removed (name resolution changed)").
 - `up` removes the hosts files that no container of the project uses. `down` removes all hosts files of
-  the project, if it can load the Compose file. With only `-p`, they stay until the next `up`.
+  the project. With only `-p`, it finds the state directories from the `project-id` labels.
 - `ps` shows a running container whose hosts file is stale as `running (stale hosts)` (`hosts_stale` in JSON). It needs the Compose file, because the dependencies come from it. It changes nothing.
-- The hostname in a container stays the container name, because the runtime has no `--hostname`.
+- The runtime has no `--hostname`. It uses the first label of the container name as the hostname.
+  Thus a service with `hostname:` gets the container name `<hostname>.<project>-<service>-1` (§6).
 
 ### `dns` mode (not possible now)
 
@@ -258,28 +263,15 @@ this step, examine this decision again.
 
 ## 9. Runtime adapter
 
-```go
-type Runtime interface {
-    Info(ctx) (Info, error)                         // version, status, DNS domain
-    ListContainers(ctx, all bool) ([]Container, error)
-    Inspect(ctx, id string) (Container, error)
-    Create(ctx, ContainerSpec) (id string, err error)
-    Start(ctx, id string) error
-    RunAttached(ctx, id string, out io.Writer) (exitCode int, err error)  // start -a
-    Stop(ctx, id string, timeout time.Duration) error
-    Delete(ctx, id string, force bool) error
-    Exec(ctx, id string, ExecSpec) (exitCode int, err error)
-    Logs(ctx, id string, LogOptions, io.Writer) error
-    ListNetworks / CreateNetwork / DeleteNetwork
-    ListVolumes  / CreateVolume  / DeleteVolume
-    ImageExists / Pull / Build
-}
-```
+`internal/runtime/runtime.go` has the `Runtime` interface. It has methods for containers (list,
+inspect, create, start, attached start, stop, stop with a signal, exec, interactive exec, logs, delete),
+networks and volumes (list, create, delete), and images (digest, pull, save, build).
 
-- `ContainerSpec` is a typed struct (image, entrypoint, command, env, mounts, ports, networks, labels,
-  resources and others). It is never a list of raw flags. A pure function `argv(ContainerSpec) []string`
-  changes it into arguments. Golden tests examine the function.
+- `ContainerSpec` is a typed struct (image, entrypoint, command, env file, mounts, ports, networks,
+  labels, resources and others). It is never a list of raw flags. Pure functions such as
+  `CreateArgs(ContainerSpec) ([]string, error)` change it into arguments. Golden tests examine them.
 - The Apple adapter runs `exec.CommandContext(ctx, containerBin, argv...)` with an explicit environment.
+  Interactive `exec` uses `exec.Command`: the terminal sends Ctrl-C to the child, and the user stops it.
   It sets `cmd.Cancel` to send SIGTERM and `cmd.WaitDelay` to kill the process if it does not stop. It
   parses the `--format json` output into internal structs and ignores unknown fields. At the start, it
   examines the runtime version. If the version is outside the tested range, it shows a warning.
@@ -291,14 +283,14 @@ type Runtime interface {
 | Command | Behavior |
 |---|---|
 | `up [-d] [svc…]` | See §7. Without `-d`, it shows the logs of the started services until Ctrl-C. Then it stops them |
-| `down [-v] [--remove-orphans]` | It stops and deletes the project containers. It deletes the project networks. With `-v`, it also deletes the project volumes (never `external` volumes) |
+| `down [-v]` | It stops and deletes the project containers. It deletes the project networks. With `-v`, it also deletes the project volumes (never `external` volumes) |
 | `start` / `stop` / `restart [svc…]` | In dependency sequence (reverse sequence for `stop`). It processes stale name resolution (§8) |
 | `ps [-a] [--format json]` | Project containers from labels, with state, ports and a stale mark |
 | `logs [-f] [-n N] [svc…]` | Each line has a service prefix. It uses colors on a TTY. One goroutine for each container |
 | `exec [-T] svc cmd…` | `container exec -i [-t]` on the first container of the service. It gives the exit code of the command |
 | `build [svc…]` / `pull [svc…]` | Images only |
 | `config` | Shows the normalised model and the findings. Use it to examine a file |
-| `version` | Tool version, runtime version, Go version and build information |
+| `version` | Tool version, commit and Go version |
 
 Exit codes: 0 for success. 1 if the operation failed. 2 for a usage or validation error. For `exec`, the
 exit code of the command.
@@ -306,15 +298,16 @@ exit code of the command.
 ## 11. Configuration for this tool only
 
 The only configuration is the top-level extension `x-container-compose` (other tools ignore it) and the
-flags. The settings are `discovery: hosts|dns` and `strict: true|false`. There are no other configuration
+flags. The settings are `discovery: hosts` (the only mode; `dns` gives an error) and `strict: true|false`. There are no other configuration
 files.
 
 ## 12. Tests
 
-- Unit tests for each package. Table tests for validation. Fuzz tests (`go test -fuzz`) for the
-  validators and for the hosts file.
+- Unit tests for each package. Table tests for validation. Fuzz tests (`make fuzz`; SECURITY.md §9
+  lists them).
 - Golden tests for plans and argv.
 - Orchestrator tests with `runtime/fake`.
 - Integration tests with a build tag (`//go:build integration`) and `CONTAINER_COMPOSE_IT=1`. They use the
-  real runtime, projects with unique names, and full cleanup. The examples are in `examples/`.
+  real runtime, projects with unique names, and full cleanup. The scenarios are in
+  `internal/cli/integration_test.go`.
 - A test fails if a package other than `internal/runtime` imports `os/exec`.
