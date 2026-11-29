@@ -759,3 +759,27 @@ func TestPrefixWriterLongLine(t *testing.T) {
 		t.Errorf("got %d lines: %q", len(lines), lines[len(lines)-1])
 	}
 }
+
+func TestPull(t *testing.T) {
+	rt := fake.New()
+	rt.SetImage("alpine:3.20", "sha256:"+strings.Repeat("a", 64), nil, true)
+	rt.SetImage("postgres:17", "sha256:"+strings.Repeat("b", 64), nil, true)
+	o, _ := newOrch(rt)
+	p := testProject()
+	p.Services = append(p.Services, project.Service{Name: "worker", Image: "alpine:3.20"})
+	if err := o.Pull(context.Background(), p, nil); err != nil {
+		t.Fatal(err)
+	}
+	var pulls []string
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "image pull") {
+			pulls = append(pulls, c)
+		}
+	}
+	if !slices.Equal(pulls, []string{"image pull alpine:3.20", "image pull postgres:17"}) {
+		t.Errorf("pulls %q", pulls)
+	}
+	if err := o.Pull(context.Background(), p, []string{"nothere"}); err == nil {
+		t.Error("accepted an unknown service")
+	}
+}

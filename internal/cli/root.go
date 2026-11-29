@@ -138,13 +138,12 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
 	e := &env{opts: opts, deps: deps}
-	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd())
+	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd())
 	for _, c := range []struct{ use, short string }{
 		{"start [SERVICE...]", "Start existing containers"},
 		{"stop [SERVICE...]", "Stop running containers"},
 		{"restart [SERVICE...]", "Restart containers"},
 		{"build [SERVICE...]", "Build service images"},
-		{"pull [SERVICE...]", "Pull service images"},
 	} {
 		root.AddCommand(&cobra.Command{
 			Use:   c.use,
@@ -422,6 +421,27 @@ func (e *env) projectAndName(ctx context.Context) (*project.Project, string, err
 		return p, name, nil
 	}
 	return nil, name, nil
+}
+
+func (e *env) pullCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "pull [SERVICE...]",
+		Short: "Pull the images of the services",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := e.check(); err != nil {
+				return err
+			}
+			p, err := e.load(cmd.Context(), cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			o, err := e.orchestrator(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			return o.Pull(cmd.Context(), p, args)
+		},
+	}
 }
 
 func (e *env) logsCmd() *cobra.Command {

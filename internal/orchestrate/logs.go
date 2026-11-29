@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
 
+	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
 )
 
@@ -181,4 +184,29 @@ func (o *Orchestrator) Exec(ctx context.Context, proj, service string, opts Exec
 		return o.RT.ExecInteractive(ctx, c.ID, spec, opts.Stdin, opts.Stdout, opts.Stderr)
 	}
 	return -1, fmt.Errorf("service %s of project %s has no container", strconv.Quote(service), strconv.Quote(proj))
+}
+
+// Pull pulls the image of each selected service, each image one time, sorted.
+func (o *Orchestrator) Pull(ctx context.Context, p *project.Project, services []string) error {
+	images := map[string]bool{}
+	for _, s := range p.Services {
+		if (len(services) == 0 || contains(services, s.Name)) && s.Image != "" {
+			images[s.Image] = true
+		}
+	}
+	for _, n := range services {
+		if _, ok := p.Service(n); !ok {
+			return project.Errorf("no such service: %s", strconv.Quote(n))
+		}
+	}
+	var errs []error
+	for _, img := range slices.Sorted(maps.Keys(images)) {
+		o.say("Image", strconv.Quote(img), "Pulling")
+		if err := o.RT.ImagePull(ctx, img); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.say("Image", strconv.Quote(img), "Pulled")
+	}
+	return errors.Join(errs...)
 }
