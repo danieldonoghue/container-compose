@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
@@ -67,16 +70,27 @@ func ownsNetwork(n runtime.Network, project string) bool {
 }
 
 // configHash changes when a setting that the runtime cannot change in place changes. The "v1" prefix
-// lets a later version change the input without a false match.
-func configHash(spec runtime.ContainerSpec) string {
+// lets a later version change the input without a false match. The environment values are part of
+// the input, so the label is a hash of them too; the runtime shows the values themselves anyway.
+func configHash(spec runtime.ContainerSpec, env map[string]string) string {
 	b, _ := json.Marshal(struct {
 		Image      string
 		Entrypoint string
 		Command    []string
 		WorkingDir string
+		Env        map[string]string // json sorts the keys
 		Networks   []string
 		Ports      []runtime.Port
-	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, spec.Networks, spec.Ports})
+	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, env, spec.Networks, spec.Ports})
 	sum := sha256.Sum256(append([]byte("v1\x00"), b...))
 	return hex.EncodeToString(sum[:])
+}
+
+// envFileContent gives the --env-file lines, sorted. The project loader refused line breaks.
+func envFileContent(env map[string]string) []byte {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		b.WriteString(k + "=" + env[k] + "\n")
+	}
+	return []byte(b.String())
 }

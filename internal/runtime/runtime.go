@@ -57,9 +57,12 @@ type ContainerSpec struct {
 	Entrypoint string
 	Command    []string // arguments of the init process, after the image
 	WorkingDir string
-	Labels     map[string]string
-	Networks   []string
-	Ports      []Port
+	// EnvFile is an absolute path. The values stay out of argv and out of the environment of the
+	// container CLI. The runtime reads each line raw: KEY=VALUE, no quotes (APPLE_CONTAINER.md §8).
+	EnvFile  string
+	Labels   map[string]string
+	Networks []string
+	Ports    []Port
 }
 
 type NetworkSpec struct {

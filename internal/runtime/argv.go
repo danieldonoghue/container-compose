@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/danieldonoghue/container-compose/internal/validate"
 )
@@ -58,6 +60,12 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 			return nil, err
 		}
 		args = append(args, "--workdir="+s.WorkingDir)
+	}
+	if s.EnvFile != "" {
+		if !filepath.IsAbs(s.EnvFile) || filepath.Clean(s.EnvFile) != s.EnvFile || strings.ContainsFunc(s.EnvFile, unicode.IsControl) {
+			return nil, fmt.Errorf("invalid env file path %s", strconv.Quote(s.EnvFile))
+		}
+		args = append(args, "--env-file="+s.EnvFile)
 	}
 	for _, n := range s.Networks {
 		if err := validate.NetworkName(n); err != nil {

@@ -56,6 +56,7 @@ func TestArgvGolden(t *testing.T) {
 		Image:      "docker.io/library/nginx:1.27",
 		Entrypoint: "-x",
 		WorkingDir: "/srv/app",
+		EnvFile:    "/Users/x/Library/Application Support/container-compose/projects/0123/env-abc",
 		// Arguments that look like options or contain shell characters stay values after the image.
 		Command: []string{"--config=/etc/x", "-c", "echo $HOME; rm -rf / && `id`", "line1\nline2"},
 		Labels: map[string]string{
@@ -104,6 +105,8 @@ func TestArgvRejects(t *testing.T) {
 		"command NUL":        func(s *ContainerSpec) { s.Command = []string{"a\x00b"} },
 		"entrypoint NUL":     func(s *ContainerSpec) { s.Entrypoint = "a\x00" },
 		"workdir relative":   func(s *ContainerSpec) { s.WorkingDir = "tmp" },
+		"env file relative":  func(s *ContainerSpec) { s.EnvFile = "x.env" },
+		"env file newline":   func(s *ContainerSpec) { s.EnvFile = "/a\n--privileged" },
 		"workdir dotdot":     func(s *ContainerSpec) { s.WorkingDir = "/a/../b" },
 	}
 	for name, mutate := range cases {

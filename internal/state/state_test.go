@@ -185,3 +185,32 @@ func TestReadFileDoesNotEscape(t *testing.T) {
 		t.Errorf("read through a symlink out of the root: %q", b)
 	}
 }
+
+func TestWriteEnvFile(t *testing.T) {
+	r, _ := newRoot(t)
+	d, err := r.Project("/src/app", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	path, remove, err := d.WriteEnvFile([]byte("A=1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(path)
+	if err != nil || fi.Mode().Perm() != 0o600 || !fi.Mode().IsRegular() {
+		t.Fatalf("got %v, %v", fi, err)
+	}
+	if !strings.HasPrefix(path, r.Path()) {
+		t.Errorf("path %q is not in the state root %q", path, r.Path())
+	}
+	other, remove2, _ := d.WriteEnvFile([]byte("A=1\n"))
+	if other == path {
+		t.Error("the same content gave the same name")
+	}
+	remove()
+	remove2()
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("remove did not delete the file: %v", err)
+	}
+}

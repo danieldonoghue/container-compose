@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/compose-spec/compose-go/v2/cli"
+	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/sirupsen/logrus"
 
@@ -56,13 +58,16 @@ type Project struct {
 }
 
 type Service struct {
-	Name          string       `json:"name"`
-	Image         string       `json:"image"`
-	Entrypoint    []string     `json:"entrypoint,omitempty"`
-	Command       []string     `json:"command,omitempty"`
-	WorkingDir    string       `json:"working_dir,omitempty"`
-	ContainerName string       `json:"container_name,omitempty"`
-	DependsOn     []Dependency `json:"depends_on,omitempty"` // sorted by service name
+	Name       string   `json:"name"`
+	Image      string   `json:"image"`
+	Entrypoint []string `json:"entrypoint,omitempty"`
+	Command    []string `json:"command,omitempty"`
+	WorkingDir string   `json:"working_dir,omitempty"`
+	// Environment has the resolved values. A variable without a value in the file and in the
+	// environment of the project is not in the map, the same as in Compose.
+	Environment   map[string]string `json:"environment,omitempty"`
+	ContainerName string            `json:"container_name,omitempty"`
+	DependsOn     []Dependency      `json:"depends_on,omitempty"` // sorted by service name
 }
 
 type Dependency struct {
@@ -100,6 +105,23 @@ type Error struct{ msg string }
 func (e *Error) Error() string { return e.msg }
 
 func Errorf(format string, a ...any) error { return &Error{msg: fmt.Sprintf(format, a...)} }
+
+// Redacted gives a copy for output, with each environment value replaced (SECURITY.md T6).
+func (p *Project) Redacted() *Project {
+	c := *p
+	c.Services = slices.Clone(p.Services)
+	for i, s := range c.Services {
+		if len(s.Environment) == 0 {
+			continue
+		}
+		env := map[string]string{}
+		for k := range s.Environment {
+			env[k] = "***"
+		}
+		c.Services[i].Environment = env
+	}
+	return &c
+}
 
 func (p *Project) Service(name string) (Service, bool) {
 	i := slices.IndexFunc(p.Services, func(s Service) bool { return s.Name == name })
@@ -171,14 +193,22 @@ func Load(ctx context.Context, opts Options) (*Project, error) {
 		logrus.StandardLogger().ReplaceHooks(oldHooks)
 	}()
 
-	tp, err := loadCompose(ctx, opts)
+	looked := map[string]bool{}
+	tp, err := loadCompose(ctx, opts, recordLookups(looked))
 	if err != nil {
 		return nil, err
+	}
+	shell := map[string]string{}
+	for _, kv := range environ(opts) {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			shell[k] = v
+		}
 	}
 	p, err := normalise(tp, opts.Strict)
 	if err != nil {
 		return nil, err
 	}
+	p.Findings = append(p.Findings, secretWarnings(p, looked, shell)...)
 	for _, m := range hook.msgs {
 		p.Findings = append(p.Findings, Finding{Severity: Warning, Field: "compose-go", Message: strconv.Quote(m)})
 	}
@@ -186,7 +216,7 @@ func Load(ctx context.Context, opts Options) (*Project, error) {
 	return p, nil
 }
 
-func loadCompose(ctx context.Context, opts Options) (*types.Project, error) {
+func loadCompose(ctx context.Context, opts Options, loadOpts ...func(*loader.Options)) (*types.Project, error) {
 	for _, f := range opts.Files {
 		if f == "-" {
 			return nil, Errorf("-f - (standard input) is not supported")
@@ -207,7 +237,7 @@ func loadCompose(ctx context.Context, opts Options) (*types.Project, error) {
 	// check (SECURITY.md §4a).
 	steps := []cli.ProjectOptionsFn{cli.WithDotEnv, cli.WithConfigFileEnv, cli.WithDefaultConfigPath,
 		cli.WithName(opts.ProjectName), cli.WithResolvedPaths(true),
-		cli.WithoutEnvironmentResolution, cli.WithoutLabelsResolution}
+		cli.WithoutEnvironmentResolution, cli.WithoutLabelsResolution, cli.WithLoadOptions(loadOpts...)}
 	if len(opts.Profiles) > 0 {
 		steps = append(steps, cli.WithProfiles(opts.Profiles))
 	} else {
@@ -229,6 +259,49 @@ func loadCompose(ctx context.Context, opts Options) (*types.Project, error) {
 		return nil, Errorf("%s", quoteMsg(err.Error()))
 	}
 	return tp, nil
+}
+
+// recordLookups records each variable name that interpolation looks up.
+func recordLookups(names map[string]bool) func(*loader.Options) {
+	return func(lo *loader.Options) {
+		if lo.Interpolate == nil || lo.Interpolate.LookupValue == nil {
+			return
+		}
+		prev := *lo.Interpolate
+		lookup := prev.LookupValue
+		prev.LookupValue = func(k string) (string, bool) {
+			names[k] = true
+			return lookup(k)
+		}
+		lo.Interpolate = &prev
+	}
+}
+
+var reSecretName = regexp.MustCompile(`(?i)(secret|passw|token|api_?key|private_?key|credential|access_?key|auth)`)
+
+// secretWarnings: a Compose file from a cloned repository can copy a secret from the shell into a
+// container. Warn when it takes a variable with a name that looks like a secret (SECURITY.md §4a).
+func secretWarnings(p *Project, looked map[string]bool, shell map[string]string) []Finding {
+	var fs []Finding
+	warn := func(service, field, name, how string) {
+		fs = append(fs, Finding{Severity: Warning, Service: service, Field: field,
+			Message: fmt.Sprintf("takes %s from your shell environment (%s); make sure that you trust this file", strconv.Quote(name), how)})
+	}
+	for _, k := range sortedKeys(looked) {
+		if _, ok := shell[k]; ok && reSecretName.MatchString(k) {
+			warn("", "interpolation", k, "${...}")
+		}
+	}
+	// A variable without a value gets the shell value. compose-go resolves the list form early, so
+	// compare the final value.
+	for _, s := range p.Services {
+		for _, k := range sortedKeys(s.Environment) {
+			if v, ok := shell[k]; ok && !looked[k] && v == s.Environment[k] && reSecretName.MatchString(k) {
+				warn(s.Name, "environment", k, "a variable without a value")
+			}
+		}
+	}
+	return fs
 }
 
 // checkFiles applies the size limit before compose-go reads the files. Files from `include` and
@@ -263,6 +336,13 @@ func normalise(tp *types.Project, strict bool) (*Project, error) {
 		if err := checkServiceFiles(tp.WorkingDir, tp.Services[name]); err != nil {
 			return nil, err
 		}
+	}
+	// Only now read env_file, with the Compose rules of compose-go.
+	tp, err := tp.WithServicesEnvironmentResolved(false)
+	if err != nil {
+		return nil, Errorf("%s", quoteMsg(err.Error()))
+	}
+	for _, name := range sortedKeys(tp.Services) {
 		s, findings, err := normaliseService(tp.Services[name])
 		if err != nil {
 			return nil, err
@@ -405,6 +485,27 @@ func normaliseService(s types.ServiceConfig) (Service, []Finding, error) {
 		}
 		out.ContainerName = s.ContainerName
 	}
+	for _, k := range sortedKeys(s.Environment) {
+		v := s.Environment[k]
+		if err := validate.EnvName(k); err != nil {
+			return Service{}, nil, Errorf("%s: %v", where("environment"), err)
+		}
+		if v == nil {
+			continue
+		}
+		if err := validate.EnvValue(k, *v); err != nil {
+			return Service{}, nil, Errorf("%s: %v", where("environment"), err)
+		}
+		if strings.ContainsAny(*v, "\r\n") {
+			// The --env-file format of the runtime has one variable on each line.
+			find(Failure, "environment", fmt.Sprintf("the value of %s has a line break; this is not supported yet", strconv.Quote(k)))
+			continue
+		}
+		if out.Environment == nil {
+			out.Environment = map[string]string{}
+		}
+		out.Environment[k] = *v
+	}
 	if s.Restart != "" && s.Restart != "no" {
 		find(Warning, "restart", fmt.Sprintf("restart policy %s is not supported; the runtime has none (D12)", strconv.Quote(s.Restart)))
 	}
@@ -445,6 +546,11 @@ func checkServiceFiles(projectDir string, s types.ServiceConfig) error {
 	for _, p := range paths {
 		if err := insideDir(projectDir, p); err != nil {
 			return Errorf("service %s: %v", strconv.Quote(s.Name), err)
+		}
+		if _, err := os.Stat(p); err == nil {
+			if err := checkFiles([]string{p}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

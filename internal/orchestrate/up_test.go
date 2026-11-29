@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -219,5 +220,60 @@ func TestUpRunningOneShot(t *testing.T) {
 	_ = rt.Start(ctx, "shop-migrate-1")
 	if err := o.Up(ctx, shop(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "cannot wait") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// dirEnv writes env files to a test directory and counts the files that stay.
+type dirEnv struct{ dir string }
+
+func (d dirEnv) WriteEnvFile(data []byte) (string, func(), error) {
+	f, err := os.CreateTemp(d.dir, "env-")
+	if err != nil {
+		return "", nil, err
+	}
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		return "", nil, err
+	}
+	return f.Name(), func() { os.Remove(f.Name()) }, nil
+}
+
+func TestUpEnvironment(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	envDir := t.TempDir()
+	o.Env = dirEnv{envDir}
+	p := &project.Project{Name: "env", Services: []project.Service{{
+		Name: "a", Image: "alpine", Environment: map[string]string{"SECRET": "s3cr3t value=x", "B": ""},
+	}}}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.Env("env-a-1"); got["SECRET"] != "s3cr3t value=x" || got["B"] != "" || len(got) != 2 {
+		t.Errorf("container environment %v", got)
+	}
+	args, _ := runtime.CreateArgs(rt.Spec("env-a-1"))
+	for _, a := range args {
+		if strings.Contains(a, "s3cr3t") {
+			t.Errorf("a secret value is in argv: %q", args)
+		}
+	}
+	if entries, _ := os.ReadDir(envDir); len(entries) != 0 {
+		t.Errorf("env files stay after up: %v", entries)
+	}
+	// A changed value makes the container again.
+	before := len(rt.Calls())
+	p.Services[0].Environment["SECRET"] = "new"
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rt.Calls()[before:], "create env-a-1") {
+		t.Error("a changed environment value did not make the container again")
+	}
+	// Without a writer, up refuses before a change.
+	o.Env = nil
+	if err := o.Up(ctx, p, UpOptions{}); err == nil {
+		t.Error("up without an env writer accepted environment values")
 	}
 }

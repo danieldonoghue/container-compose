@@ -16,8 +16,14 @@ import (
 
 const DefaultStopTimeout = 10 * time.Second // the Compose default
 
+// EnvWriter writes the environment values of one container to a file that only the user can read.
+type EnvWriter interface {
+	WriteEnvFile(data []byte) (path string, remove func(), err error)
+}
+
 type Orchestrator struct {
 	RT          runtime.Runtime
+	Env         EnvWriter // needed only for services with environment values
 	Progress    io.Writer // lines such as "Container web-app-1  Started"
 	Version     string
 	StopTimeout time.Duration

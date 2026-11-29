@@ -7,6 +7,7 @@
 "dev.container-compose.service=app"
 "--entrypoint=-x"
 "--workdir=/srv/app"
+"--env-file=/Users/x/Library/Application Support/container-compose/projects/0123/env-abc"
 "--network"
 "web_default"
 "--publish"

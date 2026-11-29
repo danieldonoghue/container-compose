@@ -81,8 +81,8 @@ var serviceFields = map[string]rule{
 	"DNSSearch":         errorNever(),
 	"DomainName":        warnNever(),
 	"Entrypoint":        sup(),
-	"Environment":       errorUntil("Milestone 4"),
-	"EnvFiles":          errorUntil("Milestone 4"),
+	"Environment":       sup(),
+	"EnvFiles":          sup(), // read after the path check (SECURITY.md §4a)
 	"ExtraHosts":        errorUntil("Milestone 4"),
 	"GroupAdd":          errorNever(),
 	"Gpus":              errorNever(),

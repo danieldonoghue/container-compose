@@ -8,8 +8,10 @@ import (
 	"io"
 	"maps"
 	"net/netip"
+	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +30,7 @@ type Runtime struct {
 }
 
 type entry struct {
+	env   map[string]string // read from spec.EnvFile at create, as the runtime does
 	spec  runtime.ContainerSpec
 	state runtime.State
 	nets  []runtime.Attachment
@@ -75,6 +78,16 @@ func (f *Runtime) AddContainer(spec runtime.ContainerSpec, running bool) {
 	if running {
 		f.startLocked(e)
 	}
+}
+
+// Env gives the environment that the container got from its env file.
+func (f *Runtime) Env(id string) map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if e, ok := f.containers[id]; ok {
+		return maps.Clone(e.env)
+	}
+	return nil
 }
 
 // Spec gives the spec of a container, so a test can examine the argv.
@@ -150,11 +163,25 @@ func (f *Runtime) Create(ctx context.Context, spec runtime.ContainerSpec) (strin
 			return "", notFound("network", n)
 		}
 	}
+	env := map[string]string{}
+	if spec.EnvFile != "" {
+		b, err := os.ReadFile(spec.EnvFile)
+		if err != nil {
+			return "", err
+		}
+		for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+			k, v, ok := strings.Cut(line, "=")
+			if !ok {
+				return "", fmt.Errorf("env file line %q has no '='", line)
+			}
+			env[k] = v
+		}
+	}
 	spec.Labels = maps.Clone(spec.Labels)
 	spec.Command = slices.Clone(spec.Command)
 	spec.Networks = slices.Clone(spec.Networks)
 	spec.Ports = slices.Clone(spec.Ports)
-	f.containers[spec.Name] = &entry{spec: spec, state: runtime.StateStopped}
+	f.containers[spec.Name] = &entry{spec: spec, env: env, state: runtime.StateStopped}
 	return spec.Name, nil
 }
 

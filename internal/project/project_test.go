@@ -195,7 +195,7 @@ x-container-compose:
 		got[f.Service+"/"+f.Field] = f.Severity
 	}
 	want := map[string]Severity{
-		"a/ports": Failure, "a/environment": Failure, "a/restart": Warning, "a/labels": Warning,
+		"a/ports": Failure, "a/restart": Warning, "a/labels": Warning,
 		"a/privileged": Failure, "a/depends_on": Failure,
 		"b/healthcheck": Warning, "b/networks": Failure,
 		"/networks.other": Failure, "/volumes": Failure, "/x-container-compose.discovery": Failure,
@@ -361,5 +361,92 @@ func TestEnvFileIsNotRead(t *testing.T) {
 	}
 	if b, _ := json.Marshal(tp.Services["a"]); strings.Contains(string(b), "leak") {
 		t.Errorf("compose-go read env_file: %s", b)
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	writeProject(t, "p", map[string]string{
+		"compose.yaml": `
+services:
+  a:
+    image: alpine
+    env_file: [base.env, {path: optional.env, required: false}]
+    environment:
+      FROM_YAML: yaml
+      OVERRIDE: from-yaml
+      PASS_THROUGH:
+      NOT_SET:
+      SPACES: "  a = b  "
+  b:
+    image: alpine
+    environment: ["MULTI=line1\nline2"]
+`,
+		"base.env": "OVERRIDE=from-file\nFROM_FILE='quoted # value'\nEXPANDED=${PROJECT_VAR}-x\n",
+		".env":     "PROJECT_VAR=pv\n",
+	})
+	p, err := load(t, Options{Environ: []string{"PASS_THROUGH=shell"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := p.Service("a")
+	want := map[string]string{
+		"FROM_YAML": "yaml", "OVERRIDE": "from-yaml", "PASS_THROUGH": "shell", "SPACES": "  a = b  ",
+		"FROM_FILE": "quoted # value", "EXPANDED": "pv-x",
+	}
+	if !reflect.DeepEqual(a.Environment, want) {
+		t.Errorf("environment %v, want %v", a.Environment, want)
+	}
+	if b, _ := p.Service("b"); len(b.Environment) != 0 {
+		t.Errorf("a value with a line break was accepted: %v", b.Environment)
+	}
+	if err := p.Err(); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Errorf("Err() = %v", err)
+	}
+	r := p.Redacted()
+	if ra, _ := r.Service("a"); ra.Environment["FROM_YAML"] != "***" {
+		t.Errorf("Redacted: %v", ra.Environment)
+	}
+	if a.Environment["FROM_YAML"] != "yaml" {
+		t.Error("Redacted changed the original")
+	}
+}
+
+func TestEnvironmentRejects(t *testing.T) {
+	for name, env := range map[string]string{
+		"bad name":     "{'A-B': x}",
+		"name space":   "['A B=x']",
+		"missing file": "{}\n    env_file: nothere.env",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    environment: " + env + "\n"})
+		if _, err := load(t, Options{}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestSecretWarnings(t *testing.T) {
+	writeProject(t, "p", map[string]string{
+		"compose.yaml": `
+services:
+  a:
+    image: "alpine:${TAG}"
+    command: ["echo", "${AWS_SECRET_ACCESS_KEY}", "${DB_PASSWORD}"]
+    environment: [GITHUB_TOKEN, HOME_DIR]
+`,
+		".env": "DB_PASSWORD=local\nTAG=3\n",
+	})
+	p, err := load(t, Options{Environ: []string{"AWS_SECRET_ACCESS_KEY=x", "GITHUB_TOKEN=y", "HOME_DIR=/h", "TAG=3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range p.Findings {
+		if strings.Contains(f.Message, "shell environment") {
+			got = append(got, f.Service+"/"+f.Message[:strings.Index(f.Message, " from")])
+		}
+	}
+	want := []string{`/takes "AWS_SECRET_ACCESS_KEY"`, `a/takes "GITHUB_TOKEN"`}
+	if !slices.Equal(got, want) {
+		t.Errorf("warnings %q, want %q", got, want)
 	}
 }

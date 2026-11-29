@@ -377,6 +377,25 @@ Test: `CCPROBE_SECRET='s3cr3t value=with=equals'` in the environment of the call
   (`configuration.initProcess.environment`). Each process of the same user can read it. Thus `-e KEY`
   keeps secrets out of argv and out of `ps` output, but not out of the state of the runtime.
 
+### `--env-file` [run]
+
+Test: an env file with difficult lines, given to `container run --env-file` with `alpine:3.20`.
+
+| Line in the file | Value in the container |
+|---|---|
+| `B=with spaces  ` | `with spaces  ` (trailing spaces stay) |
+| `C=a=b=c` | `a=b=c` (the first `=` separates the key) |
+| `D="quoted"` | `"quoted"` (quotes stay) |
+| `F=x # not a comment?` | `x # not a comment?` |
+| `  G=leading` | `leading` (spaces before the key are removed) |
+| `H=` | empty |
+| `J=$HOME` | `$HOME` (no expansion) |
+| `export I=exp` | Error: `variable 'export I' contains whitespaces` |
+
+Thus the runtime reads each line raw: everything after the first `=` is the value. This is different from
+the `.env` format of Compose. A value cannot contain a line break. `create` reads the file and stores the
+values: a container started correctly after the tool deleted the file.
+
 ## 9. Comparison with the functions that Docker Compose uses
 
 | Docker function | Apple Container 1.7.1 | Effect on container-compose |

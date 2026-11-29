@@ -173,6 +173,36 @@ func TestConfig(t *testing.T) {
 	}
 }
 
+func TestEnvironmentEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(
+		"name: envp\nservices: {a: {image: alpine, env_file: a.env, environment: {B: two}}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.env"), []byte("A=one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fake.New()
+	deps := testDeps(t, rt, dir, nil)
+	out, _, err := run(t, deps, "config")
+	if err != nil || strings.Contains(out, "one") || !strings.Contains(out, `"A": "***"`) {
+		t.Errorf("config shows a value: %v\n%s", err, out)
+	}
+	if out, _, _ := run(t, deps, "config", "--show-secrets"); !strings.Contains(out, `"A": "one"`) {
+		t.Errorf("--show-secrets: %s", out)
+	}
+	if _, _, err := run(t, deps, "up", "-d"); err != nil {
+		t.Fatal(err)
+	}
+	if env := rt.Env("envp-a-1"); env["A"] != "one" || env["B"] != "two" {
+		t.Errorf("container environment %v", env)
+	}
+	entries, _ := filepath.Glob(filepath.Join(deps.StateDir, "projects", "*", "env-*"))
+	if len(entries) != 0 {
+		t.Errorf("env files stay in the state directory: %v", entries)
+	}
+}
+
 func TestUpDryRun(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(`name: shop

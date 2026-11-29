@@ -35,10 +35,16 @@ func ContainerNameFor(p *project.Project, service string) string {
 	return name
 }
 
-func (o *Orchestrator) containerSpec(proj string, s project.Service, netName string) (runtime.ContainerSpec, error) {
+// container is what up needs to make one container. env goes into an env file at create.
+type container struct {
+	spec runtime.ContainerSpec
+	env  map[string]string
+}
+
+func (o *Orchestrator) containerSpec(proj string, s project.Service, netName string) (container, error) {
 	name, err := serviceContainerName(proj, s)
 	if err != nil {
-		return runtime.ContainerSpec{}, err
+		return container{}, err
 	}
 	spec := runtime.ContainerSpec{
 		Name:       name,
@@ -55,13 +61,13 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service, netName str
 	spec.Labels = map[string]string{
 		LabelProject:    proj,
 		LabelService:    s.Name,
-		LabelConfigHash: configHash(spec),
+		LabelConfigHash: configHash(spec, s.Environment),
 		LabelVersion:    o.Version,
 	}
 	if s.ContainerName != "" {
 		spec.Labels[LabelContainerName] = s.ContainerName
 	}
-	return spec, nil
+	return container{spec: spec, env: s.Environment}, nil
 }
 
 // journal holds what this `up` changed, so a failure can reverse it (D13).
@@ -96,14 +102,17 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	if err != nil {
 		return err
 	}
-	specs := map[string]runtime.ContainerSpec{}
+	specs := map[string]container{}
 	for _, st := range pl.Steps {
 		s, _ := p.Service(st.Service)
-		spec, err := o.containerSpec(p.Name, s, netName)
+		c, err := o.containerSpec(p.Name, s, netName)
 		if err != nil {
 			return err
 		}
-		specs[st.Service] = spec
+		if len(c.env) > 0 && o.Env == nil {
+			return errors.New("internal error: no writer for environment values")
+		}
+		specs[st.Service] = c
 	}
 
 	// Find conflicts before the first change.
@@ -126,8 +135,8 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	}
 	existing := map[string]*runtime.Container{}
 	for i, c := range containers {
-		for svc, spec := range specs {
-			if c.ID != spec.Name {
+		for svc, want := range specs {
+			if c.ID != want.spec.Name {
 				continue
 			}
 			if !ownsContainer(c, p.Name) || c.Labels[LabelService] != svc {
@@ -168,7 +177,7 @@ type outcome struct {
 // errSkipped marks a service that did not start because of an earlier failure. It is not a cause.
 var errSkipped = errors.New("skipped")
 
-func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[string]runtime.ContainerSpec,
+func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[string]container,
 	existing map[string]*runtime.Container, j *journal, opts UpOptions) error {
 	// After the first failure, no new work starts. Work in progress uses ctx, so it can complete.
 	failCtx, fail := context.WithCancel(ctx)
@@ -206,7 +215,7 @@ func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[str
 	return errors.Join(errs...)
 }
 
-func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, spec runtime.ContainerSpec,
+func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, want container,
 	c *runtime.Container, outcomes map[string]*outcome, sem chan struct{}, j *journal, opts UpOptions) error {
 	// A one-shot dependency is done when it completes; a service with service_started is done when it
 	// starts. Both close done. The outcome tells which.
@@ -231,6 +240,7 @@ func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, spec 
 		return errSkipped
 	}
 
+	spec := want.spec
 	if c != nil {
 		if c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash] {
 			switch {
@@ -261,7 +271,7 @@ func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, spec 
 		j.add(&j.replaced, spec.Name)
 		o.say("Container", spec.Name, "Removed (configuration changed)")
 	}
-	if _, err := o.RT.Create(ctx, spec); err != nil {
+	if err := o.create(ctx, spec, want.env); err != nil {
 		return err
 	}
 	j.add(&j.created, spec.Name)
@@ -274,6 +284,21 @@ func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, spec 
 	}
 	o.say("Container", spec.Name, "Started")
 	return nil
+}
+
+// create writes the environment to a file only for the time of the create. The runtime stores the
+// values (APPLE_CONTAINER.md §8).
+func (o *Orchestrator) create(ctx context.Context, spec runtime.ContainerSpec, env map[string]string) error {
+	if len(env) > 0 {
+		path, remove, err := o.Env.WriteEnvFile(envFileContent(env))
+		if err != nil {
+			return err
+		}
+		defer remove()
+		spec.EnvFile = path
+	}
+	_, err := o.RT.Create(ctx, spec)
+	return err
 }
 
 // runOneShot runs the container attached and waits for its exit code (D11).

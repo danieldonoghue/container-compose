@@ -249,6 +249,7 @@ func (e *env) upCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			o.Env = d
 			uo.Services = args
 			return o.Up(cmd.Context(), p, uo)
 		},
@@ -286,7 +287,8 @@ func (e *env) downCmd() *cobra.Command {
 // configCmd shows the model and all findings. It gives exit code 2 if a finding stops `up`, so it can
 // examine a file in a script.
 func (e *env) configCmd() *cobra.Command {
-	return &cobra.Command{
+	var showSecrets bool
+	cmd := &cobra.Command{
 		Use:   "config",
 		Short: "Show the normalised project and the unsupported settings",
 		Args:  cobra.NoArgs,
@@ -298,14 +300,20 @@ func (e *env) configCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			out := p.Redacted()
+			if showSecrets {
+				out = p
+			}
 			enc := json.NewEncoder(cmd.OutOrStdout())
 			enc.SetIndent("", "  ")
-			if err := enc.Encode(p); err != nil {
+			if err := enc.Encode(out); err != nil {
 				return err
 			}
 			return p.Err()
 		},
 	}
+	cmd.Flags().BoolVar(&showSecrets, "show-secrets", false, "Show the environment values (they are hidden by default)")
+	return cmd
 }
 
 func (e *env) psCmd() *cobra.Command {

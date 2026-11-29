@@ -96,6 +96,7 @@ func ProjectID(canonicalDir, project string) string {
 
 type Dir struct {
 	root *os.Root
+	path string
 }
 
 // Project opens projects/<id>/ and makes it if it does not exist.
@@ -116,7 +117,7 @@ func (r *Root) Project(canonicalDir, project string) (*Dir, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Dir{root: sub}, nil
+	return &Dir{root: sub, path: filepath.Join(r.path, "projects", ProjectID(canonicalDir, project))}, nil
 }
 
 func (d *Dir) Close() error { return d.root.Close() }
@@ -171,6 +172,21 @@ func (d *Dir) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	}
 	ok = true
 	return nil
+}
+
+// WriteEnvFile writes environment values for one `container create`, with mode 0600 and a random
+// name. A name from a hash of the content could help to guess a weak secret. The caller calls remove
+// after the create.
+func (d *Dir) WriteEnvFile(data []byte) (path string, remove func(), err error) {
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return "", nil, err
+	}
+	name := "env-" + hex.EncodeToString(rnd[:])
+	if err := d.WriteFile(name, data, 0o600); err != nil {
+		return "", nil, err
+	}
+	return filepath.Join(d.path, name), func() { d.root.Remove(name) }, nil
 }
 
 func (d *Dir) ReadFile(name string) ([]byte, error) {
