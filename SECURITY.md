@@ -165,7 +165,7 @@ are:
   to the plugin directory, each process of the user can put code there. A later `sudo container <name>`
   then runs this code as root.
 - In plugin mode (we find it from `argv[0]`), the plugin binary examines its own file and directory at
-  the start. If the group or others can write to them, it shows a warning.
+  the start. If root does not own them, or the group or others can write to them, it shows a warning.
 - To upgrade, install again. To uninstall, remove the `compose` directory. There are no scripts after
   installation.
 

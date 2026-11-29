@@ -32,9 +32,16 @@ func main() {
 	}
 }
 
-// A plugin file that others can write to lets them run code as each user of `container`, also with
-// sudo (SECURITY.md §6).
+// A plugin file that others can write to, or that a user other than root owns, lets that user run code
+// as each user of `container`, also with sudo (SECURITY.md §6).
 func warnPluginPermissions(argv0 string) {
+	for _, w := range pluginWarnings(argv0) {
+		fmt.Fprintln(os.Stderr, "Warning: "+w+" See SECURITY.md §6.")
+	}
+}
+
+func pluginWarnings(argv0 string) []string {
+	var out []string
 	bin := filepath.Clean(argv0)
 	for _, p := range []string{bin, filepath.Dir(bin), filepath.Dir(filepath.Dir(bin))} {
 		fi, err := os.Lstat(p)
@@ -42,8 +49,11 @@ func warnPluginPermissions(argv0 string) {
 			continue
 		}
 		if fi.Mode().Perm()&0o022 != 0 {
-			fmt.Fprintf(os.Stderr, "Warning: group or others can write to %s (mode %v). See SECURITY.md §6.\n",
-				strconv.Quote(p), fi.Mode().Perm())
+			out = append(out, fmt.Sprintf("group or others can write to %s (mode %v).", strconv.Quote(p), fi.Mode().Perm()))
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 {
+			out = append(out, fmt.Sprintf("root does not own %s (uid %d).", strconv.Quote(p), st.Uid))
 		}
 	}
+	return out
 }
