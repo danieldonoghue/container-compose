@@ -11,7 +11,7 @@ local development only. It does not replace Docker Compose.
 | Read | When |
 |---|---|
 | `APPLE_CONTAINER.md` | Before a change that calls the runtime. It tells what `container` can and cannot do, with sources and tests. The open questions are at the end |
-| `DESIGN.md` | Before you add a package, a dependency or a command. It gives decisions D1 to D16, the package layout, names, labels and name resolution |
+| `DESIGN.md` | Before you add a package, a dependency or a command. It gives decisions D1 to D22, the package layout, names, labels and name resolution |
 | `SECURITY.md` | Before you change input processing, files, processes, ports, mounts or installation. It gives the rules and the threats |
 | `ROADMAP.md` | To find the current milestone, the next work and the known limits |
 
@@ -77,7 +77,7 @@ local development only. It does not replace Docker Compose.
 |---|---|
 | Tested runtime | `container` 1.7.1, Apple commit `a15b460`, macOS 27.2.1, arm64 |
 | Go | 1.26.11 (`go.mod`; the `auto` toolchain setting downloads it if the installed Go is older), `CGO_ENABLED=0`, darwin/arm64 only |
-| Pinned dependencies | cobra v1.10.2. compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old at the time of selection). logrus v1.10.1 (only to catch compose-go warnings, D19). Other modules come from compose-go |
+| Pinned dependencies | cobra v1.10.2. compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old at the time of selection). logrus v1.10.1 (only to catch compose-go warnings, D19). go.yaml.in/yaml/v4 v4.0.0-rc.4 (to read `include` and `extends` first, D21). Other modules come from compose-go. Tools with `go run`: govulncheck v1.9.0, staticcheck v0.8.2 |
 | Module path | `github.com/danieldonoghue/container-compose`. The repository is private for now |
 | Plugin location | `/usr/local/libexec/container-plugins/compose/{config.toml,bin/compose}`. argv[0] is the absolute path of the binary |
 | `container` binary | `/usr/local/bin/container`, or an absolute path in `--container-bin`. Never a `$PATH` search |
@@ -87,15 +87,19 @@ local development only. It does not replace Docker Compose.
 
 ## Current status
 
-- **Complete:** Milestones 1 to 5, and 5.1 (more Compose settings: `process.go`, `resources.go`,
-  `files.go` in `internal/project`). compose-go loads the project (`internal/project`, the field tables in
+- **Complete:** Milestones 1 to 6. Milestone 6: a review by a second model with fixes (`references.go`
+  checks `include`, `extends` and `.env` paths; `--allow-outside-mounts`; identity checks for paths;
+  the `project-id` label), fuzz tests (`make fuzz`), `testdata/malicious`, CI in
+  `.github/workflows/ci.yml`, a reproducible build, [RELEASE.md](RELEASE.md), and `docs/` (SETTINGS.md
+  is generated with `make docs`; `make check` fails if it is not current). compose-go loads the project (`internal/project`, the field tables in
   `fields.go` and `build.go`). `internal/plan` makes the plan. The executor in `internal/orchestrate/up.go`
   handles `depends_on`, one-shot services, health checks (also from the image, `internal/imagehealth`),
   builds, networks, volumes, the env file (D15) and generated hosts files (`hosts.go`). `logs.go` has
   logs, exec, pull, build and attached up. All commands operate; `--debug` logs each runtime call.
 - **Later:** a DNS container for each project (ROADMAP.md).
-- **Next:** Milestone 6: full review against SECURITY.md, fuzz tests, the dangerous fixtures of §9,
-  `staticcheck` and `govulncheck` in CI, a reproducible release build, documentation.
+- **Next:** tag `v0.1.0` (RELEASE.md). Then the "Later" items in ROADMAP.md.
+- Before each commit: `make check`. Also `make lint` after Go changes. A new fuzz failure goes into
+  `testdata/fuzz` of its package. A new dangerous case goes into `testdata/malicious`.
 - Global options go before the command (`TraverseChildren`), so a command can reuse a short option,
   for example `logs -f`.
 - If `network create` does not complete, read the vmnet note in APPLE_CONTAINER.md §4 before you

@@ -95,14 +95,36 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
 - [x] External secrets from the macOS login keychain, for each project directory; `secret set` and
   `secret rm` (D20)
 
-## 🔜 Milestone 6: Security and release
+## ✅ Milestone 6: Security and release
 
-- Full review against SECURITY.md. Fuzz tests of the validators, the hosts file and the argv builder
-- All dangerous fixtures in the test suite
-- `govulncheck` and `staticcheck` in CI. Reproducible release build, `SHA256SUMS`, provenance
-- Documentation for installation, upgrade and removal
+- [x] Full review against SECURITY.md by a second model with a fresh context. All findings with a
+  code cause are fixed:
+  - `COMPOSE_FILE` in `.env`, `include`, `extends` and `.env` symlinks cannot name files outside the
+    project;
+  - host paths outside the project need `--allow-outside-mounts`;
+  - the sensitive-path check compares file identity (APFS firmlinks, letter case);
+  - a `project-id` label for ownership;
+  - the canonical project directory;
+  - secret files with mode 0600, and state files removed after `down -p` and after a crash;
+  - a warning when root does not own the plugin;
+  - limits for networks and volumes.
+- [x] Fuzz tests (`make fuzz`; `make check` runs their seeds): validators, argv builders, `Redact`,
+  runtime JSON, the image tar parser, hosts files, the log prefix, `Escape` and the loader. They found
+  two problems: a label key that starts with `-`, and `Redact` with a secret option name
+- [x] 42 dangerous fixtures in `testdata/malicious`, and generated cases: each fails before the first
+  runtime call
+- [x] CI: `make check`, `staticcheck` and `govulncheck` on Linux, the release build on macOS
+- [x] Reproducible release build (`GOTOOLCHAIN` from `go.mod`), `SHA256SUMS`, [RELEASE.md](RELEASE.md)
+- [x] Documentation: installation, upgrade and removal (README), [docs/SETTINGS.md](docs/SETTINGS.md)
+  (generated), [docs/DIFFERENCES.md](docs/DIFFERENCES.md),
+  [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
+- [x] `ps` shows stale hosts files. `down -p` without a file removes the hosts and secret files
 
 ## ⬜ Later
+
+- When the repository is public: Developer ID signature and notarization, provenance attestations, a
+  Homebrew tap.
+- Remove old secret files after a secret changes. Now they stay until `down`.
 
 - A DNS container for each project (CoreDNS with the `hosts` plugin and `reload`, or similar). The tool
   updates its hosts file through a mounted directory, so a restarted service does not make its
@@ -114,7 +136,8 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
 - We tested only on macOS 27.2.1 with `container` 1.7.1, on Apple silicon.
 - Name resolution: a container resolves only the services in its `depends_on` (also the dependencies of
   those). When a dependency gets a new address, `up` makes the dependent containers again. Between two
-  `up` runs, a dependent of a restarted service has a stale hosts file. `ps` does not show this yet.
+  `up` runs, a dependent of a restarted service has a stale hosts file. `ps` shows it as
+  `running (stale hosts)`.
 - The root of a runtime volume has `lost+found`. Programs that need an empty directory fail, for
   example PostgreSQL at its default data path. Use a subdirectory, for example
   `PGDATA=/var/lib/postgresql/data/pgdata` (APPLE_CONTAINER.md §5).
@@ -130,14 +153,19 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
   service on the Mac that listens on that address (or on all addresses), not one on 127.0.0.1 only.
 - A service that depends on a one-shot service waits until the one-shot service completes, also with
   the condition `service_started`.
-- `down` with only `-p` (no Compose file) removes the containers in reverse name sequence, and it keeps
-  the hosts files until the next `up`.
+- `down` with only `-p` (no Compose file) removes the containers in reverse name sequence.
 - Build secrets (`build.secrets`), `ssh`, `additional_contexts` and cache settings are not supported.
   Build argument values are visible in the process list during a build.
 - `logs` shows the stderr lines of a container after its stdout lines, without timestamps (a limit of
   the runtime).
 - The global options (`-f`, `-p`, `--profile` and others) go before the command, as in Docker Compose.
-- The size limit of 4 MiB does not apply to the files of `include` and `extends` (SECURITY.md §4a).
+- `include` and `extends` cannot use interpolation in their paths, and their files must be in the
+  project directory (SECURITY.md §4a).
+- A network or a volume from a version before Milestone 6 has no `project-id` label, because the
+  runtime cannot change labels. The tool accepts it. `down` (with `-v` for volumes) and `up` give it the label.
+- The tool checks the path of an `env_file` before compose-go reads it. A local process of the same user
+  could change the file between the two steps.
+- The release binary has no Developer ID signature. Build from source.
 - To register `container compose`, an administrator must do one step, because root owns the plugin
   directory of the runtime.
 - If the macOS daemon `InternetSharing` stops to answer, `container network create` does not complete,

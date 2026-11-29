@@ -8,14 +8,13 @@ container compose up -d      # as a plugin of the Apple CLI
 container-compose up -d      # standalone
 ```
 
-> **Status: early development (Milestones 1 to 5 are complete).** All commands operate: `up` (with
+> **Status: early development (Milestones 1 to 6 are complete).** All commands operate: `up` (with
 > or without `-d`, `--build`, `--dry-run`), `down`, `start`, `stop`, `restart`, `ps`, `logs`, `exec`,
 > `build`, `pull`, `config` and `version`. Services can use images or builds, environment and
 > `env_file`, ports (127.0.0.1 by default), volumes, bind mounts, networks, health checks (also from
 > the image), `depends_on`, secrets (also external ones in the macOS keychain) and configs, resource limits, `hostname`, `user` and more, and
 > name resolution through generated hosts files (with `host.docker.internal`). Each other Compose
-> setting gives a finding. Milestone 6 is the security review and the release. See
-> [ROADMAP.md](ROADMAP.md).
+> setting gives a finding ([docs/SETTINGS.md](docs/SETTINGS.md)). See [ROADMAP.md](ROADMAP.md).
 
 The tool reads the Compose file format with the reference parser (`compose-go`). It does **not** replace
 Docker Compose. The runtime is different: each container is a VM, and the runtime has no DNS for
