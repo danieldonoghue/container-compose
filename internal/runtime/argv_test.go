@@ -151,6 +151,7 @@ func TestArgvRejects(t *testing.T) {
 		"user label ours":    func(s *ContainerSpec) { s.UserLabels = map[string]string{"dev.container-compose.project": "x"} },
 		"user label space":   func(s *ContainerSpec) { s.UserLabels = map[string]string{"a b": "x"} },
 		"user label equals":  func(s *ContainerSpec) { s.UserLabels = map[string]string{"a": "b=c"} },
+		"user label option":  func(s *ContainerSpec) { s.UserLabels = map[string]string{"-x": "y"} },
 		"user option":        func(s *ContainerSpec) { s.User = "--privileged" },
 		"cap":                func(s *ContainerSpec) { s.CapAdd = []string{"a b"} },
 		"ulimit":             func(s *ContainerSpec) { s.Ulimits = []Ulimit{{Name: "nofile", Soft: 5, Hard: 1}} },

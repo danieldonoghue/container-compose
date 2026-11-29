@@ -55,8 +55,8 @@ func normaliseProcess(s types.ServiceConfig, find func(Severity, string, string)
 		switch {
 		case strings.HasPrefix(strings.ToLower(k), ourLabels):
 			return p, Errorf("label %s: the prefix %s is for the tool only", strconv.Quote(k), ourLabels)
-		case k == "" || len(k) > 128 || strings.ContainsAny(k, "= ") || !printableASCII(k):
-			return p, Errorf("label key %s: 1 to 128 printable characters, without '=' or space", strconv.Quote(k))
+		case k == "" || len(k) > 128 || strings.ContainsAny(k, "= ") || strings.HasPrefix(k, "-") || !printableASCII(k):
+			return p, Errorf("label key %s: 1 to 128 printable characters, without '=' or space, not starting with '-'", strconv.Quote(k))
 		case strings.ContainsRune(v, '=') || len(v) > 1024 || !printableText(v):
 			// The runtime splits a label at '=' (APPLE_CONTAINER.md §3).
 			find(Failure, "labels", fmt.Sprintf("the value of %s: the runtime does not accept '=', control characters or more than 1024 characters", strconv.Quote(k)))

@@ -982,6 +982,7 @@ func TestProcessRejects(t *testing.T) {
 		"our label up":  "labels: {Dev.Container-Compose.Project: other}",
 		"label equals":  "labels: {a: 'b=c'}",
 		"label newline": `labels: {a: "b\nc"}`,
+		"label option":  "labels: {'-x': y}",
 		"user option":   "user: '--privileged'",
 		"user space":    "user: 'a b'",
 		"cap":           "cap_add: ['net admin']",

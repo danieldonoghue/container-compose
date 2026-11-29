@@ -447,7 +447,8 @@ func userLabelArgs(labels map[string]string) ([]string, error) {
 	var args []string
 	for _, k := range keys {
 		v := labels[k]
-		if k == "" || len(k) > 128 || strings.HasPrefix(strings.ToLower(k), "dev.container-compose.") ||
+		// The value follows --label as a separate word, so a leading '-' would make it an option.
+		if k == "" || len(k) > 128 || k[0] == '-' || strings.HasPrefix(strings.ToLower(k), "dev.container-compose.") ||
 			strings.ContainsFunc(k, func(r rune) bool { return r <= ' ' || r == '=' || r > '~' }) {
 			return nil, fmt.Errorf("invalid label key %s", strconv.Quote(k))
 		}
