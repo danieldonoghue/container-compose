@@ -64,3 +64,7 @@ make check         # gofmt, go vet, unit tests (you do not need the runtime)
 make integration   # tests with the container system (it must operate)
 make vuln          # scan for known vulnerabilities (govulncheck; it needs the network)
 ```
+
+## License
+
+MIT. Refer to [LICENSE](LICENSE).
