@@ -25,7 +25,9 @@ func main() {
 	root := cli.NewRoot(os.Args[0], os.Stdout, os.Stderr)
 	root.SetArgs(os.Args[1:])
 	if err := root.ExecuteContext(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %s\n", cli.Escape(err.Error()))
+		if !cli.IsCommandExit(err) {
+			fmt.Fprintf(os.Stderr, "Error: %s\n", cli.Escape(err.Error()))
+		}
 		os.Exit(cli.ExitCode(err))
 	}
 }

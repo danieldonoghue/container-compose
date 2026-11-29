@@ -81,6 +81,8 @@ func TestArgvGolden(t *testing.T) {
 	checkGolden(t, "list-running", ListArgs(false))
 	checkGolden(t, "inspect", must(InspectArgs("p-s-1")))
 	checkGolden(t, "start", must(StartArgs("p-s-1")))
+	checkGolden(t, "exec-interactive", must(ExecInteractiveArgs("p-s-1", ExecSpec{Argv: []string{"psql", "-U", "postgres"},
+		Interactive: true, TTY: true, User: "postgres", WorkDir: "/tmp", EnvFile: "/s/env-1", EnvNames: []string{"PGPASSWORD"}})))
 	checkGolden(t, "logs-follow", must(LogsArgs("p-s-1", LogOptions{Follow: true, Tail: 20})))
 	checkGolden(t, "logs", must(LogsArgs("p-s-1", LogOptions{})))
 	checkGolden(t, "start-attached", must(StartAttachedArgs("p-s-1")))
@@ -162,6 +164,21 @@ func TestExecArgsRejects(t *testing.T) {
 	}
 	if _, err := ExecArgs("-x", []string{"true"}); err == nil {
 		t.Error("accepted an ID that starts with '-'")
+	}
+}
+
+func TestExecInteractiveRejects(t *testing.T) {
+	for name, s := range map[string]ExecSpec{
+		"user option": {Argv: []string{"sh"}, User: "--privileged"},
+		"user space":  {Argv: []string{"sh"}, User: "a b"},
+		"workdir":     {Argv: []string{"sh"}, WorkDir: "tmp"},
+		"env name":    {Argv: []string{"sh"}, EnvNames: []string{"A=B"}},
+		"env file":    {Argv: []string{"sh"}, EnvFile: "rel"},
+		"command":     {Argv: []string{"-x"}},
+	} {
+		if args, err := ExecInteractiveArgs("p-s-1", s); err == nil {
+			t.Errorf("%s: accepted %q", name, args)
+		}
 	}
 }
 

@@ -66,6 +66,17 @@ type ContainerSpec struct {
 	Ports    []Port
 }
 
+// ExecSpec is for an interactive exec of the user. Values for EnvFile come from an env file (rule 6).
+type ExecSpec struct {
+	Argv        []string
+	Interactive bool // attach stdin
+	TTY         bool
+	User        string
+	WorkDir     string
+	EnvFile     string
+	EnvNames    []string // -e KEY: the value comes from the environment of the tool
+}
+
 type LogOptions struct {
 	Follow bool
 	Tail   int // the last Tail lines; 0 or less means all
@@ -116,6 +127,8 @@ type Runtime interface {
 	// Logs writes the output of the container to out. The runtime gives stderr after stdout, not in
 	// time sequence (APPLE_CONTAINER.md §2). With Follow, it returns when ctx ends.
 	Logs(ctx context.Context, id string, opts LogOptions, out io.Writer) error
+	// ExecInteractive runs a command of the user with the streams of the tool and gives its exit code.
+	ExecInteractive(ctx context.Context, id string, spec ExecSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 	// Exec runs a command in a running container and gives its exit code. The output goes to out. A
 	// command that cannot start gives exit code 1 (APPLE_CONTAINER.md §2).
 	Exec(ctx context.Context, id string, argv []string, out io.Writer) (exitCode int, err error)

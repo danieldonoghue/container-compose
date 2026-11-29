@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/netip"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -142,6 +143,47 @@ func LogsArgs(id string, opts LogOptions) ([]string, error) {
 		args = append(args, "-n", strconv.Itoa(opts.Tail))
 	}
 	return append(args, id), nil
+}
+
+var reUser = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31})?$`)
+
+func ExecInteractiveArgs(id string, s ExecSpec) ([]string, error) {
+	base, err := ExecArgs(id, s.Argv)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"exec"}
+	if s.Interactive {
+		args = append(args, "--interactive")
+	}
+	if s.TTY {
+		args = append(args, "--tty")
+	}
+	if s.User != "" {
+		if !reUser.MatchString(s.User) {
+			return nil, fmt.Errorf("invalid user %s: must be name|uid[:group|gid]", strconv.Quote(s.User))
+		}
+		args = append(args, "--user="+s.User)
+	}
+	if s.WorkDir != "" {
+		if err := validate.ContainerPath(s.WorkDir); err != nil {
+			return nil, err
+		}
+		args = append(args, "--workdir="+s.WorkDir)
+	}
+	if s.EnvFile != "" {
+		if !filepath.IsAbs(s.EnvFile) || filepath.Clean(s.EnvFile) != s.EnvFile || strings.ContainsFunc(s.EnvFile, unicode.IsControl) {
+			return nil, fmt.Errorf("invalid env file path %s", strconv.Quote(s.EnvFile))
+		}
+		args = append(args, "--env-file="+s.EnvFile)
+	}
+	for _, n := range s.EnvNames {
+		if err := validate.EnvName(n); err != nil {
+			return nil, err
+		}
+		args = append(args, "--env="+n)
+	}
+	return append(args, base[1:]...), nil
 }
 
 func StopArgs(id string, timeout time.Duration) ([]string, error) {

@@ -70,14 +70,28 @@ type usageError struct{ err error }
 func (e usageError) Error() string { return e.err.Error() }
 func (e usageError) Unwrap() error { return e.err }
 
+// exitCodeError carries the exit code of a command in a container (exec).
+type exitCodeError struct{ code int }
+
+func (e exitCodeError) Error() string { return fmt.Sprintf("the command exited with code %d", e.code) }
+
+// IsCommandExit is true for the exit code of a command in a container. main then prints no error.
+func IsCommandExit(err error) bool {
+	var ec exitCodeError
+	return errors.As(err, &ec)
+}
+
 // ExitCode: 0 for success, 2 for a usage or validation error, 1 for all other errors (DESIGN.md §10).
 func ExitCode(err error) int {
 	var ue usageError
 	var ve *validate.Error
 	var pe *project.Error
+	var ec exitCodeError
 	switch {
 	case err == nil:
 		return 0
+	case errors.As(err, &ec):
+		return ec.code
 	case errors.Is(err, ErrNotImplemented), errors.As(err, &ue), errors.As(err, &ve), errors.As(err, &pe):
 		return 2
 	}
@@ -124,12 +138,11 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
 	e := &env{opts: opts, deps: deps}
-	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd())
+	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd())
 	for _, c := range []struct{ use, short string }{
 		{"start [SERVICE...]", "Start existing containers"},
 		{"stop [SERVICE...]", "Stop running containers"},
 		{"restart [SERVICE...]", "Restart containers"},
-		{"exec SERVICE COMMAND [ARG...]", "Run a command in a running service container"},
 		{"build [SERVICE...]", "Build service images"},
 		{"pull [SERVICE...]", "Pull service images"},
 	} {
@@ -312,6 +325,103 @@ func (e *env) downCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&do.Volumes, "volumes", "v", false, "Also remove the named volumes of the project (never external volumes)")
 	return cmd
+}
+
+func (e *env) execCmd() *cobra.Command {
+	var noTTY bool
+	var envs []string
+	spec := runtime.ExecSpec{}
+	cmd := &cobra.Command{
+		Use:   "exec [OPTIONS] SERVICE COMMAND [ARG...]",
+		Short: "Run a command in the running container of a service",
+		Args:  cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := e.check(); err != nil {
+				return err
+			}
+			opts := orchestrate.ExecOptions{Env: map[string]string{}, Stdin: cmd.InOrStdin(),
+				Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}
+			opts.ExecSpec = spec
+			opts.Argv = args[1:]
+			opts.Interactive = true
+			opts.TTY = !noTTY && isTerminal(cmd.OutOrStdout()) && isTerminalReader(cmd.InOrStdin())
+			for _, kv := range envs {
+				k, v, hasValue := strings.Cut(kv, "=")
+				if err := validate.EnvName(k); err != nil {
+					return err
+				}
+				if hasValue {
+					if err := validate.EnvValue(k, v); err != nil {
+						return err
+					}
+					opts.Env[k] = v
+				} else {
+					opts.EnvNames = append(opts.EnvNames, k)
+				}
+			}
+			pr, name, err := e.projectAndName(cmd.Context())
+			if err != nil {
+				return err
+			}
+			o, err := e.orchestrator(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			if len(opts.Env) > 0 {
+				dir := ""
+				if pr != nil {
+					dir = pr.Dir
+				}
+				sr, err := state.Open(e.deps.StateDir)
+				if err != nil {
+					return err
+				}
+				defer sr.Close()
+				d, err := sr.Project(dir, name)
+				if err != nil {
+					return err
+				}
+				defer d.Close()
+				o.Env = d
+			}
+			code, err := o.Exec(cmd.Context(), name, args[0], opts)
+			if err != nil {
+				return err
+			}
+			if code != 0 {
+				return exitCodeError{code}
+			}
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.SetInterspersed(false) // options after SERVICE belong to the command
+	f.BoolVarP(&noTTY, "no-tty", "T", false, "Do not allocate a TTY")
+	f.StringVarP(&spec.User, "user", "u", "", "Run the command as this user (name|uid[:group|gid])")
+	f.StringVarP(&spec.WorkDir, "workdir", "w", "", "Working directory in the container")
+	f.StringArrayVarP(&envs, "env", "e", nil, "Set an environment variable (KEY=VALUE, or KEY to take your value)")
+	return cmd
+}
+
+func isTerminalReader(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// projectAndName gives the project if a Compose file loads, and the name in each case.
+func (e *env) projectAndName(ctx context.Context) (*project.Project, string, error) {
+	name, err := e.projectName(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if p, err := project.Load(ctx, e.projectOptions()); err == nil && p.Name == name {
+		return p, name, nil
+	}
+	return nil, name, nil
 }
 
 func (e *env) logsCmd() *cobra.Command {

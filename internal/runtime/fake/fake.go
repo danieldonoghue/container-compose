@@ -305,6 +305,17 @@ func (f *Runtime) Exec(ctx context.Context, id string, argv []string, out io.Wri
 	return r.code, ctx.Err()
 }
 
+// ExecInteractive runs like Exec. It copies stdin to stdout when the command is "cat".
+func (f *Runtime) ExecInteractive(ctx context.Context, id string, spec runtime.ExecSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if _, err := runtime.ExecInteractiveArgs(id, spec); err != nil {
+		return -1, err
+	}
+	if spec.Interactive && len(spec.Argv) == 1 && spec.Argv[0] == "cat" && stdin != nil {
+		io.Copy(stdout, stdin)
+	}
+	return f.Exec(ctx, id, spec.Argv, stdout)
+}
+
 // SetLogs sets the log output of a container.
 func (f *Runtime) SetLogs(id, output string) {
 	f.mu.Lock()

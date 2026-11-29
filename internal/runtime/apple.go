@@ -198,6 +198,30 @@ func (a *Apple) Exec(ctx context.Context, id string, argv []string, out io.Write
 	return a.runStreaming(ctx, args, out, "exec")
 }
 
+// ExecInteractive gives the streams of the tool to the client. With a TTY, the terminal sends Ctrl-C to
+// the client directly, so a cancel of ctx does not kill it: the user stops the command.
+func (a *Apple) ExecInteractive(ctx context.Context, id string, spec ExecSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	args, err := ExecInteractiveArgs(id, spec)
+	if err != nil {
+		return -1, err
+	}
+	cmd := exec.Command(a.bin, args...)
+	cmd.Env = os.Environ()
+	if spec.Interactive {
+		cmd.Stdin = stdin
+	}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err = cmd.Run()
+	if err == nil {
+		return 0, nil
+	}
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() >= 0 {
+		return ee.ExitCode(), nil
+	}
+	return -1, &RunError{Verb: "exec", ExitCode: -1, Err: err}
+}
+
 // Logs has no call time limit, because -f runs until the user stops it.
 func (a *Apple) Logs(ctx context.Context, id string, opts LogOptions, out io.Writer) error {
 	args, err := LogsArgs(id, opts)

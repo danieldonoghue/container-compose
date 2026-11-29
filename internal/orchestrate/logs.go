@@ -142,3 +142,43 @@ func (w *prefixWriter) Flush() error {
 	w.buf = nil
 	return err
 }
+
+// ExecOptions is the exec of the user. Env values go into an env file (rule 6).
+type ExecOptions struct {
+	runtime.ExecSpec
+	Env    map[string]string // -e KEY=VALUE
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+// Exec runs a command in the running container of a service and gives its exit code.
+func (o *Orchestrator) Exec(ctx context.Context, proj, service string, opts ExecOptions) (int, error) {
+	cs, err := o.RT.ListContainers(ctx, true)
+	if err != nil {
+		return -1, err
+	}
+	for _, c := range cs {
+		if !ownsContainer(c, proj) || c.Labels[LabelService] != service {
+			continue
+		}
+		if c.State != runtime.StateRunning {
+			return -1, fmt.Errorf("service %s: container %s does not run", strconv.Quote(service), c.ID)
+		}
+		spec := opts.ExecSpec
+		if len(opts.Env) > 0 {
+			if o.Env == nil {
+				return -1, errors.New("internal error: no writer for environment values")
+			}
+			path, remove, err := o.Env.WriteEnvFile(envFileContent(opts.Env))
+			if err != nil {
+				return -1, err
+			}
+			// exec reads the file at its start; the file must stay until then.
+			defer remove()
+			spec.EnvFile = path
+		}
+		return o.RT.ExecInteractive(ctx, c.ID, spec, opts.Stdin, opts.Stdout, opts.Stderr)
+	}
+	return -1, fmt.Errorf("service %s of project %s has no container", strconv.Quote(service), strconv.Quote(proj))
+}

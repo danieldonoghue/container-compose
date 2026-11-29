@@ -291,3 +291,41 @@ func TestGlobalOptionsBeforeCommand(t *testing.T) {
 		t.Errorf("logs -f: %v", err)
 	}
 }
+
+func TestExec(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("name: ex\nservices: {db: {image: alpine}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fake.New()
+	deps := testDeps(t, rt, dir, nil)
+	if _, _, err := run(t, deps, "up", "-d"); err != nil {
+		t.Fatal(err)
+	}
+	// Options after the service belong to the command.
+	rt.SetExecResults("ex-db-1", 3)
+	_, _, err := run(t, deps, "exec", "-T", "db", "psql", "-U", "x")
+	if ExitCode(err) != 3 || !IsCommandExit(err) {
+		t.Errorf("exit code %d (%v), want 3", ExitCode(err), err)
+	}
+	// stdin goes to the command.
+	var out bytes.Buffer
+	root := newRoot("container-compose", &out, &bytes.Buffer{}, deps)
+	root.SetIn(strings.NewReader("from-stdin"))
+	root.SetArgs([]string{"exec", "-T", "-e", "A=secret", "-e", "B", "db", "cat"})
+	if err := root.ExecuteContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "from-stdin") {
+		t.Errorf("stdin did not reach the command: %q", out.String())
+	}
+	entries, _ := filepath.Glob(filepath.Join(deps.StateDir, "projects", "*", "env-*"))
+	if len(entries) != 0 {
+		t.Errorf("env files stay: %v", entries)
+	}
+	for _, args := range [][]string{{"exec", "db"}, {"exec", "nothere", "sh"}, {"exec", "-e", "A B=1", "db", "sh"}} {
+		if _, _, err := run(t, deps, args...); err == nil {
+			t.Errorf("%q: accepted", args)
+		}
+	}
+}
