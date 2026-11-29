@@ -1,0 +1,6 @@
+"image"
+"save"
+"--platform"
+"linux/arm64"
+"--output=/Users/x/state/projects/0123/image-abc"
+"postgres:17"

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -164,4 +165,29 @@ func ParseVolumes(data []byte) ([]Volume, error) {
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+var reDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ParseImageDigest reads the digest from `image inspect`. The digest becomes part of a file name, so
+// it must have the exact form.
+func ParseImageDigest(data []byte) (string, error) {
+	var raw []struct {
+		Configuration struct {
+			Descriptor struct {
+				Digest string `json:"digest"`
+			} `json:"descriptor"`
+		} `json:"configuration"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return "", fmt.Errorf("parse image JSON: %w", err)
+	}
+	if len(raw) != 1 {
+		return "", fmt.Errorf("image inspect gave %d images, want 1", len(raw))
+	}
+	d := raw[0].Configuration.Descriptor.Digest
+	if !reDigest.MatchString(d) {
+		return "", fmt.Errorf("invalid image digest %s", strconv.Quote(d))
+	}
+	return d, nil
 }

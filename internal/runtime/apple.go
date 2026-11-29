@@ -237,6 +237,36 @@ func (a *Apple) DeleteNetwork(ctx context.Context, name string) error {
 	return a.simple(ctx, NetworkDeleteArgs, name)
 }
 
+func (a *Apple) ImageDigest(ctx context.Context, ref string) (string, error) {
+	args, err := ImageInspectArgs(ref)
+	if err != nil {
+		return "", err
+	}
+	out, err := a.run(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	return ParseImageDigest(out)
+}
+
+func (a *Apple) ImagePull(ctx context.Context, ref string) error {
+	args, err := ImagePullArgs(ref)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, args)
+	return err
+}
+
+func (a *Apple) ImageSave(ctx context.Context, ref, path string) error {
+	args, err := ImageSaveArgs(ref, path)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, args)
+	return err
+}
+
 func (a *Apple) ListVolumes(ctx context.Context) ([]Volume, error) {
 	out, err := a.run(ctx, VolumeListArgs())
 	if err != nil {

@@ -125,3 +125,15 @@ func TestParseVolumes(t *testing.T) {
 		t.Errorf("got %+v", vs)
 	}
 }
+
+func TestParseImageDigest(t *testing.T) {
+	d, err := ParseImageDigest([]byte(`[{"configuration":{"descriptor":{"digest":"sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"}}}]`))
+	if err != nil || d != "sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc" {
+		t.Errorf("got %q, %v", d, err)
+	}
+	for _, bad := range []string{`[]`, `[{"configuration":{"descriptor":{"digest":"sha256:../x"}}}]`, `[{},{}]`} {
+		if _, err := ParseImageDigest([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

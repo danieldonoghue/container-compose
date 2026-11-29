@@ -185,6 +185,33 @@ func mountArgs(m Mount) ([]string, error) {
 	return []string{"--volume", v}, nil
 }
 
+// Platform is the only platform of the tool (D1).
+const Platform = "linux/arm64"
+
+func ImageInspectArgs(ref string) ([]string, error) {
+	if err := validate.ImageRef(ref); err != nil {
+		return nil, err
+	}
+	return []string{"image", "inspect", ref}, nil
+}
+
+func ImagePullArgs(ref string) ([]string, error) {
+	if err := validate.ImageRef(ref); err != nil {
+		return nil, err
+	}
+	return []string{"image", "pull", "--progress", "none", "--platform", Platform, ref}, nil
+}
+
+func ImageSaveArgs(ref, path string) ([]string, error) {
+	if err := validate.ImageRef(ref); err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsFunc(path, unicode.IsControl) {
+		return nil, fmt.Errorf("invalid output path %s", strconv.Quote(path))
+	}
+	return []string{"image", "save", "--platform", Platform, "--output=" + path, ref}, nil
+}
+
 func VolumeListArgs() []string { return []string{"volume", "list", "--format", "json"} }
 
 func VolumeCreateArgs(s VolumeSpec) ([]string, error) {

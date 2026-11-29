@@ -1,0 +1,7 @@
+"image"
+"pull"
+"--progress"
+"none"
+"--platform"
+"linux/arm64"
+"postgres:17"

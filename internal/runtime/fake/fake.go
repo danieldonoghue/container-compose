@@ -27,6 +27,7 @@ type Runtime struct {
 	calls      []string
 	failures   map[string]error
 	exits      map[string]attachedResult
+	images     map[string]fakeImage
 	execs      map[string][]attachedResult
 	now        time.Time
 }
@@ -52,6 +53,7 @@ func New() *Runtime {
 		nextIP:   2,
 		failures: map[string]error{},
 		exits:    map[string]attachedResult{},
+		images:   map[string]fakeImage{},
 		execs:    map[string][]attachedResult{},
 		now:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
@@ -382,6 +384,63 @@ func (f *Runtime) DeleteNetwork(ctx context.Context, name string) error {
 	}
 	delete(f.networks, name)
 	return nil
+}
+
+type fakeImage struct {
+	digest string
+	tar    []byte
+	remote bool // true: ImagePull must run first
+}
+
+// SetImage makes an image with this digest and saved tar. With remote, the image is in a registry only.
+func (f *Runtime) SetImage(ref, digest string, tar []byte, remote bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.images[ref] = fakeImage{digest: digest, tar: tar, remote: remote}
+}
+
+func (f *Runtime) ImageDigest(ctx context.Context, ref string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("image inspect", ref); err != nil {
+		return "", err
+	}
+	img, ok := f.images[ref]
+	if !ok || img.remote {
+		return "", notFound("image", ref)
+	}
+	return img.digest, nil
+}
+
+func (f *Runtime) ImagePull(ctx context.Context, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("image pull", ref); err != nil {
+		return err
+	}
+	img, ok := f.images[ref]
+	if !ok {
+		return notFound("image", ref)
+	}
+	img.remote = false
+	f.images[ref] = img
+	return nil
+}
+
+func (f *Runtime) ImageSave(ctx context.Context, ref, path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("image save", ref); err != nil {
+		return err
+	}
+	if _, err := runtime.ImageSaveArgs(ref, path); err != nil {
+		return err
+	}
+	img, ok := f.images[ref]
+	if !ok || img.remote {
+		return notFound("image", ref)
+	}
+	return os.WriteFile(path, img.tar, 0o600)
 }
 
 func (f *Runtime) ListVolumes(ctx context.Context) ([]runtime.Volume, error) {
