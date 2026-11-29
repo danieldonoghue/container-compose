@@ -39,11 +39,27 @@ func TestCommandsRegistered(t *testing.T) {
 	}
 }
 
-func TestNotImplemented(t *testing.T) {
-	root := NewRoot("container-compose", &bytes.Buffer{}, &bytes.Buffer{})
-	root.SetArgs([]string{"--debug", "-p", "x", "ps"})
-	if err := root.Execute(); !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("got %v, want ErrNotImplemented", err)
+// The debug log shows argv with secret values hidden.
+func TestDebugLog(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "container")
+	// A stand-in for the container CLI is not possible here (only internal/runtime starts processes),
+	// so this test uses the adapter with a binary that does not exist: the call fails, and the log
+	// still has the argv.
+	var errOut bytes.Buffer
+	deps := Deps{
+		NewRuntime: func(string) (runtime.Runtime, error) { return runtime.NewApple(bin) },
+		Getenv:     func(string) string { return "" },
+		Environ:    func() []string { return nil },
+		StateDir:   filepath.Join(t.TempDir(), "state"),
+	}
+	root := newRoot("container-compose", &bytes.Buffer{}, &errOut, deps)
+	root.SetArgs([]string{"--debug", "-p", "dbg", "exec", "-T", "-e", "TOKEN=hunter2", "svc", "true"})
+	_ = root.ExecuteContext(context.Background())
+	if !strings.Contains(errOut.String(), "level=DEBUG") || !strings.Contains(errOut.String(), "list") {
+		t.Errorf("no debug line: %q", errOut.String())
+	}
+	if strings.Contains(errOut.String(), "hunter2") {
+		t.Errorf("the debug log shows a secret: %q", errOut.String())
 	}
 }
 
@@ -127,13 +143,12 @@ func TestUpPsDown(t *testing.T) {
 func TestExitCodes(t *testing.T) {
 	deps := testDeps(t, fake.New(), t.TempDir(), nil)
 	for _, args := range [][]string{
-		{"up"},                       // not implemented without -d
-		{"up", "-d"},                 // no Compose file
-		{"-p", "Bad/Name", "ps"},     // validation
-		{"ps", "--format", "yaml"},   // usage
-		{"ps", "--nothere"},          // unknown flag
-		{"--debug", "-p", "a", "ps"}, // not implemented
-		{"config"},                   // no Compose file
+		{"up"},                     // not implemented without -d
+		{"up", "-d"},               // no Compose file
+		{"-p", "Bad/Name", "ps"},   // validation
+		{"ps", "--format", "yaml"}, // usage
+		{"ps", "--nothere"},        // unknown flag
+		{"config"},                 // no Compose file
 	} {
 		_, _, err := run(t, deps, args...)
 		if code := ExitCode(err); code != 2 {

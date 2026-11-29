@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -28,8 +29,6 @@ import (
 	"github.com/danieldonoghue/container-compose/internal/validate"
 	"github.com/danieldonoghue/container-compose/internal/version"
 )
-
-var ErrNotImplemented = errors.New("not implemented yet (see ROADMAP.md)")
 
 // The runtime starts <plugins>/compose/bin/compose with argv[0] set to that absolute path.
 const PluginName = "compose"
@@ -101,7 +100,7 @@ func ExitCode(err error) int {
 		return 0
 	case errors.As(err, &ec):
 		return ec.code
-	case errors.Is(err, ErrNotImplemented), errors.As(err, &ue), errors.As(err, &ve), errors.As(err, &pe):
+	case errors.As(err, &ue), errors.As(err, &ve), errors.As(err, &pe):
 		return 2
 	}
 	return 1
@@ -143,7 +142,7 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringArrayVar(&opts.Profiles, "profile", nil, "Profile to enable (repeatable)")
 	pf.BoolVar(&opts.Strict, "strict", false, "Treat each unsupported setting as an error")
 	pf.BoolVar(&opts.AllowSensitive, "allow-sensitive-mounts", false, "Permit bind mounts of sensitive host paths, such as ~/.ssh or your home directory")
-	pf.BoolVar(&opts.Debug, "debug", false, "Print debug output (secrets are redacted)")
+	pf.BoolVar(&opts.Debug, "debug", false, "Show each call of the container CLI on stderr (secret values are hidden)")
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
 	e := &env{opts: opts, deps: deps}
@@ -157,11 +156,13 @@ type env struct {
 	deps Deps
 }
 
-func (e *env) check() error {
-	if e.opts.Debug {
-		return fmt.Errorf("--debug: %w", ErrNotImplemented)
+// logger is the debug log on stderr (D5), or nil without --debug. The text handler quotes values,
+// so they cannot hold terminal escapes (SECURITY.md T13).
+func (e *env) logger(w io.Writer) *slog.Logger {
+	if !e.opts.Debug {
+		return nil
 	}
-	return nil
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
 func (e *env) projectOptions() project.Options {
@@ -183,6 +184,9 @@ func (e *env) load(ctx context.Context, w io.Writer) (*project.Project, error) {
 	p, err := project.Load(ctx, e.projectOptions())
 	if err != nil {
 		return nil, err
+	}
+	if l := e.logger(w); l != nil {
+		l.Debug("project", "name", p.Name, "directory", p.Dir, "files", p.ComposeFiles, "services", len(p.Services))
 	}
 	if err := p.Err(); err != nil {
 		return nil, err
@@ -215,6 +219,11 @@ func (e *env) orchestrator(progress io.Writer) (*orchestrate.Orchestrator, error
 	if err != nil {
 		return nil, usageError{err}
 	}
+	if l := e.logger(progress); l != nil {
+		if a, ok := rt.(interface{ SetLogger(*slog.Logger) }); ok {
+			a.SetLogger(l)
+		}
+	}
 	return &orchestrate.Orchestrator{RT: rt, Progress: progress, Version: version.Version}, nil
 }
 
@@ -225,9 +234,6 @@ func (e *env) upCmd() *cobra.Command {
 		Use:   "up [SERVICE...]",
 		Short: "Create and start the services",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := e.check(); err != nil {
-				return err
-			}
 			if uo.Parallel < 1 {
 				return usageError{fmt.Errorf("--parallel must be 1 or more")}
 			}
@@ -321,9 +327,6 @@ func (e *env) downCmd() *cobra.Command {
 		Short: "Stop and remove the containers and networks of the project (volumes with -v)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := e.check(); err != nil {
-				return err
-			}
 			name, err := e.projectName(cmd.Context())
 			if err != nil {
 				return err
@@ -364,9 +367,6 @@ func (e *env) execCmd() *cobra.Command {
 		Short: "Run a command in the running container of a service",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := e.check(); err != nil {
-				return err
-			}
 			opts := orchestrate.ExecOptions{Env: map[string]string{}, Stdin: cmd.InOrStdin(),
 				Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}
 			opts.ExecSpec = spec
@@ -479,9 +479,6 @@ func (e *env) stopCmd() *cobra.Command {
 }
 
 func (e *env) stop(cmd *cobra.Command, args []string, timeout time.Duration) error {
-	if err := e.check(); err != nil {
-		return err
-	}
 	if timeout < 0 || timeout > time.Hour {
 		return usageError{fmt.Errorf("--timeout must be from 0 to 1h")}
 	}
@@ -513,9 +510,6 @@ func (e *env) startCmd() *cobra.Command {
 // start uses the up executor in OnlyExisting mode: dependencies, health checks and stale hosts files
 // work the same as in up.
 func (e *env) start(cmd *cobra.Command, args []string) error {
-	if err := e.check(); err != nil {
-		return err
-	}
 	p, err := e.load(cmd.Context(), cmd.ErrOrStderr())
 	if err != nil {
 		return err
@@ -550,9 +544,6 @@ func (e *env) buildCmd() *cobra.Command {
 		Use:   "build [SERVICE...]",
 		Short: "Build the images of the services that have a build section",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := e.check(); err != nil {
-				return err
-			}
 			p, err := e.load(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
@@ -574,9 +565,6 @@ func (e *env) pullCmd() *cobra.Command {
 		Use:   "pull [SERVICE...]",
 		Short: "Pull the images of the services",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := e.check(); err != nil {
-				return err
-			}
 			p, err := e.load(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
@@ -597,9 +585,6 @@ func (e *env) logsCmd() *cobra.Command {
 		Use:   "logs [SERVICE...]",
 		Short: "Show the output of the containers of the project",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := e.check(); err != nil {
-				return err
-			}
 			if lo.Tail < 0 {
 				return usageError{fmt.Errorf("-n must be 0 or more")}
 			}
@@ -642,9 +627,6 @@ func (e *env) configCmd() *cobra.Command {
 		Short: "Show the normalised project and the unsupported settings",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := e.check(); err != nil {
-				return err
-			}
 			p, err := project.Load(cmd.Context(), e.projectOptions())
 			if err != nil {
 				return err
@@ -672,9 +654,6 @@ func (e *env) psCmd() *cobra.Command {
 		Use:   "ps [SERVICE...]",
 		Short: "List the containers of the project",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := e.check(); err != nil {
-				return err
-			}
 			if format != "table" && format != "json" {
 				return usageError{fmt.Errorf("--format must be table or json, not %s", strconv.Quote(format))}
 			}

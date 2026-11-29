@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,21 @@ const (
 
 type Apple struct {
 	bin string
+	log *slog.Logger // nil: no debug log
+}
+
+// SetLogger turns on the debug log of each call (--debug). The log has argv with secrets hidden.
+func (a *Apple) SetLogger(l *slog.Logger) { a.log = l }
+
+func (a *Apple) trace(args []string, start time.Time, code int, err error) {
+	if a.log == nil {
+		return
+	}
+	attrs := []any{"argv", Redact(args), "duration", time.Since(start).Round(time.Millisecond), "exit", code}
+	if err != nil {
+		attrs = append(attrs, "error", err.Error())
+	}
+	a.log.Debug("container", attrs...)
 }
 
 var _ Runtime = (*Apple)(nil)
@@ -80,7 +96,9 @@ func (a *Apple) run(ctx context.Context, args []string) ([]byte, error) {
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = waitDelay
 
+	start := time.Now()
 	err := cmd.Run()
+	defer func() { a.trace(args, start, cmd.ProcessState.ExitCode(), err) }()
 	if err == nil && stdout.overflow {
 		err = fmt.Errorf("output is larger than %d bytes", maxStdout)
 	}
@@ -174,7 +192,9 @@ func (a *Apple) runStreaming(ctx context.Context, args []string, out io.Writer, 
 	cmd.Stderr = w
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = waitDelay
+	start := time.Now()
 	err := cmd.Run()
+	a.trace(args, start, cmd.ProcessState.ExitCode(), err)
 	if err == nil {
 		return 0, nil
 	}
@@ -212,7 +232,9 @@ func (a *Apple) ExecInteractive(ctx context.Context, id string, spec ExecSpec, s
 	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	start := time.Now()
 	err = cmd.Run()
+	a.trace(args, start, cmd.ProcessState.ExitCode(), err)
 	if err == nil {
 		return 0, nil
 	}
