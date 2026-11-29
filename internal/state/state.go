@@ -1,0 +1,188 @@
+// Package state holds the state directory of the user and writes files in it safely (SECURITY.md §3).
+// All file operations below the root go through os.Root.
+package state
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"syscall"
+)
+
+const dirName = "container-compose"
+
+func DefaultDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, dirName), nil
+}
+
+type Root struct {
+	root *os.Root
+	path string
+}
+
+// Open makes the state root if it does not exist, then examines it. It must be a directory that the
+// current user owns, not a symlink, and the group and others must not have write permission.
+func Open(dir string) (*Root, error) {
+	if dir == "" {
+		d, err := DefaultDir()
+		if err != nil {
+			return nil, err
+		}
+		dir = d
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("state directory %s must be an absolute path", strconv.Quote(dir))
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	before, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDir(dir, before); err != nil {
+		return nil, err
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	// The directory can change between Lstat and OpenRoot. Examine the directory that we opened.
+	after, err := r.Stat(".")
+	if err != nil || !os.SameFile(before, after) {
+		r.Close()
+		return nil, fmt.Errorf("state directory %s changed while it was opened", strconv.Quote(dir))
+	}
+	return &Root{root: r, path: dir}, nil
+}
+
+func checkDir(name string, fi fs.FileInfo) error {
+	q := strconv.Quote(name)
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("state directory %s is a symlink", q)
+	case !fi.IsDir():
+		return fmt.Errorf("state directory %s is not a directory", q)
+	case fi.Mode().Perm()&0o022 != 0:
+		return fmt.Errorf("state directory %s: group or others can write to it (mode %v)", q, fi.Mode().Perm())
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("state directory %s: the current user does not own it", q)
+	}
+	return nil
+}
+
+func (r *Root) Path() string { return r.path }
+
+func (r *Root) Close() error { return r.root.Close() }
+
+// ProjectID gives the directory name of a project. No string from a Compose file becomes a path.
+func ProjectID(canonicalDir, project string) string {
+	sum := sha256.Sum256([]byte("v1\x00" + canonicalDir + "\x00" + project))
+	return hex.EncodeToString(sum[:])[:32]
+}
+
+type Dir struct {
+	root *os.Root
+}
+
+// Project opens projects/<id>/ and makes it if it does not exist.
+func (r *Root) Project(canonicalDir, project string) (*Dir, error) {
+	for _, p := range []string{"projects", filepath.Join("projects", ProjectID(canonicalDir, project))} {
+		if err := r.root.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+		fi, err := r.root.Lstat(p)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkDir(filepath.Join(r.path, p), fi); err != nil {
+			return nil, err
+		}
+	}
+	sub, err := r.root.OpenRoot(filepath.Join("projects", ProjectID(canonicalDir, project)))
+	if err != nil {
+		return nil, err
+	}
+	return &Dir{root: sub}, nil
+}
+
+func (d *Dir) Close() error { return d.root.Close() }
+
+// Our file names: lowercase letters, digits and '-', for example "hosts-<sha256>".
+var reFileName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,127}$`)
+
+func checkName(name string) error {
+	if !reFileName.MatchString(name) {
+		return fmt.Errorf("invalid state file name %s", strconv.Quote(name))
+	}
+	return nil
+}
+
+// WriteFile writes a new temporary file with O_EXCL|O_NOFOLLOW, syncs it, and renames it over name.
+// If name is a symlink, the rename replaces the link and not its target.
+func (d *Dir) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	tmp := ".tmp-" + hex.EncodeToString(rnd[:])
+	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			d.root.Remove(tmp)
+		}
+	}()
+	// Chmod after the create, because the umask changes the mode of OpenFile.
+	if err := f.Chmod(perm); err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := d.root.Rename(tmp, name); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+func (d *Dir) ReadFile(name string) ([]byte, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	return d.root.ReadFile(name)
+}
+
+func (d *Dir) Remove(name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	return d.root.Remove(name)
+}

@@ -34,9 +34,11 @@ func TestOnlyRuntimeImportsOsExec(t *testing.T) {
 		}
 		for _, imp := range f.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
-			// cmd/ can use syscall for signal names only.
-			inCmd := strings.HasPrefix(rel, "cmd"+string(filepath.Separator))
-			if path == "os/exec" || (path == "syscall" && !inCmd) {
+			// cmd/ uses syscall for signal names. internal/state uses it for Stat_t and O_NOFOLLOW
+			// (SECURITY.md §5). A review must examine each new use.
+			syscallOK := strings.HasPrefix(rel, "cmd"+string(filepath.Separator)) ||
+				rel == filepath.Join("internal", "state", "state.go")
+			if path == "os/exec" || (path == "syscall" && !syscallOK) {
 				t.Errorf("%s imports %s; only internal/runtime may start processes", rel, path)
 			}
 		}

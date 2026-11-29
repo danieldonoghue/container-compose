@@ -93,7 +93,11 @@ An error message gives the file, the service and the field. It shows the rejecte
 
 ## 5. Process execution
 
-- Only `internal/runtime` uses `exec.CommandContext`. A test makes sure of this.
+- Only `internal/runtime` uses `exec.CommandContext`. A test makes sure of this. The test also
+  forbids the `syscall` package, because it can start processes. There are two exceptions. `cmd/` uses
+  `syscall` for signal names. `internal/state/state.go` uses it for `Stat_t` (the owner check of the
+  state root) and for `O_NOFOLLOW`. The standard library has no other access to these values. A review
+  must examine each new use of `syscall` in these files.
 - We make `cmd.Env` explicitly. It contains the environment of the caller and the service variables for
   `-e KEY`. It contains nothing more.
 - `cmd.Cancel` sends SIGTERM. After 10 s, `cmd.WaitDelay` kills the process. Ctrl-C cancels the root

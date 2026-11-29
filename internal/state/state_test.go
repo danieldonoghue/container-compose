@@ -1,0 +1,187 @@
+package state
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func newRoot(t *testing.T) (*Root, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "state")
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	return r, dir
+}
+
+func TestOpenMakesPrivateDir(t *testing.T) {
+	_, dir := newRoot(t)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v, want 0700", fi.Mode().Perm())
+	}
+}
+
+func TestOpenRejectsSymlink(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "state")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(link); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("got %v, want a symlink error", err)
+	}
+}
+
+func TestOpenRejectsWritableByOthers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); err == nil {
+		t.Error("accepted a directory that the group can write to")
+	}
+}
+
+func TestOpenRejectsFileAndRelativePath(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(f); err == nil {
+		t.Error("accepted a file")
+	}
+	if _, err := Open("relative/state"); err == nil {
+		t.Error("accepted a relative path")
+	}
+}
+
+func TestProjectID(t *testing.T) {
+	a := ProjectID("/src/app", "app")
+	if len(a) != 32 || a != ProjectID("/src/app", "app") {
+		t.Errorf("unstable or wrong length: %q", a)
+	}
+	if ProjectID("/src/app", "other") == a || ProjectID("/src/ap", "papp") == a {
+		t.Error("different inputs gave the same ID")
+	}
+}
+
+func TestWriteFileAndModes(t *testing.T) {
+	r, dir := newRoot(t)
+	d, err := r.Project("/src/app", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.WriteFile("hosts-abc", []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.WriteFile("hosts-abc", []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "projects", ProjectID("/src/app", "app"), "hosts-abc")
+	b, err := os.ReadFile(p)
+	if err != nil || string(b) != "new\n" {
+		t.Fatalf("got %q, %v", b, err)
+	}
+	fi, _ := os.Stat(p)
+	if fi.Mode().Perm() != 0o644 {
+		t.Errorf("mode %v, want 0644", fi.Mode().Perm())
+	}
+	entries, _ := os.ReadDir(filepath.Dir(p))
+	if len(entries) != 1 {
+		t.Errorf("temporary files stay: %v", entries)
+	}
+}
+
+func TestWriteFileRejectsTraversalNames(t *testing.T) {
+	r, _ := newRoot(t)
+	d, err := r.Project("/src/app", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, name := range []string{"", "..", "../x", "../../.ssh/authorized_keys", "/etc/hosts", "a/b", "A", ".hidden", "x\n", "x\x00"} {
+		if err := d.WriteFile(name, []byte("x"), 0o600); err == nil {
+			t.Errorf("WriteFile(%q) accepted", name)
+		}
+		if err := d.Remove(name); err == nil {
+			t.Errorf("Remove(%q) accepted", name)
+		}
+	}
+}
+
+// A symlink in the project directory must not send a write to its target.
+func TestWriteFileReplacesSymlinkNotTarget(t *testing.T) {
+	r, dir := newRoot(t)
+	d, err := r.Project("/src/app", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	victim := filepath.Join(t.TempDir(), "zshrc")
+	if err := os.WriteFile(victim, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "projects", ProjectID("/src/app", "app"), "hosts-abc")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.WriteFile("hosts-abc", []byte("evil"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "original" {
+		t.Errorf("the target of the symlink changed: %q", b)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink != 0 {
+		t.Error("the symlink is still there")
+	}
+}
+
+func TestProjectRejectsSymlinkedProjectsDir(t *testing.T) {
+	r, dir := newRoot(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Project("/src/app", "app"); err == nil {
+		t.Error("accepted a projects directory that is a symlink")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("wrote outside the state root: %v", entries)
+	}
+}
+
+// os.Root must refuse a symlink that points out of the root, also for reads.
+func TestReadFileDoesNotEscape(t *testing.T) {
+	r, dir := newRoot(t)
+	d, err := r.Project("/src/app", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(dir, "projects", ProjectID("/src/app", "app"), "hosts-x")); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := d.ReadFile("hosts-x"); err == nil {
+		t.Errorf("read through a symlink out of the root: %q", b)
+	}
+}
