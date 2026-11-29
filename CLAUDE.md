@@ -34,6 +34,17 @@ only; not a Docker Compose replacement.
 9. **Public `container` CLI only.** No XPC, no private APIs, no reading the runtime's state files.
 10. **Don't claim Docker Compose compatibility** in docs, help text or messages.
 
+## Writing and commits
+
+- **Write all explanations and documentation in ASD-STE100 Simplified Technical English.** This includes
+  docs, help text, error messages, commit messages and replies. Use short sentences, the active voice,
+  one instruction for each sentence, and one word for one meaning.
+- **Code comments:** two or three lines at most. Write a comment only if it tells something that the
+  code does not show clearly (the reason, a runtime fact, a security constraint). Do not repeat the code.
+- **Small commits.** Each commit contains one discrete change. Do not put unrelated changes in one commit.
+- **Do not push without explicit consent.** Get consent for each push. Consent for one push does not
+  apply to the next push or to the rest of the session.
+
 ## How to work
 
 - `make check` (gofmt, vet, unit tests) before every commit; it must pass. Unit tests never need the
@@ -41,7 +52,6 @@ only; not a Docker Compose replacement.
 - `make integration` after changes to `internal/runtime` or the orchestrator (needs `container system start`).
 - Work milestone by milestone (ROADMAP.md). At the end of a milestone: all tests pass, review against
   SECURITY.md, update ROADMAP.md (status, known limitations) and README status, commit.
-- Commit logical steps on the current branch. **Never push**; there is no remote yet.
 - Answer runtime questions by experiment, not assumption. Record the result in APPLE_CONTAINER.md (mark
   it [run]) and remove it from the open questions.
 - Experiments: name everything `ccprobe-*` and delete it afterwards (`container delete --force`, then
