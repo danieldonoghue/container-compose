@@ -32,16 +32,16 @@ rule in this document weaker, write the reason here.
 | T2 | **Symlink attacks** on generated files. For example, a symlink to `~/.zshrc` replaces the state directory or a file in it | We make the state directory with mode `0700` and examine it: the user owns it, it is not a symlink, and the group and others cannot write to it. Writes go through `os.Root` (it does not follow links out of the root). New files use `O_CREAT\|O_EXCL\|O_NOFOLLOW`. Then an atomic rename in the root replaces the file |
 | T3 | **Line injection into hosts files**, for example `extra_hosts: ["evil\n1.2.3.4 github.com"]` or dangerous names | We validate hostnames and IP addresses separately (§4). We reject control characters and whitespace. The renderer accepts only validated types, so a raw string cannot get to it |
 | T4 | **Injection of arguments or options into `container`**. For example, a service name or an image `--mount=…`, or a value that starts with `-` | We never use a shell. We make argv as a slice from typed specs. Validation makes sure that identifiers cannot start with `-`. Positional arguments that the user can set (image, command) go after the options. We parse and normalise image references |
-| T5 | **Shell injection** | We use `exec.CommandContext` with argv only. We never use `sh -c` on the host. The only shell is the shell that Compose defines *in* a container (`CMD-SHELL` health checks, `command:` strings). It runs in the VM of the container, and it is the documented Compose behavior |
+| T5 | **Shell injection** | We start processes with argv only (§5). We never use `sh -c` on the host. The only shell is the shell that Compose defines *in* a container (`CMD-SHELL` health checks, `command:` strings). It runs in the VM of the container, and it is the documented Compose behavior |
 | T6 | **Secrets in logs, errors, `ps` output or debug output** | Environment values go to the runtime in an env file with mode 0600 and a random name. The tool deletes it after `create` (D15). They are not in argv and not in the environment of the `container` process. The runtime stores them, and `container inspect` shows them to the same user (APPLE_CONTAINER.md §8). Thus our output never shows the raw JSON of `list` or `inspect`. `config` hides `environment` values and build argument values, unless you use `--show-secrets`. It shows all other settings as they are. Interpolation can put a shell variable into such a setting, for example `command`. The `config-hash` label is a sha256 that includes the values. The debug log replaces secret values with `***`. **Exception: build arguments.** `container build` takes a value only as `--build-arg KEY=VALUE` in argv; `--build-arg KEY` does not read the environment (APPLE_CONTAINER.md §6). Thus build argument values are in the process list while a build runs. This is weaker than rule 6. The reason: Docker also stores build argument values in the image history, so they were never a place for secrets. A build argument with a secret-like name gives a warning that says so. Build secrets (`--secret`) are a later item |
 | T7 | **Network exposure that the user did not intend** | A port without a host IP binds to `127.0.0.1` (D9). To bind to `0.0.0.0` or a LAN address, the Compose file must give the host IP. Then `up` shows a warning with the service and the port |
 | T8 | **Mounts of sensitive host paths** (`/`, `~`, `~/.ssh`, `/var/run`) from a Compose file that is not trusted | We resolve bind sources (`filepath.EvalSymlinks`) and mount the resolved path. `config` shows it. The same rules apply to a build context and a Dockerfile. We refuse these sources, unless you use `--allow-sensitive-mounts`: `/`, the home directory and each directory above it, paths below `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/.config/gh`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.password-store`, `~/Library/Keychains` and the state directory of the tool, and paths below `/var/run`. We refuse each other source outside the project directory, unless you use `--allow-outside-mounts`. The comparison uses the file identity of the path and of each directory above it, not only the string: an APFS firmlink (`/System/Volumes/Data/...`) or other letter case names the same directory with a different string. A source that does not exist gives an error: the tool never makes a host directory for a file that it does not trust |
-| T9 | **Deletion of the wrong resources** | A resource is ours only if the name **and** the project label agree. The `project-id` label must also agree: it is a hash of the canonical project directory and the name. Thus a cloned file with the name of another project (`name: myapp`) cannot replace, mount or delete the resources of that project. Two exceptions: `-p NAME` without a Compose file (the user names the project), and a resource from a version before the label. `up` recreates such a container with the label. **Limit:** a network or a volume from an earlier version keeps no ID, because the runtime cannot change labels. Without `-v`, `down` never deletes volumes. It never deletes `external` volumes or networks. It shows the resources that it deleted |
+| T9 | **Deletion of the wrong resources** | A resource is ours only if the name **and** the project label agree. The `project-id` label must also agree: it is a hash of the canonical project directory and the name. Thus a cloned file with the name of another project (`name: myapp`) cannot replace, mount or delete the resources of that project. Two exceptions: `-p NAME` without a Compose file (the user names the project), and a resource from a version before the label. `up` makes such a container again, with the label. **Limit:** the runtime cannot change labels. Thus a network or a volume from an earlier version gets the label only when the tool makes it again, for example after `down` (with `-v` for volumes) and `up`. Without `-v`, `down` never deletes volumes. It never deletes `external` volumes or networks. It shows the resources that it deleted |
 | T10 | **A different binary through `$PATH`** | The path of the `container` binary is fixed, or it is an explicit absolute path (D16). We do not use `exec.LookPath` |
 | T11 | **A dangerous plugin directory** | See §6 |
 | T12 | **Denial of service** from a dangerous file (very large files, deep YAML, millions of services, cycles) | Size limit of 4 MiB for each Compose file and `.env` file. Limit of 256 services, networks and volumes, and of 256 files from `include` and `extends`. Cycle detection. Each short runtime call has a deadline of 5 minutes. Calls that stream (`logs -f`, attached `up`, `exec`, `build`) and the keychain prompt have no deadline: they run until they end or until the user stops them with Ctrl-C |
 | T13 | **Terminal escape injection** (names or log lines with ANSI sequences) | We validate names. Our messages escape characters that cannot be printed in values from the file or the runtime. We do not change the log output of containers (Docker does the same), because it is the output of the user's own program |
-| T14 | **Supply chain** | Few dependencies, pinned in `go.sum`. `govulncheck` in CI. Reproducible builds (`-trimpath`, fixed `-ldflags`, `CGO_ENABLED=0`). Checksums and build provenance for releases. No self-update. No download and execution of scripts |
+| T14 | **Supply chain** | Few dependencies, pinned in `go.sum`. `govulncheck` in CI. Reproducible builds (`-trimpath`, fixed `-ldflags`, `CGO_ENABLED=0`). `SHA256SUMS` for each release. Build provenance (attestations) comes when the repository is public. No self-update. No download and execution of scripts |
 
 ## 3. Rules for files
 
@@ -80,7 +80,7 @@ Validation occurs after interpolation and before the plan. All rules are allow-l
 | Volume name (final) | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$` |
 | Hostname (`extra_hosts`, aliases) | RFC 1123. Each label: `^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`. Total: 253 characters or less |
 | IP address | `net/netip.ParseAddr`, no zone. We write the parsed value to the output, not the input string |
-| Environment variable name | `^[A-Za-z_][A-Za-z0-9_]*$`. Values: all bytes except NUL |
+| Environment variable name | `^[A-Za-z_][A-Za-z0-9_]*$`. Values: all bytes except NUL, CR and LF (the env file has one line for each variable, D15) |
 | Label key and value (our labels) | Key: the rule for network labels. Value: printable characters, no `=`, 1024 characters or less |
 | Port | 1 to 65535. Protocol `tcp` or `udp`. Host IP through `netip`. Ranges must have the same length |
 | Image reference | Letters, digits and `._-/:@` only. It must not start with `-`. 255 characters or less. The runtime parses the full grammar of distribution references; this check only makes the value safe in argv |
@@ -100,7 +100,7 @@ stay:
 - **`env_file` and `label_file`** can name a file outside the project directory, for example
   `../../.aws/credentials`, or a symlink in a cloned repository that points out. The tool tells
   compose-go not to read these files. It refuses each path that is not in the project directory after
-  symlinks are resolved. In Milestone 4 the tool reads the files itself, after this check.
+  symlinks are resolved. The tool reads the files itself, after this check.
 - **`secrets` and `configs` with `file:`** get the same rule: the file must be in the project directory
   after symlinks. Values from `environment:` or `content:` go to files in the project state directory.
   Their names are an HMAC of the value with a random key of the project (`hmac-key`, mode 0600), so a
@@ -125,8 +125,8 @@ stay:
   Otherwise a cloned repository could choose the Compose file, and thus the directory, of another
   project (D20). A file from `--env-file` or a variable from the shell is the choice of the user.
 - **Interpolation can use each variable of the calling shell,** for example `${AWS_SECRET_ACCESS_KEY}`
-  in a `command`. Docker Compose has the same behavior, because the format needs it. Milestone 4 adds
-  a warning for variable names that look like secrets.
+  in a `command`. Docker Compose has the same behavior, because the format needs it. A variable name
+  that looks like a secret gives a warning.
 - **The size limit of 4 MiB applies to each Compose file and `.env` file,** also to the files of
   `include` and `extends`.
 - **Its messages can contain parts of the file.** We escape them (T13). Its warnings go through a
@@ -136,16 +136,19 @@ stay:
 
 ## 5. Process execution
 
-- Only `internal/runtime` uses `exec.CommandContext`. A test makes sure of this. The test also
-  forbids the `syscall` package, because it can start processes. There are two exceptions. `cmd/` uses
-  `syscall` for signal names. `internal/state/state.go` uses it for `Stat_t` (the owner check of the
+- Only `internal/runtime` starts processes (`os/exec`). A test makes sure of this. Each call uses
+  `exec.CommandContext`, with two exceptions: interactive `exec` and the keychain calls of
+  `secret set` and `secret rm` use `exec.Command`. The terminal sends Ctrl-C to the child, and the
+  user stops it. A cancel must not kill it. The test also forbids the `syscall` package, because it
+  can start processes. There are two exceptions. `cmd/` uses `syscall` for signal names and for
+  `Stat_t` (the owner check of the plugin files). `internal/state/state.go` uses it for `Stat_t` (the owner check of the
   state root) and for `O_NOFOLLOW`. The standard library has no other access to these values. A review
   must examine each new use of `syscall` in these files.
-- We make `cmd.Env` explicitly. It contains the environment of the caller and the service variables for
-  `-e KEY`. It contains nothing more.
+- We make `cmd.Env` explicitly. It is the environment of the caller (`os.Environ()`) and nothing more.
+  The values of services and of `exec -e` go into an env file (D15).
 - `cmd.Cancel` sends SIGTERM. After 10 s, `cmd.WaitDelay` kills the process. Ctrl-C cancels the root
   context. Then all child processes stop and the rollback starts.
-- stdin is attached only for `exec -i` and for attached `up`. In all other cases, stdin is `/dev/null`.
+- stdin is attached only for `exec` and for `secret set`. In all other cases, stdin is `/dev/null`.
 - We keep the stderr of `container` (maximum 64 KiB) for error messages. It cannot contain environment
   values, because they are not in argv or in the environment of the process (rule 6). The exception is
   a build argument (T6). We escape stderr before it goes to the terminal (T13).
@@ -159,15 +162,15 @@ are:
 - **Normal use never needs `sudo`.** The standalone binary `container-compose` goes into `~/.local/bin`
   or into a directory that the user selects.
 - Registration as `container compose` is a **separate, explicit step that occurs one time**. It needs an
-  administrator. `make install-plugin` does it, or the user does the commands in the README. It installs
+  administrator. `make install-plugin` does it. It installs
   the binary and the manifest with `install -o root -g wheel`. **Root owns them. The modes are 0755 and
   0644.**
 - We do **not** recommend that the user gets write permission on the plugin directory. Users sometimes
   start `container` with `sudo` (for example `sudo container system dns create`). If the user can write
   to the plugin directory, each process of the user can put code there. A later `sudo container <name>`
   then runs this code as root.
-- In plugin mode (we find it from `argv[0]`), the plugin binary examines its own file and directory at
-  the start. If root does not own them, or the group or others can write to them, it shows a warning.
+- In plugin mode (we find it from `argv[0]`), the plugin binary examines its own file, its directory and
+  the directory above it at the start. If root does not own them, or the group or others can write to them, it shows a warning.
 - To upgrade, install again. To uninstall, remove the `compose` directory. There are no scripts after
   installation.
 
@@ -177,9 +180,10 @@ are:
 - CI runs `go vet`, `staticcheck`, `govulncheck`, the unit tests and the fuzz seed tests.
 - Releases use
   `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=true -ldflags='-s -w -X …version=…'`.
-  Each release has `SHA256SUMS` next to the binaries. If CI publishes the release, it also has a GitHub
-  artifact attestation (SLSA provenance). The release notes tell how to build the binary again and
-  compare it.
+  Each release has `SHA256SUMS` next to the binary. CI makes a draft release. The maintainer compares
+  the checksum with a local build before publication (RELEASE.md). RELEASE.md tells each user how to
+  build the binary again and compare it. GitHub artifact attestations come when the repository is
+  public.
 - The binary never connects to the network itself. Only `container` does, for images. The binary never
   updates itself, and it never downloads scripts.
 
@@ -199,7 +203,8 @@ the tool rejects it before a runtime call. (The fake runtime records zero calls.
 - shell metacharacters (`;`, `|`, `` ` ``, `$()`) in names and image references;
 - `extra_hosts` with newlines or incorrect IP addresses;
 - environment names with `=` or spaces;
-- dangerous values (newlines, NUL, values that look like `--flag`), which must go through safely as values;
+- environment values with a newline or NUL, which the tool refuses;
+- values that look like `--flag` or shell syntax, which must go through safely as values;
 - a state directory that is a symlink, and symlinks in it;
 - bind mounts of sensitive paths and of paths outside the project, also through a symlink;
 - `env_file`, secret files, `include`, `extends` and `COMPOSE_FILE` in `.env` that name a file outside
