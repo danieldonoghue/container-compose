@@ -362,6 +362,21 @@ comes from the environment of the process that calls `container`)**, `--env-file
 
 ---
 
+### `-e KEY` without a value [run]
+
+Test: `CCPROBE_SECRET='s3cr3t value=with=equals'` in the environment of the calling shell, then
+`container run -e CCPROBE_SECRET` and `container create -e CCPROBE_SECRET` with `alpine:3.20`.
+
+- The container gets the value from the environment of the process that calls `container`, also a
+  value with spaces and `=`. The value does not appear in argv.
+- `create` stores the value. A later `start` gives the same value, also after the variable is removed
+  from the calling environment.
+- If the variable is not set in the calling environment, it is not set in the container (it is not
+  empty).
+- **`container inspect` and `list --format json` show the value in clear text**
+  (`configuration.initProcess.environment`). Each process of the same user can read it. Thus `-e KEY`
+  keeps secrets out of argv and out of `ps` output, but not out of the state of the runtime.
+
 ## 9. Comparison with the functions that Docker Compose uses
 
 | Docker function | Apple Container 1.7.1 | Effect on container-compose |
@@ -386,8 +401,6 @@ comes from the environment of the process that calls `container`)**, `--env-file
 
 We will do a test for each question in the milestone that needs the answer:
 
-1. Does `-e KEY` (without a value) take the value from the environment of the calling process for `run`
-   and `create`? If yes, secret values do not appear in argv. (Milestone 4)
 2. With `[dns] domain` set: do `<id>.<domain>` and fully qualified aliases resolve between containers on a
    custom network? Does `--dns-search <project>.<domain>` make bare service names resolve? (Milestone 4)
 4. Can a container connect to a service on the host through the gateway IP address of its network?
