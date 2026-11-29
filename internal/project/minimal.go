@@ -54,7 +54,7 @@ type Error struct{ msg string }
 
 func (e *Error) Error() string { return e.msg }
 
-func errorf(format string, a ...any) error { return &Error{msg: fmt.Sprintf(format, a...)} }
+func Errorf(format string, a ...any) error { return &Error{msg: fmt.Sprintf(format, a...)} }
 
 func (p *Project) Service(name string) (Service, bool) {
 	for _, s := range p.Services {
@@ -84,7 +84,7 @@ func Load(opts Options) (*Project, error) {
 	}
 	for _, v := range []string{"COMPOSE_FILE", "COMPOSE_PROFILES"} {
 		if opts.Getenv(v) != "" {
-			return nil, errorf("%s is not supported yet (Milestone 3)", v)
+			return nil, Errorf("%s is not supported yet (Milestone 3)", v)
 		}
 	}
 	file, err := findFile(opts)
@@ -126,7 +126,7 @@ func Load(opts Options) (*Project, error) {
 	default:
 		p.Name = NormaliseName(filepath.Base(canonical))
 		if err := validate.ProjectName(p.Name); err != nil {
-			return nil, errorf("cannot make a project name from directory %s; use -p", strconv.Quote(filepath.Base(canonical)))
+			return nil, Errorf("cannot make a project name from directory %s; use -p", strconv.Quote(filepath.Base(canonical)))
 		}
 	}
 	return p, nil
@@ -142,7 +142,7 @@ func findFile(opts Options) (string, error) {
 		}
 		return f, nil
 	default:
-		return "", errorf("more than one -f is not supported yet (Milestone 3)")
+		return "", Errorf("more than one -f is not supported yet (Milestone 3)")
 	}
 	dir := opts.WorkDir
 	if opts.ProjectDirectory != "" {
@@ -157,7 +157,7 @@ func findFile(opts Options) (string, error) {
 			return f, nil
 		}
 	}
-	return "", errorf("no Compose file found in %s (tried %s)", strconv.Quote(dir), strings.Join(DefaultFiles, ", "))
+	return "", Errorf("no Compose file found in %s (tried %s)", strconv.Quote(dir), strings.Join(DefaultFiles, ", "))
 }
 
 func readLimited(file string) ([]byte, error) {
@@ -171,14 +171,14 @@ func readLimited(file string) ([]byte, error) {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, errorf("%s is not a regular file", strconv.Quote(file))
+		return nil, Errorf("%s is not a regular file", strconv.Quote(file))
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > MaxFileSize {
-		return nil, errorf("%s is larger than %d bytes", strconv.Quote(file), MaxFileSize)
+		return nil, Errorf("%s is larger than %d bytes", strconv.Quote(file), MaxFileSize)
 	}
 	return data, nil
 }
@@ -188,13 +188,13 @@ func parse(data []byte, file string) (*Project, string, error) {
 	var top map[string]yaml.Node
 	if err := dec.Decode(&top); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil, "", errorf("%s: the file is empty", file)
+			return nil, "", Errorf("%s: the file is empty", file)
 		}
-		return nil, "", errorf("%s: %s", file, quoteMsg(err.Error()))
+		return nil, "", Errorf("%s: %s", file, quoteMsg(err.Error()))
 	}
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, "", errorf("%s: more than one YAML document", file)
+		return nil, "", Errorf("%s: more than one YAML document", file)
 	}
 
 	p := &Project{}
@@ -204,7 +204,7 @@ func parse(data []byte, file string) (*Project, string, error) {
 		switch {
 		case key == "name":
 			if err := scalar(&node, &fileName); err != nil {
-				return nil, "", errorf("%s: name: %v", file, err)
+				return nil, "", Errorf("%s: name: %v", file, err)
 			}
 		case key == "version":
 			// Obsolete in the Compose specification. It has no effect (ignored-harmless).
@@ -215,11 +215,11 @@ func parse(data []byte, file string) (*Project, string, error) {
 		case strings.HasPrefix(key, "x-") && key != "x-container-compose":
 			// Extension fields have no meaning for Compose tools (ignored-harmless).
 		default:
-			return nil, "", errorf("%s: top-level key %s is not supported yet (Milestone 3)", file, strconv.Quote(key))
+			return nil, "", Errorf("%s: top-level key %s is not supported yet (Milestone 3)", file, strconv.Quote(key))
 		}
 	}
 	if len(p.Services) == 0 {
-		return nil, "", errorf("%s: no services", file)
+		return nil, "", Errorf("%s: no services", file)
 	}
 	return p, fileName, nil
 }
@@ -227,14 +227,14 @@ func parse(data []byte, file string) (*Project, string, error) {
 func parseServices(p *Project, node *yaml.Node, file string) error {
 	var services map[string]map[string]yaml.Node
 	if err := node.Decode(&services); err != nil {
-		return errorf("%s: services: %s", file, quoteMsg(err.Error()))
+		return Errorf("%s: services: %s", file, quoteMsg(err.Error()))
 	}
 	if len(services) > MaxServices {
-		return errorf("%s: more than %d services", file, MaxServices)
+		return Errorf("%s: more than %d services", file, MaxServices)
 	}
 	for _, name := range sortedKeys(services) {
 		if err := validate.ServiceName(name); err != nil {
-			return errorf("%s: %v", file, err)
+			return Errorf("%s: %v", file, err)
 		}
 		s := Service{Name: name}
 		fields := services[name]
@@ -244,34 +244,34 @@ func parseServices(p *Project, node *yaml.Node, file string) error {
 			switch key {
 			case "image":
 				if err := scalar(n, &s.Image); err != nil {
-					return errorf("%s: %v", where, err)
+					return Errorf("%s: %v", where, err)
 				}
 				if err := noInterpolation(s.Image); err != nil {
-					return errorf("%s: %v", where, err)
+					return Errorf("%s: %v", where, err)
 				}
 				if err := validate.ImageRef(s.Image); err != nil {
-					return errorf("%s: %v", where, err)
+					return Errorf("%s: %v", where, err)
 				}
 			case "command":
 				if n.Kind != yaml.SequenceNode {
-					return errorf("%s: write the command as a list; the string form is not supported yet (Milestone 3)", where)
+					return Errorf("%s: write the command as a list; the string form is not supported yet (Milestone 3)", where)
 				}
 				for _, item := range n.Content {
 					var arg string
 					if err := scalar(item, &arg); err != nil {
-						return errorf("%s: %v", where, err)
+						return Errorf("%s: %v", where, err)
 					}
 					if err := noInterpolation(arg); err != nil {
-						return errorf("%s: %v", where, err)
+						return Errorf("%s: %v", where, err)
 					}
 					s.Command = append(s.Command, arg)
 				}
 			default:
-				return errorf("%s: this setting is not supported yet (Milestone 3)", where)
+				return Errorf("%s: this setting is not supported yet (Milestone 3)", where)
 			}
 		}
 		if s.Image == "" {
-			return errorf("%s: service %s: image is necessary (build is not supported yet)", file, strconv.Quote(name))
+			return Errorf("%s: service %s: image is necessary (build is not supported yet)", file, strconv.Quote(name))
 		}
 		p.Services = append(p.Services, s)
 	}

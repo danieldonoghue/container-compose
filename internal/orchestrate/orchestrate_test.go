@@ -1,0 +1,286 @@
+package orchestrate
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"container-compose/internal/project"
+	"container-compose/internal/runtime"
+	"container-compose/internal/runtime/fake"
+)
+
+func testProject() *project.Project {
+	return &project.Project{Name: "web", Dir: "/src/web", Services: []project.Service{
+		{Name: "app", Image: "alpine:3.20", Command: []string{"sleep", "infinity"}},
+		{Name: "db", Image: "postgres:17"},
+	}}
+}
+
+func newOrch(rt runtime.Runtime) (*Orchestrator, *bytes.Buffer) {
+	var out bytes.Buffer
+	return &Orchestrator{RT: rt, Progress: &out, Version: "test"}, &out
+}
+
+func mutating(calls []string) []string {
+	var out []string
+	for _, c := range calls {
+		if !strings.HasPrefix(c, "list") && !strings.HasPrefix(c, "network list") && !strings.HasPrefix(c, "inspect") {
+			out = append(out, strings.TrimSpace(c))
+		}
+	}
+	return out
+}
+
+func TestUpCreatesNetworkAndContainers(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, testProject(), nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"network create web_default", "create web-app-1", "start web-app-1", "create web-db-1", "start web-db-1"}
+	if got := mutating(rt.Calls()); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	c, _ := rt.Inspect(ctx, "web-app-1")
+	if c.Labels[LabelProject] != "web" || c.Labels[LabelService] != "app" || c.Labels[LabelConfigHash] == "" {
+		t.Errorf("labels %v", c.Labels)
+	}
+}
+
+func TestUpTwiceChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, out := newOrch(rt)
+	_ = o.Up(ctx, testProject(), nil)
+	before := len(rt.Calls())
+	out.Reset()
+	if err := o.Up(ctx, testProject(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
+		t.Errorf("second up changed resources: %q", got)
+	}
+	if !strings.Contains(out.String(), "web-app-1  Running") {
+		t.Errorf("output %q", out.String())
+	}
+}
+
+func TestUpStartsStoppedAndRecreatesChanged(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	_ = o.Up(ctx, testProject(), nil)
+	_ = rt.Stop(ctx, "web-db-1", 0)
+	p := testProject()
+	p.Services[0].Command = []string{"sleep", "60"}
+	before := len(rt.Calls())
+	if err := o.Up(ctx, p, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"stop web-app-1", "delete web-app-1", "create web-app-1", "start web-app-1", "start web-db-1"}
+	if got := mutating(rt.Calls()[before:]); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+func TestUpSelectedServices(t *testing.T) {
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	if err := o.Up(context.Background(), testProject(), []string{"db", "db"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"network create web_default", "create web-db-1", "start web-db-1"}
+	if got := mutating(rt.Calls()); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls %q", got)
+	}
+	var pe *project.Error
+	if err := o.Up(context.Background(), testProject(), []string{"nothere"}); !errors.As(err, &pe) {
+		t.Errorf("got %v, want a project.Error", err)
+	}
+}
+
+func TestUpRollsBackOnFailure(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.FailOn("start", "web-db-1", errors.New("boom"))
+	o, _ := newOrch(rt)
+	err := o.Up(ctx, testProject(), nil)
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("got %v", err)
+	}
+	cs, _ := rt.ListContainers(ctx, true)
+	nets, _ := rt.ListNetworks(ctx)
+	if len(cs) != 0 || len(nets) != 1 {
+		t.Errorf("rollback left resources: %v %v", cs, nets)
+	}
+}
+
+func TestUpRollbackKeepsWhatExisted(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	_ = o.Up(ctx, testProject(), []string{"app"})
+	_ = rt.Stop(ctx, "web-app-1", 0)
+	rt.FailOn("create", "web-db-1", errors.New("boom"))
+	if err := o.Up(ctx, testProject(), nil); err == nil {
+		t.Fatal("no error")
+	}
+	// The network and web-app-1 existed before. The rollback only stops web-app-1 again.
+	c, err := rt.Inspect(ctx, "web-app-1")
+	if err != nil || c.State != runtime.StateStopped {
+		t.Errorf("got %+v, %v", c, err)
+	}
+	nets, _ := rt.ListNetworks(ctx)
+	if len(nets) != 2 {
+		t.Errorf("the rollback deleted a network that existed: %v", nets)
+	}
+}
+
+func TestUpRollbackAfterCancel(t *testing.T) {
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	ctx, cancel := context.WithCancel(context.Background())
+	rt.FailOn("start", "web-db-1", context.Canceled)
+	cancel()
+	if err := o.Up(ctx, testProject(), nil); err == nil {
+		t.Fatal("no error")
+	}
+	cs, _ := rt.ListContainers(context.Background(), true)
+	if len(cs) != 0 {
+		t.Errorf("rollback did not run after cancel: %v", cs)
+	}
+}
+
+func TestUpRefusesForeignResources(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.AddNetwork(runtime.Network{ID: "web_default", Labels: map[string]string{}})
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, testProject(), nil); err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Errorf("got %v", err)
+	}
+
+	rt = fake.New()
+	rt.AddContainer(runtime.ContainerSpec{Name: "web-app-1", Image: "alpine"}, true)
+	o, _ = newOrch(rt)
+	if err := o.Up(ctx, testProject(), nil); err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Errorf("got %v", err)
+	}
+	if c, err := rt.Inspect(ctx, "web-app-1"); err != nil || c.State != runtime.StateRunning {
+		t.Error("up changed a container that it does not own")
+	}
+}
+
+func TestDownDeletesOnlyOwned(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, out := newOrch(rt)
+	_ = o.Up(ctx, testProject(), nil)
+	// The same label, but a name that does not agree: not ours.
+	rt.AddContainer(runtime.ContainerSpec{Name: "other-app-1", Image: "alpine",
+		Labels: map[string]string{LabelProject: "web", LabelService: "app"}}, true)
+	// Another project.
+	other := testProject()
+	other.Name = "web2"
+	_ = o.Up(ctx, other, nil)
+	out.Reset()
+
+	if err := o.Down(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := rt.ListContainers(ctx, true)
+	var ids []string
+	for _, c := range cs {
+		ids = append(ids, c.ID)
+	}
+	want := []string{"other-app-1", "web2-app-1", "web2-db-1"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Errorf("left %q, want %q", ids, want)
+	}
+	nets, _ := rt.ListNetworks(ctx)
+	for _, n := range nets {
+		if n.ID == "web_default" {
+			t.Error("network web_default is still there")
+		}
+	}
+	if !strings.Contains(out.String(), `"other-app-1"  Skipped`) {
+		t.Errorf("output %q", out.String())
+	}
+}
+
+func TestDownContinuesWhenStopFails(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	_ = o.Up(ctx, testProject(), nil)
+	rt.FailOn("stop", "web-app-1", errors.New("VZErrorDomain"))
+	if err := o.Down(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if cs, _ := rt.ListContainers(ctx, true); len(cs) != 0 {
+		t.Errorf("left %v", cs)
+	}
+}
+
+func TestDownReportsDeleteFailure(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	_ = o.Up(ctx, testProject(), nil)
+	rt.FailOn("delete", "web-app-1", errors.New("boom"))
+	err := o.Down(ctx, "web")
+	if err == nil {
+		t.Fatal("no error")
+	}
+	// web-db-1 is deleted. The network stays, because web-app-1 still refers to it.
+	if _, err := rt.Inspect(ctx, "web-db-1"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Error("down stopped at the first failure")
+	}
+}
+
+func TestPS(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	_ = o.Up(ctx, testProject(), nil)
+	_ = rt.Stop(ctx, "web-db-1", 0)
+	rt.AddContainer(runtime.ContainerSpec{Name: "x-app-1", Image: "alpine",
+		Labels: map[string]string{LabelProject: "web", LabelService: "app"}}, true)
+
+	rows, err := o.PS(ctx, "web", nil, false)
+	if err != nil || len(rows) != 1 || rows[0].Name != "web-app-1" || len(rows[0].IPs) != 1 {
+		t.Fatalf("got %+v, %v", rows, err)
+	}
+	rows, _ = o.PS(ctx, "web", nil, true)
+	if len(rows) != 2 || rows[1].State != runtime.StateStopped || len(rows[1].IPs) != 0 {
+		t.Errorf("got %+v", rows)
+	}
+	rows, _ = o.PS(ctx, "web", []string{"db"}, true)
+	if len(rows) != 1 || rows[0].Service != "db" {
+		t.Errorf("got %+v", rows)
+	}
+}
+
+func TestNames(t *testing.T) {
+	if _, err := ContainerName("p", strings.Repeat("s", 60)); err == nil {
+		t.Error("accepted a container name longer than 63 characters")
+	}
+	if n, err := NetworkName("p", "default"); err != nil || n != "p_default" {
+		t.Errorf("got %q, %v", n, err)
+	}
+	p := testProject()
+	p.Services[0].Name = strings.Repeat("s", 60)
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	if err := o.Up(context.Background(), p, nil); err == nil {
+		t.Error("accepted a long name")
+	}
+	if len(rt.Calls()) != 0 {
+		t.Errorf("runtime calls before validation: %q", rt.Calls())
+	}
+}
