@@ -969,3 +969,20 @@ func TestStartNeedsBuiltImage(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestFailureShowsLastLogLines(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetExecResults("hp-db-1", 1, 1, 1, 1)
+	rt.SetLogs("hp-db-1", "starting\nFATAL: password authentication failed\n")
+	o, _ := newOrch(rt)
+	err := o.Up(ctx, healthProject(fastCheck()), UpOptions{})
+	if err == nil || !strings.Contains(err.Error(), "last log lines") || !strings.Contains(err.Error(), "FATAL: password authentication failed") {
+		t.Errorf("got %v", err)
+	}
+	// The logs were read before the rollback deleted the container.
+	calls := rt.Calls()
+	if il, id := slices.Index(calls, "logs hp-db-1"), slices.Index(calls, "delete hp-db-1"); il < 0 || id < il {
+		t.Errorf("sequence %q", calls)
+	}
+}

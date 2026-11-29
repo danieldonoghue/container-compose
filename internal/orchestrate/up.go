@@ -448,6 +448,9 @@ func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[str
 			defer wg.Done()
 			out := outcomes[st.Service]
 			err := o.runStep(ctx, failCtx, st, specs, existing[st.Service], outcomes, steps, sem, j, opts)
+			if err != nil && !errors.Is(err, errSkipped) && !st.OneShot {
+				err = o.withLastLogs(ctx, specs[st.Service].spec.Name, err)
+			}
 			out.finish(err)
 			if err != nil && !errors.Is(err, errSkipped) {
 				fail()
@@ -650,6 +653,22 @@ func (o *Orchestrator) create(ctx context.Context, spec runtime.ContainerSpec, e
 	}
 	_, err := o.RT.Create(ctx, spec)
 	return err
+}
+
+// withLastLogs adds the last log lines of the container to err. It runs before the rollback, which
+// deletes the container. The runtime gives stderr after stdout (APPLE_CONTAINER.md §2).
+func (o *Orchestrator) withLastLogs(ctx context.Context, id string, err error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	tail := &tailBuffer{max: 64 << 10}
+	if o.RT.Logs(ctx, id, runtime.LogOptions{Tail: tailLines / 2}, tail) != nil {
+		return err
+	}
+	lines := tail.lines(tailLines / 2)
+	if lines == "" {
+		return err
+	}
+	return fmt.Errorf("%w%s", err, strings.Replace(lines, "last output", "last log lines", 1))
 }
 
 // runOneShot runs the container attached and waits for its exit code (D11).
