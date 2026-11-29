@@ -18,17 +18,25 @@ Status: ✅ complete · 🔜 next · ⬜ planned
 - [x] [DESIGN.md](DESIGN.md), [SECURITY.md](SECURITY.md) and this roadmap
 - [x] Go skeleton: module, CLI with all commands registered, `validate` package with tests, plugin manifest, Makefile
 
-## 🔜 Milestone 2: Minimal plugin that operates
+## ✅ Milestone 2: Minimal plugin that operates
 
-- `internal/runtime`: the `Runtime` interface, the argv builder, the Apple adapter (`list`, `create`,
-  `start`, `stop`, `delete`, networks), JSON parsing with fixtures recorded from 1.7.1
-- `internal/runtime/fake`
-- `internal/state`: checks of the state root, and writes through `os.Root`
-- `ps`, a basic `up -d` (images only, one default network, no dependencies) and `down`
-- `make install` (standalone, `~/.local/bin`) and `make install-plugin` (owned by root, `sudo` one time)
-- Answer open question 5 (`stop -t`)
+- [x] `internal/runtime`: the `Runtime` interface, the argv builder (golden tests), the Apple adapter
+  (`list`, `inspect`, `create`, `start`, `stop`, `delete`, networks), JSON parsing with fixtures recorded
+  from 1.7.1
+- [x] `internal/runtime/fake`: new IP addresses at each start, the same as the runtime
+- [x] `internal/state`: checks of the state root, and writes through `os.Root` (tests for symlinks and
+  traversal)
+- [x] `ps`, a basic `up -d` (images only, one default network, no dependencies) and `down`, with
+  ownership by labels and names. Tested on the runtime: `up -d`, a second `up -d`, a stopped and a
+  changed service, `down`, and a container with our name but without our labels
+- [x] `make install` (standalone, `~/.local/bin`) and `make install-plugin` (owned by root, `sudo` one
+  time)
+- [x] Answer open question 5 (`stop -t`): the runtime kills the process after the time limit
 
-## ⬜ Milestone 3: Compose support
+Until Milestone 3, a temporary loader reads the Compose file (DESIGN.md D17). It reads only `name`,
+`services.<name>.image` and `services.<name>.command` (list form).
+
+## 🔜 Milestone 3: Compose support
 
 - `internal/project`: load with compose-go (`-f`, `.env`, interpolation, `-p`, profiles), the table that
   puts each field into a group, findings, the `config` command
@@ -73,3 +81,9 @@ Status: ✅ complete · 🔜 next · ⬜ planned
 - No restart policies, `hostname`, `network_mode`, `privileged`, `secrets`, `configs` or `deploy`.
 - To register `container compose`, an administrator must do one step, because root owns the plugin
   directory of the runtime.
+- Until Milestone 3, `up` reads only `image` and `command` (list form). Each other setting, variable
+  interpolation, more than one `-f`, `--env-file` and `--profile` give an error.
+- `up` operates only with `-d`. `start`, `stop`, `restart`, `logs`, `exec`, `build`, `pull` and `config`
+  are not implemented yet. `--debug` is not implemented yet.
+- If the macOS daemon `InternetSharing` stops to answer, `container network create` does not complete,
+  and `up` stops at the time limit of 5 minutes. APPLE_CONTAINER.md §4 tells how to repair it.

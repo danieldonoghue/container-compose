@@ -8,8 +8,9 @@ container compose up -d      # as a plugin of the Apple CLI
 container-compose up -d      # standalone
 ```
 
-> **Status: early development (Milestone 1 of 6).** The architecture and the research are complete. The
-> commands are registered, but they do not operate yet. See [ROADMAP.md](ROADMAP.md).
+> **Status: early development (Milestone 2 of 6 is complete).** `up -d`, `ps` and `down` operate for
+> services that have an `image` and an optional `command` (list form). Each other Compose setting gives an
+> error until Milestone 3. See [ROADMAP.md](ROADMAP.md).
 
 The tool reads the Compose file format with the reference parser (`compose-go`). It does **not** replace
 Docker Compose. The runtime is different: each container is a VM, and the runtime has no DNS for

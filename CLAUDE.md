@@ -76,7 +76,7 @@ local development only. It does not replace Docker Compose.
 |---|---|
 | Tested runtime | `container` 1.7.1, Apple commit `a15b460`, macOS 27.2.1, arm64 |
 | Go | 1.26 (`go.mod`), `CGO_ENABLED=0`, darwin/arm64 only |
-| Pinned dependencies | cobra v1.10.2. compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old at the time of selection). compose-go goes into `go.mod` in Milestone 3 |
+| Pinned dependencies | cobra v1.10.2. go.yaml.in/yaml/v4 **v4.0.0-rc.4** (the version that compose-go v2.16.2 needs, D17). compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old at the time of selection). compose-go goes into `go.mod` in Milestone 3 |
 | Module path | `container-compose`. It is temporary, until the repository has a public location |
 | Plugin location | `/usr/local/libexec/container-plugins/compose/{config.toml,bin/compose}`. argv[0] is the absolute path of the binary |
 | `container` binary | `/usr/local/bin/container`, or an absolute path in `--container-bin`. Never a `$PATH` search |
@@ -85,10 +85,12 @@ local development only. It does not replace Docker Compose.
 
 ## Current status
 
-- **Complete:** Milestone 1 (research, design documents, skeleton). The commands are registered. All
-  commands except `version` give "not implemented yet" (exit code 2).
-- **Next:** Milestone 2: `internal/runtime` (interface, argv builder, Apple adapter, JSON fixtures from
-  1.7.1), `internal/runtime/fake`, `internal/state`, `ps`, a basic `up -d` and `down`, and the install
-  targets.
+- **Complete:** Milestone 1 (research, design documents, skeleton) and Milestone 2 (`internal/runtime`
+  with the Apple adapter, `runtime/fake`, `internal/state`, `up -d`, `ps`, `down`, install targets).
+  A temporary loader (`internal/project/minimal.go`) reads only `image` and `command` (list form).
+- **Next:** Milestone 3: compose-go in `internal/project` (it replaces the temporary loader), the
+  `config` command, `internal/plan`, `depends_on`, the rollback journal, and open question 3.
+- If `network create` does not complete, read the vmnet note in APPLE_CONTAINER.md §4 before you
+  restart anything.
 
 Update this section at the end of each milestone.
