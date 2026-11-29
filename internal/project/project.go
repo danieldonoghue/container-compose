@@ -452,6 +452,8 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The state directory and the keychain service use the canonical path (D20).
+	p.Dir = projectDir
 	// compose-go expands "~" with os.UserHomeDir, so the check uses the same home directory.
 	home, err := canonicalHome()
 	if err != nil {

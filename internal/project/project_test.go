@@ -1185,3 +1185,17 @@ func TestReferencesMustBeInTheProject(t *testing.T) {
 		t.Errorf("refused include and extends inside the project: %v", err)
 	}
 }
+
+func TestProjectDirIsCanonical(t *testing.T) {
+	dir := writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n"})
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(link)
+	p, err := load(t, Options{})
+	want, _ := filepath.EvalSymlinks(dir)
+	if err != nil || p.Dir != want {
+		t.Errorf("got %q, %v, want %q", p.Dir, err, want)
+	}
+}
