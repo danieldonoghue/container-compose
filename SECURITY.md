@@ -97,11 +97,21 @@ compose-go (D3) parses the Compose files. It makes no network access: we do not 
 loaders (git, OCI). It limits the YAML nodes that it visits, and it validates the schema. These risks
 stay:
 
-- **It reads the files that the Compose file names:** `include`, `extends`, `env_file` and `label_file`.
-  These paths can go outside the project directory, for example `../../.aws/credentials`. Now
-  `environment`, `env_file` and `label_file` give an error finding, so no value goes into a container.
-  **Before Milestone 4 supports them, the tool must accept these paths only in the project directory**
-  (the same rule as T8).
+- **`env_file` and `label_file`** can name a file outside the project directory, for example
+  `../../.aws/credentials`, or a symlink in a cloned repository that points out. The tool tells
+  compose-go not to read these files. It refuses each path that is not in the project directory after
+  symlinks are resolved. In Milestone 4 the tool reads the files itself, after this check.
+- **`include` and `extends`** can also name files outside the project directory. **The tool does not
+  check these paths.** This is weaker than the rule for `env_file`. The reasons:
+  - compose-go reads them through its internal loader. It makes a relative path absolute only inside
+    that loader, relative to the file that contains it. A hook from outside cannot see the final path
+    of a nested `include` or `extends`, so a check there would not be reliable.
+  - These files can only add Compose YAML. A file that is not a valid Compose file (for example a
+    credentials file) fails the schema check, and the load stops. The values from these files reach a
+    container only through the supported settings, the same as values from the main file. Their
+    `env_file` and `label_file` entries get the check above, because the check runs after the merge.
+  - The error message of a failed load can show a part of such a file on the terminal of the user.
+    It does not go to a container.
 - **Interpolation can use each variable of the calling shell,** for example `${AWS_SECRET_ACCESS_KEY}`
   in a `command`. Docker Compose has the same behavior, because the format needs it. Milestone 4 adds
   a warning for variable names that look like secrets.

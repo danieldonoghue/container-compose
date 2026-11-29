@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -303,5 +304,62 @@ func TestComposeGoWarningsBecomeFindings(t *testing.T) {
 	}
 	if len(p.Findings) != 1 || p.Findings[0].Field != "compose-go" || p.Findings[0].Severity != Warning {
 		t.Errorf("findings %+v", p.Findings)
+	}
+}
+
+func TestServiceFilesMustBeInTheProject(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "credentials")
+	if err := os.WriteFile(secret, []byte("AWS_SECRET=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine}}", "ok.env": "A=1\n"})
+	if err := os.Symlink(secret, filepath.Join(dir, "link.env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]bool{
+		"env_file: ok.env":                              true,
+		"env_file: sub/missing.env":                     true,
+		"env_file: [{path: none.env, required: false}]": true,
+		"env_file: " + secret:                           false,
+		"env_file: ../credentials":                      false,
+		"env_file: link.env":                            false,
+		"env_file: sub/../../x.env":                     false,
+		"label_file: " + secret:                         false,
+		"label_file: link.env":                          false,
+	}
+	for setting, ok := range cases {
+		content := "services: {a: {image: alpine, " + setting + "}}"
+		if strings.HasPrefix(setting, "env_file: [") {
+			content = "services: {a: {image: alpine, env_file: [{path: none.env, required: false}]}}"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := load(t, Options{})
+		if ok && err != nil && strings.Contains(err.Error(), "outside the project") {
+			t.Errorf("%s: rejected: %v", setting, err)
+		}
+		if !ok && (err == nil || !strings.Contains(err.Error(), "outside the project")) {
+			t.Errorf("%s: got %v, want an error", setting, err)
+		}
+	}
+}
+
+// compose-go must not read env_file, so a value never gets into the model before the path check.
+func TestEnvFileIsNotRead(t *testing.T) {
+	writeProject(t, "p", map[string]string{
+		"compose.yaml": "services: {a: {image: alpine, env_file: x.env}}",
+		"x.env":        "FROM_FILE=leak\n",
+	})
+	tp, err := loadCompose(context.Background(), Options{Environ: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(tp.Services["a"]); strings.Contains(string(b), "leak") {
+		t.Errorf("compose-go read env_file: %s", b)
 	}
 }

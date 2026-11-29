@@ -5,9 +5,12 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
@@ -200,8 +203,11 @@ func loadCompose(ctx context.Context, opts Options) (*types.Project, error) {
 	if err := checkFiles(o.EnvFiles); err != nil {
 		return nil, err
 	}
+	// compose-go must not read env_file and label_file. The tool reads them itself after the path
+	// check (SECURITY.md §4a).
 	steps := []cli.ProjectOptionsFn{cli.WithDotEnv, cli.WithConfigFileEnv, cli.WithDefaultConfigPath,
-		cli.WithName(opts.ProjectName), cli.WithResolvedPaths(true)}
+		cli.WithName(opts.ProjectName), cli.WithResolvedPaths(true),
+		cli.WithoutEnvironmentResolution, cli.WithoutLabelsResolution}
 	if len(opts.Profiles) > 0 {
 		steps = append(steps, cli.WithProfiles(opts.Profiles))
 	} else {
@@ -254,6 +260,9 @@ func normalise(tp *types.Project, strict bool) (*Project, error) {
 	p.Findings = append(p.Findings, projectFindings(tp, &p.Strict)...)
 
 	for _, name := range sortedKeys(tp.Services) {
+		if err := checkServiceFiles(tp.WorkingDir, tp.Services[name]); err != nil {
+			return nil, err
+		}
 		s, findings, err := normaliseService(tp.Services[name])
 		if err != nil {
 			return nil, err
@@ -422,6 +431,50 @@ func normaliseService(s types.ServiceConfig) (Service, []Finding, error) {
 		out.DependsOn = append(out.DependsOn, Dependency{Service: dep, Condition: d.Condition, Required: d.Required})
 	}
 	return out, fs, nil
+}
+
+// checkServiceFiles: env_file and label_file must be in the project directory, also after symlinks.
+// A Compose file from a cloned repository must not copy a file such as ~/.aws/credentials into a
+// container (SECURITY.md §4a).
+func checkServiceFiles(projectDir string, s types.ServiceConfig) error {
+	var paths []string
+	for _, f := range s.EnvFiles {
+		paths = append(paths, f.Path)
+	}
+	paths = append(paths, s.LabelFiles...)
+	for _, p := range paths {
+		if err := insideDir(projectDir, p); err != nil {
+			return Errorf("service %s: %v", strconv.Quote(s.Name), err)
+		}
+	}
+	return nil
+}
+
+func insideDir(dir, path string) error {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// A file that does not exist cannot be read now. Examine its directory instead.
+		parent, perr := filepath.EvalSymlinks(filepath.Dir(path))
+		if perr != nil {
+			parent = filepath.Clean(filepath.Dir(path))
+		}
+		resolved, err = filepath.Join(parent, filepath.Base(path)), nil
+	}
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("file %s is outside the project directory %s", strconv.Quote(path), strconv.Quote(dir))
+	}
+	return nil
 }
 
 func checkUnique(services []Service) error {
