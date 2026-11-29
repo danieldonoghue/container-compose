@@ -45,6 +45,10 @@ func helper(mode string, args []string) int {
 		b, _ := os.ReadFile("testdata/list-1.7.1.json")
 		os.Stdout.Write(b)
 		return 0
+	case "attached":
+		fmt.Println("line from the process")
+		fmt.Fprintln(os.Stderr, "error line")
+		return 7
 	case "sleep":
 		time.Sleep(time.Minute)
 		return 0
@@ -139,5 +143,23 @@ func TestAppleCancel(t *testing.T) {
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Error("cancel did not stop the child process")
+	}
+}
+
+func TestAppleRunAttached(t *testing.T) {
+	a := helperRuntime(t, "attached")
+	var out strings.Builder
+	code, err := a.RunAttached(context.Background(), "p-s-1", &out)
+	if err != nil || code != 7 {
+		t.Fatalf("got %d, %v", code, err)
+	}
+	if !strings.Contains(out.String(), "line from the process") || !strings.Contains(out.String(), "error line") {
+		t.Errorf("output %q", out.String())
+	}
+	a = helperRuntime(t, "sleep")
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := a.RunAttached(ctx, "p-s-1", &out); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("got %v, want DeadlineExceeded", err)
 	}
 }

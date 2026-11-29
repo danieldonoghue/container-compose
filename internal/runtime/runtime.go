@@ -5,6 +5,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"io"
 	"net/netip"
 	"time"
 )
@@ -66,12 +67,15 @@ type NetworkSpec struct {
 	Labels map[string]string
 }
 
-// Runtime is the subset of DESIGN.md §9 that Milestone 2 needs. Later milestones add methods.
+// Runtime is the subset of DESIGN.md §9 that the tool uses now. Later milestones add methods.
 type Runtime interface {
 	ListContainers(ctx context.Context, all bool) ([]Container, error)
 	Inspect(ctx context.Context, id string) (Container, error)
 	Create(ctx context.Context, spec ContainerSpec) (id string, err error)
 	Start(ctx context.Context, id string) error
+	// RunAttached starts a stopped container attached and waits for its process. The output goes to
+	// out. If the context is cancelled, the client sends SIGTERM to the process (APPLE_CONTAINER.md §2).
+	RunAttached(ctx context.Context, id string, out io.Writer) (exitCode int, err error)
 	Stop(ctx context.Context, id string, timeout time.Duration) error
 	Delete(ctx context.Context, id string, force bool) error
 	ListNetworks(ctx context.Context) ([]Network, error)

@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -152,6 +154,36 @@ func (a *Apple) Start(ctx context.Context, id string) error {
 	return a.simple(ctx, StartArgs, id)
 }
 
+// RunAttached has no call time limit: a one-shot service can run for a long time. The caller sets the
+// limit with ctx.
+func (a *Apple) RunAttached(ctx context.Context, id string, out io.Writer) (int, error) {
+	args, err := StartAttachedArgs(id)
+	if err != nil {
+		return -1, err
+	}
+	w := &syncWriter{w: out}
+	cmd := exec.CommandContext(ctx, a.bin, args...)
+	cmd.Env = os.Environ()
+	cmd.Stdin = nil
+	cmd.Stdout = w
+	cmd.Stderr = w
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = waitDelay
+	err = cmd.Run()
+	if err == nil {
+		return 0, nil
+	}
+	if ctx.Err() != nil {
+		return -1, ctx.Err()
+	}
+	// The client gives the exit code of the process. It also exits with 1 if it fails itself; then
+	// its "Error:" line is in the output.
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() >= 0 {
+		return ee.ExitCode(), nil
+	}
+	return -1, &RunError{Verb: "start --attach", ExitCode: -1, Err: err}
+}
+
 func (a *Apple) Stop(ctx context.Context, id string, timeout time.Duration) error {
 	args, err := StopArgs(id, timeout)
 	if err != nil {
@@ -198,6 +230,17 @@ func (a *Apple) simple(ctx context.Context, build func(string) ([]string, error)
 	}
 	_, err = a.run(ctx, args)
 	return err
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }
 
 // limitedBuffer keeps the first max bytes. A runtime that writes too much cannot use all memory.

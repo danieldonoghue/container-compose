@@ -5,6 +5,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"net/netip"
 	"slices"
@@ -22,6 +23,7 @@ type Runtime struct {
 	nextIP     uint32
 	calls      []string
 	failures   map[string]error
+	exits      map[string]attachedResult
 	now        time.Time
 }
 
@@ -43,6 +45,7 @@ func New() *Runtime {
 		},
 		nextIP:   2,
 		failures: map[string]error{},
+		exits:    map[string]attachedResult{},
 		now:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 }
@@ -186,6 +189,44 @@ func (f *Runtime) startLocked(e *entry) {
 		f.nextIP++
 		e.nets = append(e.nets, runtime.Attachment{Network: n, IPv4: netip.PrefixFrom(ip, 24)})
 	}
+}
+
+type attachedResult struct {
+	code   int
+	output string
+}
+
+// SetExit sets the exit code and the output of the process of id for RunAttached. The default is 0.
+func (f *Runtime) SetExit(id string, code int, output string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.exits[id] = attachedResult{code, output}
+}
+
+// RunAttached starts the container, gives the output and the exit code, and stops the container.
+func (f *Runtime) RunAttached(ctx context.Context, id string, out io.Writer) (int, error) {
+	f.mu.Lock()
+	if err := f.record("start --attach", id); err != nil {
+		f.mu.Unlock()
+		return -1, err
+	}
+	e, ok := f.containers[id]
+	if !ok {
+		f.mu.Unlock()
+		return -1, notFound("container", id)
+	}
+	f.startLocked(e)
+	r := f.exits[id]
+	e.state = runtime.StateStopped
+	e.nets = nil
+	f.mu.Unlock()
+	if r.output != "" {
+		io.WriteString(out, r.output)
+	}
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
+	return r.code, nil
 }
 
 func (f *Runtime) Stop(ctx context.Context, id string, timeout time.Duration) error {

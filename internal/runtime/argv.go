@@ -86,6 +86,14 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 
 func StartArgs(id string) ([]string, error) { return idArgs("start", id) }
 
+func StartAttachedArgs(id string) ([]string, error) {
+	args, err := idArgs("start", id)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"start", "--attach", args[1]}, nil
+}
+
 func StopArgs(id string, timeout time.Duration) ([]string, error) {
 	if err := validate.ContainerName(id); err != nil {
 		return nil, err

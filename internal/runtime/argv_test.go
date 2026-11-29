@@ -75,6 +75,7 @@ func TestArgvGolden(t *testing.T) {
 	checkGolden(t, "list-running", ListArgs(false))
 	checkGolden(t, "inspect", must(InspectArgs("p-s-1")))
 	checkGolden(t, "start", must(StartArgs("p-s-1")))
+	checkGolden(t, "start-attached", must(StartAttachedArgs("p-s-1")))
 	checkGolden(t, "stop", must(StopArgs("p-s-1", 1500*time.Millisecond)))
 	checkGolden(t, "delete-force", must(DeleteArgs("p-s-1", true)))
 	checkGolden(t, "delete", must(DeleteArgs("p-s-1", false)))
