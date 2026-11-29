@@ -500,9 +500,15 @@ func isTerminalReader(r io.Reader) bool {
 
 // projectAndName gives the project if a Compose file loads, and the name in each case.
 func (e *env) projectAndName(ctx context.Context) (*project.Project, string, error) {
+	e.loaded = nil
 	name, err := e.projectName(ctx)
 	if err != nil {
 		return nil, "", err
+	}
+	// The name came from the file: use that load. A second load could fail, and then the project
+	// would have no ID, which agrees with each resource.
+	if e.loaded != nil {
+		return e.loaded, name, nil
 	}
 	if p, err := project.Load(ctx, e.projectOptions()); err == nil && p.Name == name {
 		e.loaded = p
