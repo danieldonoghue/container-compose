@@ -134,7 +134,9 @@ stay:
 - **`.env` files.** The `.env` file that compose-go finds itself must be in its directory after
   symlinks. A `COMPOSE_FILE` in a `.env` file can name only files in the directory of that `.env` file.
   Otherwise a cloned repository could choose the Compose file, and thus the directory, of another
-  project (D20). A file from `--env-file` or a variable from the shell is the choice of the user.
+  project (D20). A Compose file that the default search finds must also be in its directory after
+  symlinks: a cloned `compose.yaml` can be a symlink to the file of another project. A file from `-f`
+  or `--env-file`, or a variable from the shell, is the choice of the user.
 - **Interpolation can use each variable of the calling shell,** for example `${AWS_SECRET_ACCESS_KEY}`
   in a `command`. Docker Compose has the same behavior, because the format needs it. A variable name
   that looks like a secret gives a warning.

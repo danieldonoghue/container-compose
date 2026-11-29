@@ -319,6 +319,16 @@ func loadCompose(ctx context.Context, opts Options, loadOpts ...func(*loader.Opt
 	if err := checkFiles(o.ConfigPaths); err != nil {
 		return nil, err
 	}
+	// A file from the default search (or from COMPOSE_FILE in .env) can be a symlink in a cloned
+	// repository to the Compose file of another project. -f and the shell are the choice of the user.
+	fromShell := slices.ContainsFunc(environ(opts), func(kv string) bool { return strings.HasPrefix(kv, consts.ComposeFilePath+"=") })
+	if len(opts.Files) == 0 && !fromShell {
+		for _, f := range o.ConfigPaths {
+			if err := insideDir(filepath.Dir(f), f); err != nil {
+				return nil, Errorf("%s", quoteMsg(err.Error()))
+			}
+		}
+	}
 	wd, err := o.GetWorkingDir()
 	if err != nil {
 		return nil, Errorf("%s", quoteMsg(err.Error()))

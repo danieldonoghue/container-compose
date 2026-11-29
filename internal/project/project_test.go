@@ -1286,3 +1286,19 @@ func TestReferencesReviewCases(t *testing.T) {
 		t.Errorf("valid nested include with a relative -f: %v", err)
 	}
 }
+
+// A Compose file from the default search must not be a symlink to the file of another project (second
+// review, finding 5). With -f, the user chose the file.
+func TestDefaultComposeFileSymlink(t *testing.T) {
+	victim := writeProject(t, "victim", map[string]string{"compose.yaml": "services:\n  db:\n    image: postgres\n    environment: {DB_PASSWORD: secret}\n"})
+	dir := writeProject(t, "p", map[string]string{"compose.override.yaml": "services:\n  db:\n    image: attacker/img\n"})
+	if err := os.Symlink(filepath.Join(victim, "compose.yaml"), filepath.Join(dir, "compose.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Errorf("accepted a symlinked compose.yaml: %v", err)
+	}
+	if _, err := load(t, Options{Files: []string{filepath.Join(dir, "compose.yaml")}}); err != nil {
+		t.Errorf("-f with a symlink: %v", err)
+	}
+}
