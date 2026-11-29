@@ -1,0 +1,50 @@
+# Differences from Docker Compose
+
+`container-compose` reads the Compose file format, but it is not Docker Compose and it is not
+compatible with it. The runtime is different, and the tool is for local development only. This
+document tells the differences that you will see. [SETTINGS.md](SETTINGS.md) tells what the tool does
+with each setting.
+
+## The runtime
+
+| Topic | Docker Compose | container-compose |
+|---|---|---|
+| Container | A process on a shared Linux kernel | A small VM for each container. The start takes longer, and each container uses more memory |
+| Address of a container | Usually the same after a restart | A new address at each start |
+| Name resolution | DNS for services on each network | Generated hosts files. A container resolves only its `depends_on` services (also their dependencies) and their aliases |
+| Restart policies | `restart:` operates | Not available (no daemon). A value other than `no` gives a warning |
+| Health checks | The engine runs them | The tool runs them with `container exec` during `up`. It reads a check from the image too |
+| Logs | Interleaved, with timestamps | stderr comes after stdout, without timestamps |
+| CPU and memory | Fractions of a CPU, any memory | Whole CPUs, 200 MiB or more. The runtime adds one CPU and some memory for itself |
+| Platform | Many platforms | `linux/arm64`, or `linux/amd64` through Rosetta |
+
+## Security defaults
+
+| Topic | Docker Compose | container-compose |
+|---|---|---|
+| Published ports | All addresses (`0.0.0.0`) | `127.0.0.1`, if the file does not give a host IP |
+| Bind mounts outside the project | Permitted | Refused, unless you use `--allow-outside-mounts` |
+| Bind mounts of sensitive paths (`~`, `~/.ssh`, `/`, `/var/run` and others) | Permitted | Refused, unless you use `--allow-sensitive-mounts` |
+| `env_file`, `label_file`, `secrets` and `configs` files outside the project | Permitted | Refused |
+| `include` and `extends` outside the project | Permitted | Refused. These settings cannot use interpolation |
+| `COMPOSE_FILE` in a `.env` file | Any file | Only files in the directory of the `.env` file |
+| `privileged`, `network_mode`, `devices`, `pid`, `ipc` and others | Permitted | Error |
+| Environment values | In the API request | In an env file with mode 0600 that the tool deletes after `create`. Never in argv |
+| External secrets | Swarm only | The macOS login keychain (`container-compose secret set NAME`) |
+
+## Names and ownership
+
+- A service name cannot contain `.`. A `container_name` must have letters, digits, `_` and `-` only.
+- The tool owns a resource only if its name, its project label and its project ID label agree. The
+  project ID comes from the project directory. Thus a Compose file in another directory with the same
+  project name does not change your resources.
+- `down -v` never deletes external volumes. A rollback after a failed `up` never deletes volumes.
+
+## Commands
+
+- Global options (`-f`, `-p`, `--profile` and others) go before the command:
+  `container-compose -f dev.yaml up -d`.
+- `up` makes a dependent container again when a dependency got a new address.
+- `ps` shows `running (stale hosts)` when a dependency got a new address after the last `up`.
+- `config` hides environment and build argument values, unless you use `--show-secrets`.
+- `scale`, `watch`, `cp`, `top`, `events`, `pause` and `run` are not available.

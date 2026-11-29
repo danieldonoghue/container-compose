@@ -30,41 +30,91 @@ option, it tells you. It never ignores a setting silently.
 
 ## Installation
 
-To install the standalone tool (you do not need administrator rights):
+Build the tool from source. The release binaries do not have a Developer ID signature yet.
 
-```bash
-make install
-```
+1. Get the source of a release, and go into its directory:
 
-This command installs `~/.local/bin/container-compose`. If `~/.local/bin` is not in your `PATH`, add it.
+   ```bash
+   git clone https://github.com/danieldonoghue/container-compose.git
+   ```
 
-To register the tool as `container compose`, do the command below one time. It needs an administrator,
-because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`.
+   ```bash
+   cd container-compose && git checkout v0.1.0
+   ```
 
-```bash
-make install-plugin
-```
+2. Install the standalone tool. You do not need administrator rights:
 
-To upgrade, do the same command again. To remove the tool, do `make uninstall` and
-`make uninstall-plugin`.
+   ```bash
+   make install
+   ```
+
+   This command installs `~/.local/bin/container-compose`. If `~/.local/bin` is not in your `PATH`,
+   add it.
+
+3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
+   because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`:
+
+   ```bash
+   make install-plugin
+   ```
+
+The build is reproducible. To make sure that a binary from a release comes from its tag, compare the
+hash of your build with the `SHA256SUMS` of the release ([RELEASE.md](RELEASE.md)).
+
+### Upgrade
+
+Get the new release (`git fetch --tags` and `git checkout` of the new tag). Then do `make install`
+again, and `make install-plugin` again if you use the plugin. Running stacks continue to operate. The
+next `up` makes containers again if their configuration changed.
+
+### Removal
+
+1. Stop your stacks: do `container-compose down` in each project (add `-v` to remove their volumes).
+2. Remove the tool:
+
+   ```bash
+   make uninstall
+   ```
+
+   ```bash
+   make uninstall-plugin
+   ```
+
+3. Optional: remove the state of the tool (generated hosts files and secret files):
+
+   ```bash
+   rm -r ~/Library/Application\ Support/container-compose
+   ```
+
+4. Optional: remove external secrets. In each project, do `container-compose secret rm NAME`. Or, in
+   Keychain Access, find the items whose name starts with `container-compose`.
 
 ## Documents
 
 | Document | Contents |
 |---|---|
+| [docs/SETTINGS.md](docs/SETTINGS.md) | What the tool does with each Compose setting (generated from the code) |
+| [docs/DIFFERENCES.md](docs/DIFFERENCES.md) | Differences from Docker Compose |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Known problems and their repairs |
 | [APPLE_CONTAINER.md](APPLE_CONTAINER.md) | The functions that the runtime has and does not have (findings, with sources) |
 | [DESIGN.md](DESIGN.md) | Architecture and decisions |
 | [SECURITY.md](SECURITY.md) | Threat model and rules |
 | [ROADMAP.md](ROADMAP.md) | Milestones and known limits |
+| [RELEASE.md](RELEASE.md) | How to make a release, and how to rebuild one |
 
 ## Development
 
 ```bash
-make check         # gofmt, go vet, unit tests (you do not need the runtime)
-make integration   # tests with the container system (it must operate)
+make check         # gofmt, go vet, unit tests and fuzz seeds (you do not need the runtime)
+make lint          # staticcheck
 make vuln          # scan for known vulnerabilities (govulncheck; it needs the network)
-make fuzz          # run each fuzz test for FUZZTIME (default 30s); check runs only the seeds
+make integration   # tests with the container system (it must operate)
+make fuzz          # run each fuzz test for FUZZTIME (default 30s)
+make docs          # generate docs/SETTINGS.md from the field tables
 ```
+
+CI runs `check`, `lint` and `vuln` on Linux, and the release build on macOS. The integration tests
+need Apple `container`, so they run only on a Mac.
 
 ## License
 

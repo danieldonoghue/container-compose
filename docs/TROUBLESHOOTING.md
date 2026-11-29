@@ -1,0 +1,100 @@
+# Troubleshooting
+
+Find your problem below. For the facts about the runtime, refer to
+[APPLE_CONTAINER.md](../APPLE_CONTAINER.md). Use `--debug` to see each call of the `container` CLI
+(secret values are hidden).
+
+## `up` stops at `network create`, or after 5 minutes
+
+**Cause:** the macOS daemon `InternetSharing` does not answer. The vmnet helper of the runtime needs it
+to make a network. Your Wi-Fi and internet can still operate.
+
+**Repair:**
+
+1. Stop the daemon. launchd starts it again when it is necessary:
+
+   ```bash
+   sudo killall -9 InternetSharing
+   ```
+
+2. Restart the runtime:
+
+   ```bash
+   container system stop
+   ```
+
+   ```bash
+   container system start
+   ```
+
+Do not use `launchctl kickstart` for this daemon. System Integrity Protection refuses it.
+
+## PostgreSQL: `directory ... exists but is not empty`
+
+**Cause:** the root of a runtime volume contains `lost+found`, because the volume is an ext4 image.
+
+**Repair:** use a subdirectory of the volume for the data:
+
+```yaml
+services:
+  db:
+    image: postgres:17
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes: [db:/var/lib/postgresql/data]
+volumes:
+  db: {}
+```
+
+## A container cannot connect to a service on my Mac
+
+The tool adds `host.docker.internal` to each hosts file. It is the gateway address of the network of
+the container. A service on the Mac that listens only on 127.0.0.1 is not reachable from a container.
+
+**Repair:** make the service on the Mac listen on all addresses (`0.0.0.0`), or on the gateway address.
+`container network list` shows the gateway.
+
+## A service cannot resolve the name of another service
+
+A container resolves only the services in its `depends_on` (also their dependencies) and their
+aliases.
+
+**Repair:** add the service to `depends_on`. If `ps` shows `running (stale hosts)`, a dependency got a
+new address. Do `up` again, or restart the service.
+
+## `bind source ... is outside the project directory`
+
+The tool refuses host paths outside the project directory, because a cloned Compose file must not read
+your files.
+
+**Repair:** if you trust the file, use `--allow-outside-mounts`. For a sensitive path, for example
+`~/.ssh`, the tool needs `--allow-sensitive-mounts`.
+
+## `container compose` is not found
+
+**Repair:** register the plugin one time. It needs an administrator:
+
+```bash
+make install-plugin
+```
+
+If the plugin shows a warning about the owner or the mode of its files, install it again with the same
+command. Root must own the plugin files.
+
+## A DNS setting stays after I removed it
+
+The runtime keeps the values of `~/.config/container/config.toml` after you delete the file.
+
+**Repair:** write the value again with an empty value (for example an empty `[dns]` section). Then do
+`container system stop` and `container system start`.
+
+## An external secret is not found
+
+**Cause:** external secrets are in the login keychain. Their name includes the canonical project
+directory (after symlinks). A project in another directory has other secrets.
+
+**Repair:** in the project directory, do:
+
+```bash
+container-compose secret set NAME
+```
