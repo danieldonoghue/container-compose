@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -908,5 +907,3 @@ func quoteMsg(s string) string {
 	q := strconv.Quote(s)
 	return q[1 : len(q)-1]
 }
-
-func reflectZero(v any) bool { return reflect.ValueOf(v).IsZero() }
