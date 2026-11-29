@@ -46,11 +46,12 @@ func ContainerNameFor(p *project.Project, service string) string {
 
 // container is what up needs to make one container. env goes into an env file at create.
 type container struct {
-	spec   runtime.ContainerSpec
-	env    map[string]string
-	health *project.HealthCheck
-	svc    project.Service
-	deps   []string // all services that this service depends on, for the hosts file
+	spec     runtime.ContainerSpec
+	env      map[string]string
+	health   *project.HealthCheck
+	svc      project.Service
+	deps     []string // all services that this service depends on, for the hosts file
+	obsolete []string // containers of this service with an earlier name
 }
 
 func (o *Orchestrator) containerSpec(proj string, s project.Service) (container, error) {
@@ -91,8 +92,8 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service) (container,
 		LabelConfigHash: configHash(spec, s.Environment),
 		LabelVersion:    o.Version,
 	}
-	if s.ContainerName != "" {
-		spec.Labels[LabelContainerName] = s.ContainerName
+	if s.ContainerName != "" || s.Hostname != "" {
+		spec.Labels[LabelContainerName] = name
 	}
 	return container{spec: spec, env: s.Environment, health: s.Health, svc: s}, nil
 }
@@ -174,6 +175,15 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 				return fmt.Errorf("container %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(c.ID), strconv.Quote(p.Name))
 			}
 			existing[svc] = &containers[i]
+		}
+	}
+	// A container of the project with another name for the same service is from an earlier
+	// container_name or hostname. It must go before the new one starts (ports, name resolution).
+	for _, c := range containers {
+		svc := c.Labels[LabelService]
+		if want, ok := specs[svc]; ok && ownsContainer(c, p.Name) && c.ID != want.spec.Name {
+			want.obsolete = append(want.obsolete, c.ID)
+			specs[svc] = want
 		}
 	}
 	createVolumes, err := o.checkVolumes(ctx, p, specs)
@@ -537,6 +547,13 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 	}
 	if c == nil && opts.OnlyExisting {
 		return fmt.Errorf("there is no container; use up")
+	}
+	for _, id := range want.obsolete {
+		if err := o.RT.Delete(ctx, id, true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			return err
+		}
+		j.add(&j.replaced, id)
+		o.say("Container", id, "Removed (name changed)")
 	}
 	if c != nil {
 		sameConfig := c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash]

@@ -79,14 +79,14 @@ var serviceFields = map[string]rule{
 	"DNS":               errorNever(),
 	"DNSOpts":           errorNever(),
 	"DNSSearch":         errorNever(),
-	"DomainName":        warnNever(),
+	"DomainName":        orch(), // a warning in normaliseService
 	"Entrypoint":        sup(),
 	"Environment":       sup(),
 	"EnvFiles":          sup(),  // read after the path check (SECURITY.md §4a)
 	"ExtraHosts":        orch(), // goes into the generated hosts file
 	"GroupAdd":          errorNever(),
 	"Gpus":              errorNever(),
-	"Hostname":          errorNever(),
+	"Hostname":          sup(), // through the container name
 	"Image":             sup(),
 	"Init":              warnUntil("Milestone 5"),
 	"Ipc":               errorNever(),

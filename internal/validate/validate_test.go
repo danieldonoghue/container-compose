@@ -211,3 +211,16 @@ func FuzzServiceName(f *testing.F) {
 		}
 	})
 }
+
+func TestContainerID(t *testing.T) {
+	for _, ok := range []string{"web.shop-web-1", "shop-web-1", "a1"} {
+		if err := ContainerID(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "a", "-x", ".x", "a/b", "a b", "a\nb", strings.Repeat("a", 64)} {
+		if err := ContainerID(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

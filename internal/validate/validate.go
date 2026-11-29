@@ -42,14 +42,15 @@ const (
 )
 
 var (
-	reProject   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	reService   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
-	reContainer = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]+$`) // runtime rule minus '.'
-	reNetwork   = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$`)
-	reVolume    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-	reHostLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
-	reEnvName   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	reLabelKey  = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`)
+	reProject     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	reService     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
+	reContainer   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]+$`)  // runtime rule minus '.'
+	reContainerID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`) // the runtime rule
+	reNetwork     = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$`)
+	reVolume      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	reHostLabel   = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+	reEnvName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	reLabelKey    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`)
 )
 
 func checkName(kind, s string, re *regexp.Regexp, maxLen int, rule string) error {
@@ -82,6 +83,16 @@ func ContainerName(s string) error {
 	}
 	return checkName("container name", s, reContainer, MaxContainerName,
 		"letters, digits, '_' and '-', starting with a letter or digit (no '.')")
+}
+
+// ContainerID checks a container ID for argv with the runtime rule. It permits '.', which the tool uses
+// only for a hostname (<hostname>.<name>). A value from the file uses ContainerName.
+func ContainerID(s string) error {
+	if len(s) < 2 {
+		return fail("container ID", s, "must be at least 2 characters")
+	}
+	return checkName("container ID", s, reContainerID, MaxContainerName,
+		"letters, digits, '_', '.' and '-', starting with a letter or digit")
 }
 
 func NetworkName(s string) error {

@@ -29,14 +29,14 @@ func ListArgs(all bool) []string {
 }
 
 func InspectArgs(id string) ([]string, error) {
-	if err := validate.ContainerName(id); err != nil {
+	if err := validate.ContainerID(id); err != nil {
 		return nil, err
 	}
 	return []string{"inspect", id}, nil
 }
 
 func CreateArgs(s ContainerSpec) ([]string, error) {
-	if err := validate.ContainerName(s.Name); err != nil {
+	if err := validate.ContainerID(s.Name); err != nil {
 		return nil, err
 	}
 	if err := validate.ImageRef(s.Image); err != nil {
@@ -123,7 +123,7 @@ func StartAttachedArgs(id string) ([]string, error) {
 // ExecArgs: the first word of the command must not start with '-', because the runtime would read it
 // as an option of exec.
 func ExecArgs(id string, argv []string) ([]string, error) {
-	if err := validate.ContainerName(id); err != nil {
+	if err := validate.ContainerID(id); err != nil {
 		return nil, err
 	}
 	if len(argv) == 0 || argv[0] == "" {
@@ -141,7 +141,7 @@ func ExecArgs(id string, argv []string) ([]string, error) {
 }
 
 func LogsArgs(id string, opts LogOptions) ([]string, error) {
-	if err := validate.ContainerName(id); err != nil {
+	if err := validate.ContainerID(id); err != nil {
 		return nil, err
 	}
 	args := []string{"logs"}
@@ -196,7 +196,7 @@ func ExecInteractiveArgs(id string, s ExecSpec) ([]string, error) {
 }
 
 func StopArgs(id string, timeout time.Duration) ([]string, error) {
-	if err := validate.ContainerName(id); err != nil {
+	if err := validate.ContainerID(id); err != nil {
 		return nil, err
 	}
 	if timeout < 0 {
@@ -207,7 +207,7 @@ func StopArgs(id string, timeout time.Duration) ([]string, error) {
 }
 
 func DeleteArgs(id string, force bool) ([]string, error) {
-	if err := validate.ContainerName(id); err != nil {
+	if err := validate.ContainerID(id); err != nil {
 		return nil, err
 	}
 	if force {
@@ -367,7 +367,7 @@ func NetworkDeleteArgs(name string) ([]string, error) {
 }
 
 func idArgs(verb, id string) ([]string, error) {
-	if err := validate.ContainerName(id); err != nil {
+	if err := validate.ContainerID(id); err != nil {
 		return nil, err
 	}
 	return []string{verb, id}, nil

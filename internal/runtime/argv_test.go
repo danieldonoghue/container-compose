@@ -116,7 +116,7 @@ func TestArgvRejects(t *testing.T) {
 	cases := map[string]func(*ContainerSpec){
 		"name with option":   func(s *ContainerSpec) { s.Name = "--privileged" },
 		"name with slash":    func(s *ContainerSpec) { s.Name = "../x" },
-		"name with dot":      func(s *ContainerSpec) { s.Name = "a.b" },
+		"name dot first":     func(s *ContainerSpec) { s.Name = ".ab" },
 		"image with option":  func(s *ContainerSpec) { s.Image = "--mount=type=bind,source=/,target=/h" },
 		"image with shell":   func(s *ContainerSpec) { s.Image = "alpine;id" },
 		"label key upper":    func(s *ContainerSpec) { s.Labels = map[string]string{"A": "b"} },

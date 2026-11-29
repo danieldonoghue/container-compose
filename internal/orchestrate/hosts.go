@@ -31,7 +31,11 @@ func renderHosts(self project.Service, selfContainer string, peers []peer, gatew
 	var b strings.Builder
 	b.WriteString("127.0.0.1\tlocalhost\n")
 	b.WriteString("::1\tlocalhost ip6-localhost ip6-loopback\n")
-	fmt.Fprintf(&b, "127.0.1.1\t%s\n", strings.Join(uniq(selfContainer, self.Name), " "))
+	self127 := uniq(selfContainer, self.Name)
+	if self.Hostname != "" && !slices.Contains(self127, self.Hostname) {
+		self127 = append(self127, self.Hostname)
+	}
+	fmt.Fprintf(&b, "127.0.1.1\t%s\n", strings.Join(self127, " "))
 	sort.Slice(peers, func(i, j int) bool { return peers[i].service < peers[j].service })
 	for _, p := range peers {
 		names := append(uniq(p.service, p.container), p.aliases...)

@@ -999,3 +999,40 @@ func gatewayOf(t *testing.T, rt *fake.Runtime, network string) string {
 	t.Fatalf("no network %s", network)
 	return ""
 }
+
+func TestHostname(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, out := newOrch(rt)
+	o.Hosts = dirHosts{t.TempDir()}
+	p := &project.Project{Name: "hn2", Services: []project.Service{{Name: "web", Image: "alpine", Hostname: "frontend.local"}}}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rt.Inspect(ctx, "frontend.hn2-web-1")
+	if err != nil || c.Labels[LabelContainerName] != "frontend.hn2-web-1" {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	if h := hostsOf(t, rt, "frontend.hn2-web-1"); !strings.Contains(h, "127.0.1.1\tfrontend.hn2-web-1 web frontend.local\n") {
+		t.Errorf("hosts:\n%s", h)
+	}
+	// A changed hostname gives a new name; the old container goes first.
+	p.Services[0].Hostname = "other"
+	out.Reset()
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := rt.ListContainers(ctx, true)
+	if len(cs) != 1 || cs[0].ID != "other.hn2-web-1" || !strings.Contains(out.String(), "frontend.hn2-web-1  Removed (name changed)") {
+		t.Errorf("containers %+v, output %q", cs, out.String())
+	}
+	if rows, _ := o.PS(ctx, "hn2", nil, true); len(rows) != 1 {
+		t.Errorf("ps %+v", rows)
+	}
+	if err := o.Down(ctx, "hn2", DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if cs, _ := rt.ListContainers(ctx, true); len(cs) != 0 {
+		t.Errorf("down left %+v", cs)
+	}
+}

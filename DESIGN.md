@@ -115,7 +115,7 @@ compose files + .env + environment
 | Resource | Name | Notes |
 |---|---|---|
 | Project | `^[a-z0-9][a-z0-9_-]*$` (Compose rule), maximum 40 characters | Default: the directory name, normalised by compose-go |
-| Container | `<project>-<service>-<n>` | It must obey the runtime rule and be 63 characters or less. **No dots.** If it is too long, the tool gives an error |
+| Container | `<project>-<service>-<n>`, or `<hostname>.<project>-<service>-<n>` with `hostname:` | It must obey the runtime rule and be 63 characters or less. A dot only separates the hostname: the runtime uses the first label of the name as the hostname. `container_name` from the file has no dots. If it is too long, the tool gives an error |
 | Network | `<project>_<network>` (lowercase) | It must obey the runtime rule for networks |
 | Volume | `<project>_<volume>`, or the `name:` of an `external` or named volume | It must obey the runtime rule for volumes |
 | Image that we build | `<project>-<service>` (tag `latest`), if `image:` is not set | `up` builds it if it does not exist, or with `--build`. Builds run one at a time. The context and the Dockerfile get the T8 checks |

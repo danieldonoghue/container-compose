@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/danieldonoghue/container-compose/internal/project"
@@ -60,11 +62,25 @@ func ownsContainer(c runtime.Container, project string) bool {
 	return err == nil && c.ID == name
 }
 
+// serviceContainerName: with a hostname, the name is <first label>.<name>, because the runtime uses
+// the first label of the container name as the hostname (APPLE_CONTAINER.md §3).
 func serviceContainerName(project string, s project.Service) (string, error) {
+	base, err := ContainerName(project, s.Name)
 	if s.ContainerName != "" {
-		return s.ContainerName, validate.ContainerName(s.ContainerName)
+		base, err = s.ContainerName, validate.ContainerName(s.ContainerName)
 	}
-	return ContainerName(project, s.Name)
+	if err != nil || s.Hostname == "" {
+		return base, err
+	}
+	label, _, _ := strings.Cut(s.Hostname, ".")
+	if err := validate.Hostname(label); err != nil {
+		return "", err
+	}
+	name := label + "." + base
+	if len(name) > validate.MaxContainerName {
+		return "", fmt.Errorf("container name %s for hostname %s is longer than %d characters", strconv.Quote(name), strconv.Quote(s.Hostname), validate.MaxContainerName)
+	}
+	return name, nil
 }
 
 // ownsVolume: the label and the name must agree, the same as for containers (SECURITY.md T9).

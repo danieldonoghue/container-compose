@@ -72,6 +72,7 @@ type Service struct {
 	// environment of the project is not in the map, the same as in Compose.
 	Environment   map[string]string `json:"environment,omitempty"`
 	ContainerName string            `json:"container_name,omitempty"`
+	Hostname      string            `json:"hostname,omitempty"`
 	DependsOn     []Dependency      `json:"depends_on,omitempty"` // sorted by service name
 	Ports         []Port            `json:"ports,omitempty"`
 	Mounts        []Mount           `json:"mounts,omitempty"`
@@ -600,6 +601,18 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		out.Environment[k] = *v
 	}
 	normaliseResources(s, &out, find)
+	if s.Hostname != "" {
+		if err := validate.Hostname(s.Hostname); err != nil {
+			return Service{}, nil, Errorf("%s: %v", where("hostname"), err)
+		}
+		if strings.Contains(s.Hostname, ".") {
+			find(Warning, "hostname", fmt.Sprintf("%s: the runtime sets only the first label as the hostname; the full name is in the hosts file of the container", strconv.Quote(s.Hostname)))
+		}
+		out.Hostname = s.Hostname
+	}
+	if s.DomainName != "" {
+		find(Warning, "domainname", "not supported")
+	}
 	if s.Restart != "" && s.Restart != "no" {
 		find(Warning, "restart", fmt.Sprintf("restart policy %s is not supported; the runtime has none (D12)", strconv.Quote(s.Restart)))
 	}
