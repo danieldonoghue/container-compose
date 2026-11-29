@@ -99,7 +99,8 @@ local development only. It does not replace Docker Compose.
   builds, networks, volumes, the env file (D15) and generated hosts files (`hosts.go`). `logs.go` has
   logs, exec, pull, build and attached up. All commands operate; `--debug` logs each runtime call.
 - **Later:** a DNS container for each project (ROADMAP.md).
-- **Next:** tag `v0.1.0` (RELEASE.md). Then the "Later" items in ROADMAP.md.
+- **Released:** `v0.1.0`, and `v0.1.1` with the fixes of three more security reviews (ROADMAP.md).
+- **Next:** the "Later" items in ROADMAP.md.
 - Before each commit: `make check`. Also `make lint` after Go changes. A new fuzz failure goes into
   `testdata/fuzz` of its package. A new dangerous case goes into `testdata/malicious`.
 - Global options go before the command (`TraverseChildren`), so a command can reuse a short option,

@@ -120,6 +120,19 @@ At the end of this milestone, the supported service settings were: `image`, `com
   [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 - [x] `ps` shows stale hosts files. `down -p` without a file removes the hosts and secret files
 
+## ✅ v0.1.1: Fixes from more security reviews
+
+- [x] Three more reviews by a second model after `v0.1.0`, and a documentation review. The `include`
+  and `extends` check now uses the decode of compose-go, refuses files with more than one YAML
+  document and relative paths in nested files, and examines `extends` in `jobs`
+- [x] External volumes and networks of another project need `--allow-shared-resources`
+- [x] More sensitive paths: parents of sensitive directories (also through `/System/Volumes/Data`),
+  `/.vol`, and the data directory of the runtime
+- [x] The files of `pre_start` hooks, a symlinked default Compose file, the plugin directories after
+  symlinks, and shell characters in the version of the Makefile
+- [x] A differential test (outside the repository) recorded each file that compose-go opened in about
+  236,000 generated projects: no read outside the project after the check
+
 ## ⬜ Later
 
 - When the repository is public: Developer ID signature and notarization, provenance attestations, a

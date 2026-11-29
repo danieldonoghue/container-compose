@@ -43,7 +43,7 @@ Build the tool from source. The release binaries do not have a Developer ID sign
    ```
 
    ```bash
-   cd container-compose && git checkout v0.1.0
+   cd container-compose && git checkout v0.1.1
    ```
 
 2. Install the standalone tool. You do not need administrator rights:
