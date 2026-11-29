@@ -116,6 +116,9 @@ func (o *Orchestrator) containerSpec(ctx context.Context, p *project.Project, s 
 		LabelConfigHash: hash,
 		LabelVersion:    o.Version,
 	}
+	if o.ProjectID != "" {
+		spec.Labels[LabelProjectID] = o.ProjectID
+	}
 	if s.ContainerName != "" || s.Hostname != "" {
 		spec.Labels[LabelContainerName] = name
 	}
@@ -230,7 +233,7 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 			if c.ID != want.spec.Name {
 				continue
 			}
-			if !ownsContainer(c, p.Name) || c.Labels[LabelService] != svc {
+			if !ownsContainer(c, p.Name, o.ProjectID) || c.Labels[LabelService] != svc {
 				return fmt.Errorf("container %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(c.ID), strconv.Quote(p.Name))
 			}
 			existing[svc] = &containers[i]
@@ -240,7 +243,7 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	// container_name or hostname. It must go before the new one starts (ports, name resolution).
 	for _, c := range containers {
 		svc := c.Labels[LabelService]
-		if want, ok := specs[svc]; ok && ownsContainer(c, p.Name) && c.ID != want.spec.Name {
+		if want, ok := specs[svc]; ok && ownsContainer(c, p.Name, o.ProjectID) && c.ID != want.spec.Name {
 			want.obsolete = append(want.obsolete, c.ID)
 			specs[svc] = want
 		}
@@ -260,6 +263,9 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	}()
 	for _, n := range createNetworks {
 		labels := map[string]string{LabelProject: p.Name, LabelNetwork: n.Key, LabelVersion: o.Version}
+		if o.ProjectID != "" {
+			labels[LabelProjectID] = o.ProjectID
+		}
 		if n.Name != p.Name+"_"+n.Key {
 			labels[LabelNetworkName] = n.Name
 		}
@@ -272,6 +278,9 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	// A rollback never deletes a volume, also one that this up made (D13).
 	for _, v := range createVolumes {
 		labels := map[string]string{LabelProject: p.Name, LabelVolume: v.Key, LabelVersion: o.Version}
+		if o.ProjectID != "" {
+			labels[LabelProjectID] = o.ProjectID
+		}
 		if v.Name != p.Name+"_"+v.Key {
 			labels[LabelVolumeName] = v.Name
 		}
@@ -303,7 +312,7 @@ func (o *Orchestrator) removeUnusedHosts(ctx context.Context, proj string) error
 	}
 	keep := map[string]bool{}
 	for _, c := range cs {
-		if ownsContainer(c, proj) && c.Labels[LabelHostsHash] != "" {
+		if ownsContainer(c, proj, o.ProjectID) && c.Labels[LabelHostsHash] != "" {
 			keep[c.Labels[LabelHostsHash]] = true
 		}
 	}
@@ -319,7 +328,7 @@ func (o *Orchestrator) runningDependents(ctx context.Context, p *project.Project
 	}
 	running := map[string]bool{}
 	for _, c := range cs {
-		if ownsContainer(c, p.Name) && c.State == runtime.StateRunning {
+		if ownsContainer(c, p.Name, o.ProjectID) && c.State == runtime.StateRunning {
 			running[c.Labels[LabelService]] = true
 		}
 	}
@@ -426,7 +435,7 @@ func (o *Orchestrator) checkNetworks(ctx context.Context, p *project.Project, sp
 		case n.External:
 		case !exists:
 			create = append(create, n)
-		case !ownsNetwork(rn, p.Name) || rn.Labels[LabelNetwork] != n.Key:
+		case !ownsNetwork(rn, p.Name, o.ProjectID) || rn.Labels[LabelNetwork] != n.Key:
 			return nil, fmt.Errorf("network %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(name), strconv.Quote(p.Name))
 		}
 	}
@@ -467,7 +476,7 @@ func (o *Orchestrator) checkVolumes(ctx context.Context, p *project.Project, spe
 		case v.External:
 		case !exists:
 			create = append(create, v)
-		case !ownsVolume(rv, p.Name) || rv.Labels[LabelVolume] != v.Key:
+		case !ownsVolume(rv, p.Name, o.ProjectID) || rv.Labels[LabelVolume] != v.Key:
 			return nil, fmt.Errorf("volume %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(v.Name), strconv.Quote(p.Name))
 		}
 	}
@@ -615,7 +624,8 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 		o.say("Container", id, "Removed (name changed)")
 	}
 	if c != nil {
-		sameConfig := c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash]
+		// A container from a version before the project ID gets the label now.
+		sameConfig := c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash] && c.Labels[LabelProjectID] == spec.Labels[LabelProjectID]
 		if !sameConfig && opts.OnlyExisting {
 			o.say("Container", spec.Name, "Configuration changed; run up to apply it")
 			sameConfig = true

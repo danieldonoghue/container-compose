@@ -35,6 +35,9 @@ const (
 	LabelNetworkName = LabelPrefix + "network-name"
 	// LabelVolumeName is set only for a volume with a `name:` from the file.
 	LabelVolumeName = LabelPrefix + "volume-name"
+	// LabelProjectID is a hash of the canonical project directory and the name (state.ProjectID). A file
+	// in another directory with the same project name does not own the resources (SECURITY.md T9).
+	LabelProjectID = LabelPrefix + "project-id"
 
 	defaultNetworkKey = "default"
 )
@@ -49,9 +52,16 @@ func NetworkName(project, key string) (string, error) {
 	return name, validate.NetworkName(name)
 }
 
+// sameProjectID: an empty id (no Compose file, only -p from the user) agrees with each resource. A
+// resource without the label is from a version before the label.
+func sameProjectID(labels map[string]string, id string) bool {
+	have := labels[LabelProjectID]
+	return id == "" || have == "" || have == id
+}
+
 // ownsContainer: the project owns a container only if the label and the name agree (SECURITY.md T9).
-func ownsContainer(c runtime.Container, project string) bool {
-	if c.Labels[LabelProject] != project {
+func ownsContainer(c runtime.Container, project, id string) bool {
+	if c.Labels[LabelProject] != project || !sameProjectID(c.Labels, id) {
 		return false
 	}
 	svc := c.Labels[LabelService]
@@ -88,9 +98,9 @@ func serviceContainerName(project string, s project.Service) (string, error) {
 
 // ownsVolume: the label and the name must agree, the same as for containers (SECURITY.md T9).
 // An external volume has no labels, so the project never owns it.
-func ownsVolume(v runtime.Volume, project string) bool {
+func ownsVolume(v runtime.Volume, project, id string) bool {
 	key := v.Labels[LabelVolume]
-	if v.Labels[LabelProject] != project || key == "" {
+	if v.Labels[LabelProject] != project || key == "" || !sameProjectID(v.Labels, id) {
 		return false
 	}
 	if custom := v.Labels[LabelVolumeName]; custom != "" {
@@ -99,9 +109,9 @@ func ownsVolume(v runtime.Volume, project string) bool {
 	return v.Name == project+"_"+key
 }
 
-func ownsNetwork(n runtime.Network, project string) bool {
+func ownsNetwork(n runtime.Network, project, id string) bool {
 	key := n.Labels[LabelNetwork]
-	if n.Labels[LabelProject] != project || key == "" {
+	if n.Labels[LabelProject] != project || key == "" || !sameProjectID(n.Labels, id) {
 		return false
 	}
 	if custom := n.Labels[LabelNetworkName]; custom != "" {

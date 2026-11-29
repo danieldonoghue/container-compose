@@ -327,3 +327,70 @@ func TestContainerNameAndEntrypoint(t *testing.T) {
 		t.Errorf("left %+v", cs)
 	}
 }
+
+// A Compose file in another directory with the same project name does not own the resources
+// (review finding 5). Only -p without a file (no ID) and resources without the label agree.
+func TestProjectIDOwnership(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	p := testProject()
+	p.Volumes = []project.Volume{{Key: "data", Name: "web_data"}}
+	p.Services[1].Mounts = []project.Mount{{Type: project.MountVolume, Source: "web_data", Target: "/data"}}
+	mine, _ := newOrch(rt)
+	mine.ProjectID = "aaaa"
+	if err := mine.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"web-app-1", "web-db-1"} {
+		if c, _ := rt.Inspect(ctx, id); c.Labels[LabelProjectID] != "aaaa" {
+			t.Errorf("%s labels %v", id, c.Labels)
+		}
+	}
+	nets, _ := rt.ListNetworks(ctx)
+	vols, _ := rt.ListVolumes(ctx)
+	if len(nets) == 0 || nets[len(nets)-1].Labels[LabelProjectID] != "aaaa" || len(vols) != 1 || vols[0].Labels[LabelProjectID] != "aaaa" {
+		t.Errorf("networks %v, volumes %v", nets, vols)
+	}
+
+	other, out := newOrch(rt)
+	other.ProjectID = "bbbb"
+	before := len(rt.Calls())
+	if err := other.Up(ctx, p, UpOptions{}); err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Errorf("up from another directory: %v", err)
+	}
+	if err := other.Down(ctx, p.Name, DownOptions{Volumes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
+		t.Errorf("another directory changed resources: %q\n%s", got, out)
+	}
+
+	noID, _ := newOrch(rt) // down -p web
+	if err := noID.Down(ctx, p.Name, DownOptions{Volumes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if cs, _ := rt.ListContainers(ctx, true); len(cs) != 0 {
+		t.Errorf("down -p left %v", cs)
+	}
+}
+
+func TestProjectIDLabelIsAddedToOlderContainers(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	old, _ := newOrch(rt)
+	if err := old.Up(ctx, testProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := newOrch(rt)
+	o.ProjectID = "aaaa"
+	before := len(rt.Calls())
+	if err := o.Up(ctx, testProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); !slices.Contains(got, "create web-app-1") {
+		t.Errorf("older container not recreated: %q", got)
+	}
+	if c, _ := rt.Inspect(ctx, "web-app-1"); c.Labels[LabelProjectID] != "aaaa" {
+		t.Errorf("labels %v", c.Labels)
+	}
+}

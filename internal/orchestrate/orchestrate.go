@@ -42,7 +42,9 @@ type Orchestrator struct {
 	PruneImageChecks func(ctx context.Context) error
 	Progress         io.Writer // lines such as "Container web-app-1  Started"
 	Version          string
-	StopTimeout      time.Duration
+	// ProjectID is state.ProjectID of the loaded Compose file, or "" when only -p names the project.
+	ProjectID   string
+	StopTimeout time.Duration
 
 	mu sync.Mutex // for Progress: up does work in parallel
 }
@@ -114,7 +116,7 @@ func (o *Orchestrator) Stop(ctx context.Context, proj string, services, order []
 	var run []runtime.Container
 	for _, c := range cs {
 		svc := c.Labels[LabelService]
-		if ownsContainer(c, proj) && c.State == runtime.StateRunning && (len(services) == 0 || contains(services, svc)) {
+		if ownsContainer(c, proj, o.ProjectID) && c.State == runtime.StateRunning && (len(services) == 0 || contains(services, svc)) {
 			run = append(run, c)
 		}
 	}
@@ -138,7 +140,7 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 	var owned []runtime.Container
 	for _, c := range containers {
 		switch {
-		case ownsContainer(c, proj):
+		case ownsContainer(c, proj, o.ProjectID):
 			owned = append(owned, c)
 		case c.Labels[LabelProject] == proj:
 			o.say("Container", strconv.Quote(c.ID), "Skipped (project label, but the name does not agree)")
@@ -169,7 +171,7 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 	}
 	for _, n := range nets {
 		switch {
-		case ownsNetwork(n, proj):
+		case ownsNetwork(n, proj, o.ProjectID):
 			if err := o.RT.DeleteNetwork(ctx, n.ID); err != nil {
 				errs = append(errs, err)
 				continue
@@ -198,7 +200,7 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 	}
 	for _, v := range vols {
 		switch {
-		case ownsVolume(v, proj):
+		case ownsVolume(v, proj, o.ProjectID):
 			if err := o.RT.DeleteVolume(ctx, v.Name); err != nil {
 				errs = append(errs, err)
 				continue
@@ -229,7 +231,7 @@ func (o *Orchestrator) PS(ctx context.Context, proj string, services []string, a
 	}
 	rows := []Row{}
 	for _, c := range containers {
-		if !ownsContainer(c, proj) || (!all && c.State != runtime.StateRunning) {
+		if !ownsContainer(c, proj, o.ProjectID) || (!all && c.State != runtime.StateRunning) {
 			continue
 		}
 		svc := c.Labels[LabelService]

@@ -157,6 +157,8 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 type env struct {
 	opts *GlobalOptions
 	deps Deps
+	// loaded is the project of the Compose file, if the command loaded one. It gives the project ID.
+	loaded *project.Project
 }
 
 // logger is the debug log on stderr (D5), or nil without --debug. The text handler quotes values,
@@ -189,6 +191,7 @@ func (e *env) load(ctx context.Context, w io.Writer) (*project.Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.loaded = p
 	if l := e.logger(w); l != nil {
 		l.Debug("project", "name", p.Name, "directory", p.Dir, "files", p.ComposeFiles, "services", len(p.Services))
 	}
@@ -211,6 +214,7 @@ func (e *env) projectName(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	e.loaded = p
 	return p.Name, nil
 }
 
@@ -238,7 +242,11 @@ func (e *env) orchestrator(ctx context.Context, progress io.Writer) (*orchestrat
 			}
 		}
 	}
-	return &orchestrate.Orchestrator{RT: rt, Progress: progress, Version: version.Version}, nil
+	o := &orchestrate.Orchestrator{RT: rt, Progress: progress, Version: version.Version}
+	if e.loaded != nil {
+		o.ProjectID = state.ProjectID(e.loaded.Dir, e.loaded.Name)
+	}
+	return o, nil
 }
 
 func (e *env) upCmd() *cobra.Command {
@@ -471,8 +479,10 @@ func (e *env) projectAndName(ctx context.Context) (*project.Project, string, err
 		return nil, "", err
 	}
 	if p, err := project.Load(ctx, e.projectOptions()); err == nil && p.Name == name {
+		e.loaded = p
 		return p, name, nil
 	}
+	e.loaded = nil
 	return nil, name, nil
 }
 

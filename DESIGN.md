@@ -136,6 +136,7 @@ Labels. The keys obey the stricter rule for network labels. The values never con
 | `dev.container-compose.config-hash` | sha256 of the normalised service model, and of the image digest for a service with `build`. `up` uses it to find changes |
 | `dev.container-compose.hosts-hash` | sha256 of the hosts file of the container. The tool uses it to find stale name resolution |
 | `dev.container-compose.version` | tool version |
+| `dev.container-compose.project-id` | `state.ProjectID`: a hash of the canonical project directory and the project name |
 | `dev.container-compose.container-name` | the `container_name` from the file (only if it is set) |
 | `dev.container-compose.stop-signal` / `.stop-timeout` | `stop_signal` and `stop_grace_period` (seconds), so `stop` and `down` use them also without the file |
 | `dev.container-compose.network-name` | the `name:` of a network from the file (only if it is set and the network is not external) |
@@ -145,7 +146,9 @@ Ownership: a project owns a resource only if **both** the name and the project l
 container, the name must be `<project>-<service>-1`, or the value of the `container-name` label. For a
 network or a volume, the name must be `<project>_<key>`, or the value of the `network-name` or
 `volume-name` label. An external network or volume has no labels, so the project never owns it. `down` never
-deletes a resource that has a correct name but no label.
+deletes a resource that has a correct name but no label. The `project-id` label must agree with the
+loaded Compose file. A command with `-p` and no Compose file has no ID, and a resource without the
+label is from an earlier version; both agree (SECURITY.md T9).
 
 ## 7. Plans and their execution
 

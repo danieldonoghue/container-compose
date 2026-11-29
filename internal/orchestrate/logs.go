@@ -37,7 +37,7 @@ func (o *Orchestrator) Logs(ctx context.Context, proj string, opts LogsOptions, 
 	var owned []runtime.Container
 	for _, c := range cs {
 		svc := c.Labels[LabelService]
-		if ownsContainer(c, proj) && (len(opts.Services) == 0 || contains(opts.Services, svc)) {
+		if ownsContainer(c, proj, o.ProjectID) && (len(opts.Services) == 0 || contains(opts.Services, svc)) {
 			owned = append(owned, c)
 		}
 	}
@@ -163,7 +163,7 @@ func (o *Orchestrator) Exec(ctx context.Context, proj, service string, opts Exec
 		return -1, err
 	}
 	for _, c := range cs {
-		if !ownsContainer(c, proj) || c.Labels[LabelService] != service {
+		if !ownsContainer(c, proj, o.ProjectID) || c.Labels[LabelService] != service {
 			continue
 		}
 		if c.State != runtime.StateRunning {
@@ -292,7 +292,7 @@ func (o *Orchestrator) anyRunning(ctx context.Context, proj string, services []s
 		return false, err
 	}
 	for _, c := range cs {
-		if ownsContainer(c, proj) && c.State == runtime.StateRunning && (len(services) == 0 || contains(services, c.Labels[LabelService])) {
+		if ownsContainer(c, proj, o.ProjectID) && c.State == runtime.StateRunning && (len(services) == 0 || contains(services, c.Labels[LabelService])) {
 			return true, nil
 		}
 	}
