@@ -267,7 +267,7 @@ gives `NXDOMAIN` [run].
   (`RuntimeService.swift:279-290`).
 - The root user in the container can write to `/etc/hosts` [run].
 
-**Built-in DNS (optional)** [src, not tested]:
+**Built-in DNS (optional)** [src, run]:
 
 - The API server has a DNS server. On the host, it listens on 127.0.0.1:2053. Containers send their
   queries through the gateway. It resolves `<container-id>.<domain>` **only if** a default domain is set.
@@ -285,6 +285,25 @@ gives `NXDOMAIN` [run].
   each network.
 - The docs say that bare names do not resolve on custom networks (apple/container#1809). Use the name
   with the domain (`docs/networking.md:93-103`).
+
+**Test of the built-in DNS** [run]. `[dns] domain = "test"` in `~/.config/container/config.toml`, then
+`container system stop` and `start`, without `sudo container system dns create`:
+
+- Each container got the hostname `<id>.test.` and the line `domain test` in `/etc/resolv.conf`.
+- The DNS server answered **NXDOMAIN** for `<id>.test`, for a fully qualified alias
+  (`--network n,alias=svc-a.proj.test`), and for a bare name with `--dns-search proj.test`. This was the
+  same on the default network and on a custom network. External names resolved normally.
+- The API server watches `/etc/resolver` at its start, and `container system dns list` was empty. Thus
+  the server answers only for a domain that `sudo container system dns create <domain>` made. That
+  command writes `/etc/resolver/<domain>`, which is a change to macOS networking (CLAUDE.md rule 8).
+- **Conclusion:** without an administrator step, the built-in DNS does not resolve container names.
+- The configuration persists. The service reads the user file at its start and keeps the values. When
+  we deleted the file and restarted, the domain `test` stayed active. A file with an empty `[dns]`
+  section, then a restart, removed the domain. After that, we deleted the file again and the value
+  stayed empty.
+- The old releases (0.1.0 to 0.4.1) had `container system dns default set <domain>`. 1.7.1 does not
+  have this command. The old `com.apple.container.defaults` domain can still exist on a Mac; on this
+  Mac it had only `network.subnet`.
 
 **Conclusion:** By default, the runtime does **not** resolve Compose service names. `container-compose`
 must supply this function (see DESIGN.md §8). Users who set a domain can use the built-in DNS as an
@@ -469,7 +488,5 @@ values: a container started correctly after the tool deleted the file.
 
 We will do a test for each question in the milestone that needs the answer:
 
-2. With `[dns] domain` set: do `<id>.<domain>` and fully qualified aliases resolve between containers on a
-   custom network? Does `--dns-search <project>.<domain>` make bare service names resolve? (Milestone 4)
 6. Does `container build` accept a build context outside the current directory? Does it accept
    `--build-arg` values that contain `=`? (Milestone 5)

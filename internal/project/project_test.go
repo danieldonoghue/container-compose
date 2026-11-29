@@ -809,3 +809,10 @@ func TestHealthFromImage(t *testing.T) {
 		t.Error("accepted an interval of 2h")
 	}
 }
+
+func TestDiscoveryHosts(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine}}\nx-container-compose: {discovery: hosts}\n"})
+	if p, err := load(t, Options{}); err != nil || p.Err() != nil {
+		t.Errorf("discovery hosts: %v %v", err, p.Err())
+	}
+}

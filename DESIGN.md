@@ -40,7 +40,7 @@ runtime has and does not have. [SECURITY.md](SECURITY.md) gives the security mod
 | D5 | Logs with `log/slog` from the standard library | No dependency |
 | D6 | Find resources by **labels**, not by name patterns | The runtime has no project concept and no label filter. Labels are reliable |
 | D7 | Name resolution with a **generated `/etc/hosts`** for each container (default) | By default, the runtime has no DNS for containers. This method needs no change to the host (see §8) |
-| D8 | Optional `dns` mode that uses the DNS of the runtime, if the user set `[dns] domain` | It continues to operate after restarts. It uses only supported functions |
+| D8 | (Not possible now.) An optional `dns` mode that uses the DNS of the runtime | A test showed that the built-in DNS resolves container names only after `sudo container system dns create <domain>`, which changes macOS networking (rule 8). Thus the tool has only the `hosts` mode. `x-container-compose: {discovery: ...}` gives an error finding (APPLE_CONTAINER.md §4) |
 | D9 | Published ports bind to **127.0.0.1** if the file gives no host IP | This is safer than the 0.0.0.0 default of the runtime. It is different from Docker, so we document it and show a message one time |
 | D10 | The orchestrator does health checks with `container exec` | The runtime has no health checks |
 | D11 | One-shot services (for `service_completed_successfully`) start **attached** | `inspect` does not give exit codes |
@@ -237,14 +237,13 @@ Properties and limits:
 - `ps` does not show stale containers yet.
 - The hostname in a container stays the container name, because the runtime has no `--hostname`.
 
-### `dns` mode (optional: `--discovery=dns` or `x-container-compose: {discovery: dns}`)
+### `dns` mode (not possible now)
 
-The tool uses this mode only if the runtime has a default DNS domain. Each container gets the alias
-`<service>.<project>.<domain>` on each project network, and `--dns-search <project>.<domain>`. Thus bare
-service names resolve through the DNS of the runtime. Restarts do not make a container stale. The aliases
-must be unique on the system. The project name in the alias makes them unique. The tool never makes or
-changes the domain. The tool supplies this mode only after a test answers open question 2 in
-APPLE_CONTAINER.md.
+A test answered open question 2: the built-in DNS of the runtime resolves container names only after
+an administrator runs `sudo container system dns create <domain>`. That command writes
+`/etc/resolver/<domain>`, which is a change to macOS networking. CLAUDE.md rule 8 forbids it for normal
+use. Thus the tool has only the `hosts` mode (D8). If a later runtime version serves names without
+this step, examine this decision again.
 
 ## 9. Runtime adapter
 

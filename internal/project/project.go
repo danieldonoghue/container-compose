@@ -454,7 +454,11 @@ func extensionFindings(ext any, strict *bool) []Finding {
 				*strict = true
 			}
 		case "discovery":
-			fs = append(fs, Finding{Severity: Failure, Field: ExtensionKey + ".discovery", Message: "name resolution is not supported yet (Milestone 4)"})
+			// hosts is the only mode. The built-in DNS needs an administrator step (DESIGN.md D8).
+			if v != "hosts" {
+				fs = append(fs, Finding{Severity: Failure, Field: ExtensionKey + ".discovery",
+					Message: fmt.Sprintf("discovery %s is not possible; only hosts is supported (DESIGN.md D8)", strconv.Quote(fmt.Sprint(v)))})
+			}
 		default:
 			fs = append(fs, Finding{Severity: Failure, Field: ExtensionKey + "." + k, Message: "unknown setting"})
 		}
