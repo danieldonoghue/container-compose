@@ -162,6 +162,9 @@ func (mc mountContext) sensitive(p string) string {
 		return "below /var/run"
 	case contains(p, "/private/var/run"):
 		return "a directory that contains /var/run"
+	case within("/.vol", p):
+		// /.vol/<device>/<inode> names each directory of a volume by its inode, past the checks above.
+		return "below /.vol"
 	}
 	for _, d := range sensitiveInHome {
 		if sameOrBelow(filepath.Join(mc.home, d), p) {

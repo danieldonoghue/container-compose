@@ -615,6 +615,7 @@ func TestBindMountRules(t *testing.T) {
 		// Directories above the home directory through the firmlink root (third review, finding 3).
 		cases["/System/Volumes/Data:/d"] = refused
 		cases["/private/var:/v"] = refused
+		cases["/.vol:/v"] = refused // fourth review, F3
 	}
 	os.MkdirAll(filepath.Join(home, ".kube"), 0o755)
 	for spec, w := range cases {
