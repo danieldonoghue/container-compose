@@ -13,11 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/danieldonoghue/container-compose/internal/orchestrate"
+	"github.com/danieldonoghue/container-compose/internal/plan"
 	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
 	"github.com/danieldonoghue/container-compose/internal/state"
@@ -203,7 +205,8 @@ func (e *env) orchestrator(progress io.Writer) (*orchestrate.Orchestrator, error
 }
 
 func (e *env) upCmd() *cobra.Command {
-	var detach bool
+	var detach, dryRun bool
+	uo := orchestrate.UpOptions{}
 	cmd := &cobra.Command{
 		Use:   "up [SERVICE...]",
 		Short: "Create and start the services",
@@ -211,14 +214,27 @@ func (e *env) upCmd() *cobra.Command {
 			if err := e.check(); err != nil {
 				return err
 			}
-			if !detach {
+			if !detach && !dryRun {
 				return fmt.Errorf("up without -d: %w", ErrNotImplemented)
+			}
+			if uo.Parallel < 1 {
+				return usageError{fmt.Errorf("--parallel must be 1 or more")}
+			}
+			if uo.WaitTimeout <= 0 || uo.WaitTimeout > time.Hour {
+				return usageError{fmt.Errorf("--wait-timeout must be more than 0 and 1h or less")}
 			}
 			p, err := e.load(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
-			// Examine the state root at each up (SECURITY.md §3). Milestone 2 writes no files yet.
+			if dryRun {
+				pl, err := plan.Build(p, args)
+				if err != nil {
+					return err
+				}
+				return pl.Write(cmd.OutOrStdout(), func(s string) string { return orchestrate.ContainerNameFor(p, s) })
+			}
+			// Examine the state root at each up (SECURITY.md §3). No files are written yet.
 			sr, err := state.Open(e.deps.StateDir)
 			if err != nil {
 				return err
@@ -233,10 +249,15 @@ func (e *env) upCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return o.Up(cmd.Context(), p, args)
+			uo.Services = args
+			return o.Up(cmd.Context(), p, uo)
 		},
 	}
-	cmd.Flags().BoolVarP(&detach, "detach", "d", false, "Start the containers in the background")
+	f := cmd.Flags()
+	f.BoolVarP(&detach, "detach", "d", false, "Start the containers in the background")
+	f.BoolVar(&dryRun, "dry-run", false, "Show the plan and change nothing")
+	f.IntVar(&uo.Parallel, "parallel", orchestrate.DefaultParallel, "Maximum number of services that start at the same time")
+	f.DurationVar(&uo.WaitTimeout, "wait-timeout", orchestrate.DefaultWaitTimeout, "Time limit for a one-shot service to complete")
 	return cmd
 }
 

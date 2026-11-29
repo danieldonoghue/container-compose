@@ -1,0 +1,357 @@
+package orchestrate
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/danieldonoghue/container-compose/internal/plan"
+	"github.com/danieldonoghue/container-compose/internal/project"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
+)
+
+const (
+	DefaultParallel    = 4
+	DefaultWaitTimeout = 120 * time.Second
+	rollbackTimeout    = 2 * time.Minute
+	tailLines          = 20
+)
+
+type UpOptions struct {
+	Services    []string // empty: all services
+	Parallel    int      // the maximum number of services that do runtime work at the same time
+	WaitTimeout time.Duration
+}
+
+// ContainerNameFor gives the container name of a service, for messages and --dry-run.
+func ContainerNameFor(p *project.Project, service string) string {
+	s, _ := p.Service(service)
+	name, _ := serviceContainerName(p.Name, s)
+	return name
+}
+
+func (o *Orchestrator) containerSpec(proj string, s project.Service, netName string) (runtime.ContainerSpec, error) {
+	name, err := serviceContainerName(proj, s)
+	if err != nil {
+		return runtime.ContainerSpec{}, err
+	}
+	spec := runtime.ContainerSpec{
+		Name:       name,
+		Image:      s.Image,
+		Command:    s.Command,
+		WorkingDir: s.WorkingDir,
+		Networks:   []string{netName},
+	}
+	// The runtime takes one executable. The other entrypoint words go before the command.
+	if len(s.Entrypoint) > 0 {
+		spec.Entrypoint = s.Entrypoint[0]
+		spec.Command = append(append([]string{}, s.Entrypoint[1:]...), s.Command...)
+	}
+	spec.Labels = map[string]string{
+		LabelProject:    proj,
+		LabelService:    s.Name,
+		LabelConfigHash: configHash(spec),
+		LabelVersion:    o.Version,
+	}
+	if s.ContainerName != "" {
+		spec.Labels[LabelContainerName] = s.ContainerName
+	}
+	return spec, nil
+}
+
+// journal holds what this `up` changed, so a failure can reverse it (D13).
+type journal struct {
+	mu       sync.Mutex
+	network  string   // made by this up
+	created  []string // containers made by this up
+	started  []string // existing containers that this up only started
+	replaced []string // containers that this up deleted to make again; they cannot come back
+}
+
+func (j *journal) add(list *[]string, id string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	*list = append(*list, id)
+}
+
+// Up runs the plan: the default network, then each service when its dependencies meet their
+// conditions (DESIGN.md §7).
+func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOptions) (err error) {
+	if opts.Parallel <= 0 {
+		opts.Parallel = DefaultParallel
+	}
+	if opts.WaitTimeout <= 0 {
+		opts.WaitTimeout = DefaultWaitTimeout
+	}
+	pl, err := plan.Build(p, opts.Services)
+	if err != nil {
+		return err
+	}
+	netName, err := NetworkName(p.Name, defaultNetworkKey)
+	if err != nil {
+		return err
+	}
+	specs := map[string]runtime.ContainerSpec{}
+	for _, st := range pl.Steps {
+		s, _ := p.Service(st.Service)
+		spec, err := o.containerSpec(p.Name, s, netName)
+		if err != nil {
+			return err
+		}
+		specs[st.Service] = spec
+	}
+
+	// Find conflicts before the first change.
+	nets, err := o.RT.ListNetworks(ctx)
+	if err != nil {
+		return err
+	}
+	netExists := false
+	for _, n := range nets {
+		if n.ID == netName {
+			if !ownsNetwork(n, p.Name) {
+				return fmt.Errorf("network %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(netName), strconv.Quote(p.Name))
+			}
+			netExists = true
+		}
+	}
+	containers, err := o.RT.ListContainers(ctx, true)
+	if err != nil {
+		return err
+	}
+	existing := map[string]*runtime.Container{}
+	for i, c := range containers {
+		for svc, spec := range specs {
+			if c.ID != spec.Name {
+				continue
+			}
+			if !ownsContainer(c, p.Name) || c.Labels[LabelService] != svc {
+				return fmt.Errorf("container %s exists, but project %s does not own it (labels do not agree)", strconv.Quote(c.ID), strconv.Quote(p.Name))
+			}
+			existing[svc] = &containers[i]
+		}
+	}
+
+	j := &journal{}
+	defer func() {
+		if err != nil {
+			if rbErr := o.rollback(ctx, j); rbErr != nil {
+				err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
+			}
+		}
+	}()
+	if !netExists {
+		err := o.RT.CreateNetwork(ctx, runtime.NetworkSpec{Name: netName, Labels: map[string]string{
+			LabelProject: p.Name,
+			LabelNetwork: defaultNetworkKey,
+			LabelVersion: o.Version,
+		}})
+		if err != nil {
+			return err
+		}
+		j.network = netName
+		o.say("Network", netName, "Created")
+	}
+	return o.execute(ctx, pl, specs, existing, j, opts)
+}
+
+type outcome struct {
+	done chan struct{}
+	err  error // set before done is closed
+}
+
+// errSkipped marks a service that did not start because of an earlier failure. It is not a cause.
+var errSkipped = errors.New("skipped")
+
+func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[string]runtime.ContainerSpec,
+	existing map[string]*runtime.Container, j *journal, opts UpOptions) error {
+	// After the first failure, no new work starts. Work in progress uses ctx, so it can complete.
+	failCtx, fail := context.WithCancel(ctx)
+	defer fail()
+	sem := make(chan struct{}, opts.Parallel)
+	outcomes := map[string]*outcome{}
+	for _, st := range pl.Steps {
+		outcomes[st.Service] = &outcome{done: make(chan struct{})}
+	}
+
+	var wg sync.WaitGroup
+	for _, st := range pl.Steps {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out := outcomes[st.Service]
+			defer close(out.done)
+			out.err = o.runStep(ctx, failCtx, st, specs[st.Service], existing[st.Service], outcomes, sem, j, opts)
+			if out.err != nil && !errors.Is(out.err, errSkipped) {
+				fail()
+			}
+		}()
+	}
+	wg.Wait()
+
+	var errs []error
+	for _, st := range pl.Steps {
+		if err := outcomes[st.Service].err; err != nil && !errors.Is(err, errSkipped) {
+			errs = append(errs, fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err))
+		}
+	}
+	if len(errs) == 0 && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errors.Join(errs...)
+}
+
+func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, spec runtime.ContainerSpec,
+	c *runtime.Container, outcomes map[string]*outcome, sem chan struct{}, j *journal, opts UpOptions) error {
+	// A one-shot dependency is done when it completes; a service with service_started is done when it
+	// starts. Both close done. The outcome tells which.
+	for _, w := range st.Waits {
+		dep := outcomes[w.Service]
+		select {
+		case <-dep.done:
+		case <-failCtx.Done():
+			return errSkipped
+		}
+		if dep.err != nil {
+			return errSkipped
+		}
+	}
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	case <-failCtx.Done():
+		return errSkipped
+	}
+	if failCtx.Err() != nil {
+		return errSkipped
+	}
+
+	if c != nil {
+		if c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash] {
+			switch {
+			case st.OneShot && c.State == runtime.StateRunning:
+				return errors.New("the container runs, so the tool cannot wait for it to complete; stop it first")
+			case st.OneShot:
+				return o.runOneShot(ctx, spec.Name, opts.WaitTimeout)
+			case c.State == runtime.StateRunning:
+				o.say("Container", spec.Name, "Running")
+				return nil
+			}
+			if err := o.RT.Start(ctx, spec.Name); err != nil {
+				return err
+			}
+			j.add(&j.started, spec.Name)
+			o.say("Container", spec.Name, "Started")
+			return nil
+		}
+		// The configuration changed. The runtime cannot change a container in place.
+		if c.State == runtime.StateRunning {
+			if err := o.RT.Stop(ctx, spec.Name, o.stopTimeout()); err != nil {
+				return err
+			}
+		}
+		if err := o.RT.Delete(ctx, spec.Name, true); err != nil {
+			return err
+		}
+		j.add(&j.replaced, spec.Name)
+		o.say("Container", spec.Name, "Removed (configuration changed)")
+	}
+	if _, err := o.RT.Create(ctx, spec); err != nil {
+		return err
+	}
+	j.add(&j.created, spec.Name)
+	o.say("Container", spec.Name, "Created")
+	if st.OneShot {
+		return o.runOneShot(ctx, spec.Name, opts.WaitTimeout)
+	}
+	if err := o.RT.Start(ctx, spec.Name); err != nil {
+		return err
+	}
+	o.say("Container", spec.Name, "Started")
+	return nil
+}
+
+// runOneShot runs the container attached and waits for its exit code (D11).
+func (o *Orchestrator) runOneShot(ctx context.Context, id string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	o.say("Container", id, "Running to completion")
+	tail := &tailBuffer{max: 64 << 10}
+	code, err := o.RT.RunAttached(ctx, id, tail)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("did not complete in %v%s", timeout, tail.lines(tailLines))
+	}
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("exited with code %d%s", code, tail.lines(tailLines))
+	}
+	o.say("Container", id, "Completed")
+	return nil
+}
+
+// rollback reverses the journal from the last item to the first. It also runs after Ctrl-C, so it
+// uses a context that the cancel of ctx does not stop.
+func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+	var errs []error
+	for i := len(j.created) - 1; i >= 0; i-- {
+		if err := o.RT.Delete(ctx, j.created[i], true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			errs = append(errs, err)
+			continue
+		}
+		o.say("Container", j.created[i], "Removed (rollback)")
+	}
+	for i := len(j.started) - 1; i >= 0; i-- {
+		if err := o.RT.Stop(ctx, j.started[i], o.stopTimeout()); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.say("Container", j.started[i], "Stopped (rollback)")
+	}
+	if j.network != "" {
+		if err := o.RT.DeleteNetwork(ctx, j.network); err != nil {
+			errs = append(errs, err)
+		} else {
+			o.say("Network", j.network, "Removed (rollback)")
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// tailBuffer keeps the last max bytes of the output of a one-shot service.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.max; over > 0 {
+		t.buf = t.buf[over:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) lines(n int) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ls := strings.Split(strings.TrimRight(string(bytes.ToValidUTF8(t.buf, []byte("?"))), "\n"), "\n")
+	if len(ls) == 1 && ls[0] == "" {
+		return ""
+	}
+	if len(ls) > n {
+		ls = ls[len(ls)-n:]
+	}
+	return "; last output:\n    " + strings.Join(ls, "\n    ")
+}

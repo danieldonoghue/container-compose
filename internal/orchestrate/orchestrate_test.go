@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,15 +36,22 @@ func mutating(calls []string) []string {
 	return out
 }
 
+func sorted(s []string) []string {
+	s = slices.Clone(s)
+	slices.Sort(s)
+	return s
+}
+
 func TestUpCreatesNetworkAndContainers(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
 	o, _ := newOrch(rt)
-	if err := o.Up(ctx, testProject(), nil); err != nil {
+	if err := o.Up(ctx, testProject(), UpOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"network create web_default", "create web-app-1", "start web-app-1", "create web-db-1", "start web-db-1"}
-	if got := mutating(rt.Calls()); !reflect.DeepEqual(got, want) {
+	// app and db have no dependencies, so they can start in either sequence.
+	want := []string{"create web-app-1", "create web-db-1", "network create web_default", "start web-app-1", "start web-db-1"}
+	if got := sorted(mutating(rt.Calls())); !reflect.DeepEqual(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 	c, _ := rt.Inspect(ctx, "web-app-1")
@@ -56,10 +64,10 @@ func TestUpTwiceChangesNothing(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
 	o, out := newOrch(rt)
-	_ = o.Up(ctx, testProject(), nil)
+	_ = o.Up(ctx, testProject(), UpOptions{})
 	before := len(rt.Calls())
 	out.Reset()
-	if err := o.Up(ctx, testProject(), nil); err != nil {
+	if err := o.Up(ctx, testProject(), UpOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
@@ -74,16 +82,16 @@ func TestUpStartsStoppedAndRecreatesChanged(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
 	o, _ := newOrch(rt)
-	_ = o.Up(ctx, testProject(), nil)
+	_ = o.Up(ctx, testProject(), UpOptions{})
 	_ = rt.Stop(ctx, "web-db-1", 0)
 	p := testProject()
 	p.Services[0].Command = []string{"sleep", "60"}
 	before := len(rt.Calls())
-	if err := o.Up(ctx, p, nil); err != nil {
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"stop web-app-1", "delete web-app-1", "create web-app-1", "start web-app-1", "start web-db-1"}
-	if got := mutating(rt.Calls()[before:]); !reflect.DeepEqual(got, want) {
+	want := []string{"create web-app-1", "delete web-app-1", "start web-app-1", "start web-db-1", "stop web-app-1"}
+	if got := sorted(mutating(rt.Calls()[before:])); !reflect.DeepEqual(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 }
@@ -91,7 +99,7 @@ func TestUpStartsStoppedAndRecreatesChanged(t *testing.T) {
 func TestUpSelectedServices(t *testing.T) {
 	rt := fake.New()
 	o, _ := newOrch(rt)
-	if err := o.Up(context.Background(), testProject(), []string{"db", "db"}); err != nil {
+	if err := o.Up(context.Background(), testProject(), UpOptions{Services: []string{"db", "db"}}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"network create web_default", "create web-db-1", "start web-db-1"}
@@ -99,7 +107,7 @@ func TestUpSelectedServices(t *testing.T) {
 		t.Errorf("calls %q", got)
 	}
 	var pe *project.Error
-	if err := o.Up(context.Background(), testProject(), []string{"nothere"}); !errors.As(err, &pe) {
+	if err := o.Up(context.Background(), testProject(), UpOptions{Services: []string{"nothere"}}); !errors.As(err, &pe) {
 		t.Errorf("got %v, want a project.Error", err)
 	}
 }
@@ -109,7 +117,7 @@ func TestUpRollsBackOnFailure(t *testing.T) {
 	rt := fake.New()
 	rt.FailOn("start", "web-db-1", errors.New("boom"))
 	o, _ := newOrch(rt)
-	err := o.Up(ctx, testProject(), nil)
+	err := o.Up(ctx, testProject(), UpOptions{})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("got %v", err)
 	}
@@ -124,10 +132,10 @@ func TestUpRollbackKeepsWhatExisted(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
 	o, _ := newOrch(rt)
-	_ = o.Up(ctx, testProject(), []string{"app"})
+	_ = o.Up(ctx, testProject(), UpOptions{Services: []string{"app"}})
 	_ = rt.Stop(ctx, "web-app-1", 0)
 	rt.FailOn("create", "web-db-1", errors.New("boom"))
-	if err := o.Up(ctx, testProject(), nil); err == nil {
+	if err := o.Up(ctx, testProject(), UpOptions{}); err == nil {
 		t.Fatal("no error")
 	}
 	// The network and web-app-1 existed before. The rollback only stops web-app-1 again.
@@ -147,7 +155,7 @@ func TestUpRollbackAfterCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	rt.FailOn("start", "web-db-1", context.Canceled)
 	cancel()
-	if err := o.Up(ctx, testProject(), nil); err == nil {
+	if err := o.Up(ctx, testProject(), UpOptions{}); err == nil {
 		t.Fatal("no error")
 	}
 	cs, _ := rt.ListContainers(context.Background(), true)
@@ -161,14 +169,14 @@ func TestUpRefusesForeignResources(t *testing.T) {
 	rt := fake.New()
 	rt.AddNetwork(runtime.Network{ID: "web_default", Labels: map[string]string{}})
 	o, _ := newOrch(rt)
-	if err := o.Up(ctx, testProject(), nil); err == nil || !strings.Contains(err.Error(), "does not own") {
+	if err := o.Up(ctx, testProject(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "does not own") {
 		t.Errorf("got %v", err)
 	}
 
 	rt = fake.New()
 	rt.AddContainer(runtime.ContainerSpec{Name: "web-app-1", Image: "alpine"}, true)
 	o, _ = newOrch(rt)
-	if err := o.Up(ctx, testProject(), nil); err == nil || !strings.Contains(err.Error(), "does not own") {
+	if err := o.Up(ctx, testProject(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "does not own") {
 		t.Errorf("got %v", err)
 	}
 	if c, err := rt.Inspect(ctx, "web-app-1"); err != nil || c.State != runtime.StateRunning {
@@ -180,14 +188,14 @@ func TestDownDeletesOnlyOwned(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
 	o, out := newOrch(rt)
-	_ = o.Up(ctx, testProject(), nil)
+	_ = o.Up(ctx, testProject(), UpOptions{})
 	// The same label, but a name that does not agree: not ours.
 	rt.AddContainer(runtime.ContainerSpec{Name: "other-app-1", Image: "alpine",
 		Labels: map[string]string{LabelProject: "web", LabelService: "app"}}, true)
 	// Another project.
 	other := testProject()
 	other.Name = "web2"
-	_ = o.Up(ctx, other, nil)
+	_ = o.Up(ctx, other, UpOptions{})
 	out.Reset()
 
 	if err := o.Down(ctx, "web"); err != nil {
@@ -217,7 +225,7 @@ func TestDownContinuesWhenStopFails(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
 	o, _ := newOrch(rt)
-	_ = o.Up(ctx, testProject(), nil)
+	_ = o.Up(ctx, testProject(), UpOptions{})
 	rt.FailOn("stop", "web-app-1", errors.New("VZErrorDomain"))
 	if err := o.Down(ctx, "web"); err != nil {
 		t.Fatal(err)
@@ -231,7 +239,7 @@ func TestDownReportsDeleteFailure(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
 	o, _ := newOrch(rt)
-	_ = o.Up(ctx, testProject(), nil)
+	_ = o.Up(ctx, testProject(), UpOptions{})
 	rt.FailOn("delete", "web-app-1", errors.New("boom"))
 	err := o.Down(ctx, "web")
 	if err == nil {
@@ -247,7 +255,7 @@ func TestPS(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
 	o, _ := newOrch(rt)
-	_ = o.Up(ctx, testProject(), nil)
+	_ = o.Up(ctx, testProject(), UpOptions{})
 	_ = rt.Stop(ctx, "web-db-1", 0)
 	rt.AddContainer(runtime.ContainerSpec{Name: "x-app-1", Image: "alpine",
 		Labels: map[string]string{LabelProject: "web", LabelService: "app"}}, true)
@@ -277,7 +285,7 @@ func TestNames(t *testing.T) {
 	p.Services[0].Name = strings.Repeat("s", 60)
 	rt := fake.New()
 	o, _ := newOrch(rt)
-	if err := o.Up(context.Background(), p, nil); err == nil {
+	if err := o.Up(context.Background(), p, UpOptions{}); err == nil {
 		t.Error("accepted a long name")
 	}
 	if len(rt.Calls()) != 0 {
@@ -293,7 +301,7 @@ func TestContainerNameAndEntrypoint(t *testing.T) {
 		Name: "db", Image: "postgres:17", ContainerName: "my-db",
 		Entrypoint: []string{"tini", "--"}, Command: []string{"postgres"}, WorkingDir: "/srv",
 	}}}
-	if err := o.Up(ctx, p, nil); err != nil {
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := rt.Inspect(ctx, "my-db")

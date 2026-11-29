@@ -173,6 +173,36 @@ func TestConfig(t *testing.T) {
 	}
 }
 
+func TestUpDryRun(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(`name: shop
+services:
+  app: {image: alpine, depends_on: {migrate: {condition: service_completed_successfully}}}
+  migrate: {image: alpine, container_name: shop-migrations}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fake.New()
+	deps := testDeps(t, rt, dir, nil)
+	out, _, err := run(t, deps, "up", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "1. migrate (container shop-migrations): create and run to completion (attached)\n" +
+		"2. app (container shop-app-1): create and start, after migrate completed successfully\n"
+	if out != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out, want)
+	}
+	if len(rt.Calls()) != 0 {
+		t.Errorf("--dry-run called the runtime: %q", rt.Calls())
+	}
+	for _, args := range [][]string{{"up", "-d", "--parallel", "0"}, {"up", "-d", "--wait-timeout", "2h"}} {
+		if _, _, err := run(t, deps, args...); ExitCode(err) != 2 {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
 func TestPluginHelpName(t *testing.T) {
 	var out bytes.Buffer
 	root := NewRoot("/usr/local/libexec/container-plugins/compose/bin/compose", &out, &bytes.Buffer{})

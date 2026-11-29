@@ -156,6 +156,13 @@ deletes a resource that has a correct name but no label.
 - **Execution:** the executor starts a service when all its dependencies have their conditions. It does
   not wait for a full level to complete. Concurrency has a limit (`--parallel`, default 4). Pulls and
   builds of images occur first. Builds occur one at a time, because one builder VM does all builds.
+- **One-shot services:** if a selected service waits for a service with
+  `service_completed_successfully`, the executor runs that service attached (`start --attach`) and reads
+  the exit code (D11). Each dependent of a one-shot service waits until it completes, also with the
+  condition `service_started`, because the tool cannot see the start inside an attached run.
+  `--wait-timeout` limits the run. If the exit code is not 0, the error shows the last 20 lines of its
+  output. A stopped one-shot container with the same configuration runs again at each `up`. If it runs,
+  `up` gives an error.
 - **Wait:** no fixed delays. Each wait polls at a short fixed interval and stops at a time limit
   (`--wait-timeout`, default 120 s). Health checks use their own `interval`, `timeout`, `retries`,
   `start_period` and `start_interval`. Each wait stops when the context is cancelled (Ctrl-C).

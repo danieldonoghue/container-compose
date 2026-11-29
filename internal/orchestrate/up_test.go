@@ -1,0 +1,223 @@
+package orchestrate
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/danieldonoghue/container-compose/internal/project"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/runtime/fake"
+)
+
+func dep(s, cond string) project.Dependency {
+	return project.Dependency{Service: s, Condition: cond, Required: true}
+}
+
+// shop: app needs db (started) and migrate (completed); migrate needs db.
+func shop() *project.Project {
+	return &project.Project{Name: "shop", Services: []project.Service{
+		{Name: "app", Image: "alpine", DependsOn: []project.Dependency{
+			dep("db", project.ConditionStarted), dep("migrate", project.ConditionCompleted)}},
+		{Name: "db", Image: "postgres:17"},
+		{Name: "migrate", Image: "alpine", DependsOn: []project.Dependency{dep("db", project.ConditionStarted)}},
+		{Name: "other", Image: "alpine"},
+	}}
+}
+
+func indexOf(calls []string, call string) int { return slices.Index(calls, call) }
+
+func TestUpDependencySequence(t *testing.T) {
+	rt := fake.New()
+	o, out := newOrch(rt)
+	if err := o.Up(context.Background(), shop(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()
+	dbStart := indexOf(calls, "start shop-db-1")
+	migrate := indexOf(calls, "start --attach shop-migrate-1")
+	appCreate := indexOf(calls, "create shop-app-1")
+	if dbStart < 0 || migrate < dbStart || appCreate < migrate {
+		t.Errorf("wrong sequence: %q", calls)
+	}
+	if indexOf(calls, "start shop-migrate-1") >= 0 {
+		t.Error("a one-shot service was started detached")
+	}
+	if !strings.Contains(out.String(), "shop-migrate-1  Completed") {
+		t.Errorf("output %q", out.String())
+	}
+}
+
+func TestUpOneShotFailure(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetExit("shop-migrate-1", 3, "applying 0001\nerror: \x1b[31mno table\n")
+	o, _ := newOrch(rt)
+	err := o.Up(ctx, shop(), UpOptions{})
+	if err == nil || !strings.Contains(err.Error(), `service "migrate": exited with code 3`) || !strings.Contains(err.Error(), "no table") {
+		t.Fatalf("got %v", err)
+	}
+	if strings.Contains(err.Error(), `service "app"`) {
+		t.Errorf("a skipped service is shown as a cause: %v", err)
+	}
+	if indexOf(rt.Calls(), "create shop-app-1") >= 0 {
+		t.Error("app was created after its dependency failed")
+	}
+	// Rollback: nothing of this up stays.
+	if cs, _ := rt.ListContainers(ctx, true); len(cs) != 0 {
+		t.Errorf("left %v", cs)
+	}
+	if nets, _ := rt.ListNetworks(ctx); len(nets) != 1 {
+		t.Errorf("left %v", nets)
+	}
+}
+
+func TestUpOneShotRunsAgain(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	_ = o.Up(ctx, shop(), UpOptions{})
+	before := len(rt.Calls())
+	if err := o.Up(ctx, shop(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got := mutating(rt.Calls()[before:])
+	if !slices.Equal(got, []string{"start --attach shop-migrate-1"}) {
+		t.Errorf("second up: %q", got)
+	}
+}
+
+func TestUpOneShotTimeout(t *testing.T) {
+	rt := &slowRuntime{Runtime: fake.New(), delay: time.Second}
+	o, _ := newOrch(rt)
+	err := o.Up(context.Background(), shop(), UpOptions{WaitTimeout: 50 * time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "did not complete in 50ms") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// slowRuntime blocks RunAttached until its context ends or the delay passes.
+type slowRuntime struct {
+	*fake.Runtime
+	delay time.Duration
+}
+
+func (s *slowRuntime) RunAttached(ctx context.Context, id string, out io.Writer) (int, error) {
+	select {
+	case <-ctx.Done():
+		return -1, ctx.Err()
+	case <-time.After(s.delay):
+	}
+	return s.Runtime.RunAttached(ctx, id, out)
+}
+
+func TestUpParallelLimit(t *testing.T) {
+	var services []project.Service
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		services = append(services, project.Service{Name: n, Image: "alpine"})
+	}
+	p := &project.Project{Name: "par", Services: services}
+	for _, limit := range []int{1, 3} {
+		rt := &countingRuntime{Runtime: fake.New()}
+		o, _ := newOrch(rt)
+		if err := o.Up(context.Background(), p, UpOptions{Parallel: limit}); err != nil {
+			t.Fatal(err)
+		}
+		if max := rt.max.Load(); max > int32(limit) || max < 1 {
+			t.Errorf("limit %d: %d services did work at the same time", limit, max)
+		}
+	}
+}
+
+// countingRuntime counts the Create calls in progress.
+type countingRuntime struct {
+	*fake.Runtime
+	now, max atomic.Int32
+}
+
+func (c *countingRuntime) Create(ctx context.Context, spec runtime.ContainerSpec) (string, error) {
+	n := c.now.Add(1)
+	defer c.now.Add(-1)
+	for {
+		m := c.max.Load()
+		if n <= m || c.max.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(10 * time.Millisecond)
+	return c.Runtime.Create(ctx, spec)
+}
+
+// A failure stops new work, but work in progress completes, and the rollback removes it too.
+func TestUpFailureStopsNewWork(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.FailOn("start", "shop-db-1", errors.New("boom"))
+	o, _ := newOrch(rt)
+	err := o.Up(ctx, shop(), UpOptions{Parallel: 1})
+	if err == nil || !strings.Contains(err.Error(), `service "db": boom`) {
+		t.Fatalf("got %v", err)
+	}
+	for _, c := range []string{"create shop-migrate-1", "create shop-app-1"} {
+		if indexOf(rt.Calls(), c) >= 0 {
+			t.Errorf("%s ran after the failure", c)
+		}
+	}
+	if cs, _ := rt.ListContainers(ctx, true); len(cs) != 0 {
+		t.Errorf("left %v", cs)
+	}
+}
+
+func TestUpCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	rt := &cancelRuntime{Runtime: fake.New(), cancel: cancel}
+	o, _ := newOrch(rt)
+	err := o.Up(ctx, shop(), UpOptions{})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v", err)
+	}
+	if cs, _ := rt.ListContainers(context.Background(), true); len(cs) != 0 {
+		t.Errorf("the rollback did not run after Ctrl-C: %v", cs)
+	}
+}
+
+// cancelRuntime cancels the context (as Ctrl-C does) at the first start.
+type cancelRuntime struct {
+	*fake.Runtime
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (c *cancelRuntime) Start(ctx context.Context, id string) error {
+	c.once.Do(c.cancel)
+	return ctx.Err()
+}
+
+func TestUpChecksConflictsBeforeChanges(t *testing.T) {
+	rt := fake.New()
+	rt.AddContainer(runtime.ContainerSpec{Name: "shop-other-1", Image: "alpine"}, false)
+	o, _ := newOrch(rt)
+	if err := o.Up(context.Background(), shop(), UpOptions{}); err == nil {
+		t.Fatal("no error")
+	}
+	if got := mutating(rt.Calls()); len(got) != 0 {
+		t.Errorf("changes before the conflict check: %q", got)
+	}
+}
+
+func TestUpRunningOneShot(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	_ = o.Up(ctx, shop(), UpOptions{})
+	_ = rt.Start(ctx, "shop-migrate-1")
+	if err := o.Up(ctx, shop(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "cannot wait") {
+		t.Errorf("got %v", err)
+	}
+}
