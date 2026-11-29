@@ -1,0 +1,307 @@
+package project
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/compose-spec/compose-go/v2/types"
+)
+
+// Each field of types.ServiceConfig must have a group. A new compose-go version can add fields.
+func TestEachFieldHasAGroup(t *testing.T) {
+	seen := map[string]bool{}
+	walkFields(reflect.ValueOf(types.ServiceConfig{}), func(f reflect.StructField, _ reflect.Value) {
+		seen[f.Name] = true
+		if _, ok := serviceFields[f.Name]; !ok {
+			t.Errorf("field %s (%s) has no group in serviceFields", f.Name, yamlName(f))
+		}
+	})
+	for name := range serviceFields {
+		if !seen[name] {
+			t.Errorf("serviceFields has %s, but types.ServiceConfig does not", name)
+		}
+	}
+}
+
+func writeProject(t *testing.T, dirName string, files map[string]string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), dirName)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	return dir
+}
+
+func load(t *testing.T, opts Options) (*Project, error) {
+	t.Helper()
+	if opts.Environ == nil {
+		opts.Environ = []string{}
+	}
+	return Load(context.Background(), opts)
+}
+
+func TestLoadBasic(t *testing.T) {
+	dir := writeProject(t, "My_App.v2", map[string]string{"compose.yaml": `
+services:
+  web:
+    image: nginx:1.27
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      db: {condition: service_started}
+  db:
+    image: postgres:17
+    entrypoint: docker-entrypoint.sh
+    command: postgres -c fsync=off
+    working_dir: /var/lib
+  migrate:
+    image: alpine:3.20
+    command: ["sh", "-c", "echo done"]
+    container_name: my-migrate
+`})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name != "my_appv2" {
+		t.Errorf("name %q", p.Name)
+	}
+	canonical, _ := filepath.EvalSymlinks(dir)
+	if p.Dir != canonical && p.Dir != dir {
+		t.Errorf("dir %q", p.Dir)
+	}
+	var names []string
+	for _, s := range p.Services {
+		names = append(names, s.Name)
+	}
+	if !slices.Equal(names, []string{"db", "migrate", "web"}) {
+		t.Errorf("services %q", names)
+	}
+	db, _ := p.Service("db")
+	want := Service{Name: "db", Image: "postgres:17", Entrypoint: []string{"docker-entrypoint.sh"},
+		Command: []string{"postgres", "-c", "fsync=off"}, WorkingDir: "/var/lib"}
+	if !reflect.DeepEqual(db, want) {
+		t.Errorf("db = %+v", db)
+	}
+	web, _ := p.Service("web")
+	wantDeps := []Dependency{{Service: "db", Condition: ConditionStarted, Required: true},
+		{Service: "migrate", Condition: ConditionCompleted, Required: true}}
+	if !reflect.DeepEqual(web.DependsOn, wantDeps) {
+		t.Errorf("depends_on %+v", web.DependsOn)
+	}
+	if m, _ := p.Service("migrate"); m.ContainerName != "my-migrate" {
+		t.Errorf("container_name %q", m.ContainerName)
+	}
+	if len(p.Findings) != 0 || p.Err() != nil {
+		t.Errorf("findings %v", p.Findings)
+	}
+}
+
+func TestInterpolationEnvFileAndProfiles(t *testing.T) {
+	writeProject(t, "p", map[string]string{
+		"compose.yaml": `
+name: ${NAME:-fallback}
+services:
+  app: {image: "alpine:${TAG}"}
+  debug: {image: alpine, profiles: [dbg]}
+`,
+		".env":      "TAG=3.20\n",
+		"other.env": "TAG=3.19\nNAME=fromenvfile\n",
+	})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name != "fallback" || len(p.Services) != 1 || p.Services[0].Image != "alpine:3.20" {
+		t.Errorf("got %+v", p)
+	}
+	p, err = load(t, Options{EnvFiles: []string{"other.env"}, Profiles: []string{"dbg"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name != "fromenvfile" || len(p.Services) != 2 || p.Services[0].Image != "alpine:3.19" {
+		t.Errorf("got %+v", p)
+	}
+	p, err = load(t, Options{Environ: []string{"COMPOSE_PROFILES=dbg", "TAG=1"}})
+	if err != nil || len(p.Services) != 2 || p.Services[0].Image != "alpine:1" {
+		t.Errorf("got %+v, %v", p, err)
+	}
+}
+
+func TestProjectNameSequence(t *testing.T) {
+	writeProject(t, "dir", map[string]string{"compose.yaml": "name: fromfile\nservices: {a: {image: alpine}}\n"})
+	check := func(opts Options, want string) {
+		t.Helper()
+		p, err := load(t, opts)
+		if err != nil || p.Name != want {
+			t.Errorf("got %v, %v; want %q", p, err, want)
+		}
+	}
+	check(Options{}, "fromfile")
+	check(Options{Environ: []string{"COMPOSE_PROJECT_NAME=fromenv"}}, "fromenv")
+	check(Options{ProjectName: "fromflag", Environ: []string{"COMPOSE_PROJECT_NAME=fromenv"}}, "fromflag")
+	if _, err := load(t, Options{ProjectName: "Bad/Name"}); err == nil {
+		t.Error("accepted an invalid -p")
+	}
+	name, ok, err := ResolveName(Options{Environ: []string{"COMPOSE_PROJECT_NAME=x"}})
+	if name != "x" || !ok || err != nil {
+		t.Errorf("ResolveName: %q %v %v", name, ok, err)
+	}
+}
+
+func TestFindings(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a:
+    image: alpine
+    ports: ["80:80"]
+    environment: {SECRET: "x"}
+    restart: always
+    labels: {a: b}
+    expose: ["80"]
+    develop: {watch: [{action: sync, path: ., target: /app}]}
+    privileged: true
+    depends_on:
+      b: {condition: service_healthy}
+  b:
+    image: alpine
+    healthcheck: {test: ["CMD", "true"]}
+    networks: [other]
+networks:
+  other: {}
+volumes:
+  data: {}
+x-container-compose:
+  discovery: dns
+`})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Severity{}
+	for _, f := range p.Findings {
+		got[f.Service+"/"+f.Field] = f.Severity
+	}
+	want := map[string]Severity{
+		"a/ports": Failure, "a/environment": Failure, "a/restart": Warning, "a/labels": Warning,
+		"a/privileged": Failure, "a/depends_on": Failure,
+		"b/healthcheck": Warning, "b/networks": Failure,
+		"/networks.other": Failure, "/volumes": Failure, "/x-container-compose.discovery": Failure,
+	}
+	for k, sev := range want {
+		if got[k] != sev {
+			t.Errorf("finding %s: got %q, want %q", k, got[k], sev)
+		}
+	}
+	for _, k := range []string{"a/expose", "a/develop"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("harmless setting %s gave a finding", k)
+		}
+	}
+	err = p.Err()
+	var pe *Error
+	if !errors.As(err, &pe) || !strings.Contains(err.Error(), `service "a": ports`) {
+		t.Errorf("Err() = %v", err)
+	}
+	for _, f := range p.Findings {
+		if strings.Contains(f.Message, "x") && strings.Contains(f.Message, "SECRET") {
+			t.Errorf("a finding shows an environment value: %v", f)
+		}
+	}
+}
+
+func TestStrict(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine, restart: always}}\n"})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatalf("a warning stopped the load: %v %v", err, p.Err())
+	}
+	p, _ = load(t, Options{Strict: true})
+	if p.Err() == nil {
+		t.Error("--strict did not change the warning into an error")
+	}
+	writeProject(t, "q", map[string]string{"compose.yaml": "services: {a: {image: alpine, restart: always}}\nx-container-compose: {strict: true}\n"})
+	p, _ = load(t, Options{})
+	if p.Err() == nil {
+		t.Error("x-container-compose strict did not change the warning into an error")
+	}
+}
+
+func TestLoadRejects(t *testing.T) {
+	cases := map[string]string{
+		"service traversal":   "services: {'../x': {image: alpine}}",
+		"service dot":         "services: {a.b: {image: alpine}}",
+		"service option":      "services: {'-x': {image: alpine}}",
+		"image option":        "services: {a: {image: '--privileged'}}",
+		"image shell":         "services: {a: {image: 'alpine;id'}}",
+		"no image":            "services: {a: {command: [x]}}",
+		"container_name dot":  "services: {a: {image: alpine, container_name: a.b}}",
+		"container_name opt":  "services: {a: {image: alpine, container_name: --rm}}",
+		"working_dir rel":     "services: {a: {image: alpine, working_dir: tmp}}",
+		"working_dir dotdot":  "services: {a: {image: alpine, working_dir: /a/../b}}",
+		"same container_name": "services: {a: {image: alpine, container_name: x1}, b: {image: alpine, container_name: x1}}",
+		"empty entrypoint":    "services: {a: {image: alpine, entrypoint: ['']}}",
+		"no services":         "services: {a: {image: alpine, profiles: [x]}}",
+		"cycle":               "services: {a: {image: alpine, depends_on: [b]}, b: {image: alpine, depends_on: [a]}}",
+		"missing dependency":  "services: {a: {image: alpine, depends_on: [nothere]}}",
+		"duplicate key":       "services: {a: {image: alpine}, a: {image: alpine}}",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			writeProject(t, "p", map[string]string{"compose.yaml": content})
+			p, err := load(t, Options{})
+			if err == nil && p.Err() == nil {
+				t.Errorf("accepted")
+			}
+		})
+	}
+}
+
+// compose-go normalises a name from the file. The result must be a safe project name.
+func TestFileNameIsNormalised(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "name: '../X Y'\nservices: {a: {image: alpine}}"})
+	p, err := load(t, Options{})
+	if err != nil || p.Name != "xy" {
+		t.Errorf("got %v, %v", p, err)
+	}
+}
+
+func TestLoadLimitsAndFiles(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine}}\nx-pad: '" + strings.Repeat("a", MaxFileSize) + "'\n"})
+	if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("got %v", err)
+	}
+	writeProject(t, "q", map[string]string{"compose.yaml": "services: {a: {image: alpine}}", "big.env": strings.Repeat("A=1\n", MaxFileSize)})
+	if _, err := load(t, Options{EnvFiles: []string{"big.env"}}); err == nil {
+		t.Error("accepted a large env file")
+	}
+	if _, err := load(t, Options{Files: []string{"-"}}); err == nil {
+		t.Error("accepted standard input")
+	}
+	t.Chdir(t.TempDir())
+	if _, err := load(t, Options{}); err == nil {
+		t.Error("found a file in an empty directory")
+	}
+}
+
+func TestComposeGoWarningsBecomeFindings(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "version: '3.9'\nservices: {a: {image: alpine}}\n"})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Findings) != 1 || p.Findings[0].Field != "compose-go" || p.Findings[0].Severity != Warning {
+		t.Errorf("findings %+v", p.Findings)
+	}
+}

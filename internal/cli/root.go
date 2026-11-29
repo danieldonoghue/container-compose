@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +39,7 @@ type GlobalOptions struct {
 	ProjectDirectory string
 	EnvFiles         []string
 	Profiles         []string
+	Strict           bool
 	Debug            bool
 	ContainerBin     string
 }
@@ -46,15 +48,15 @@ type GlobalOptions struct {
 type Deps struct {
 	NewRuntime func(bin string) (runtime.Runtime, error)
 	Getenv     func(string) string
-	Getwd      func() (string, error)
-	StateDir   string // empty: state.DefaultDir()
+	Environ    func() []string // for interpolation in the Compose file
+	StateDir   string          // empty: state.DefaultDir()
 }
 
 func defaultDeps() Deps {
 	return Deps{
 		NewRuntime: func(bin string) (runtime.Runtime, error) { return runtime.NewApple(bin) },
 		Getenv:     os.Getenv,
-		Getwd:      os.Getwd,
+		Environ:    os.Environ,
 	}
 }
 
@@ -109,11 +111,12 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 	pf.StringVar(&opts.ProjectDirectory, "project-directory", "", "Project directory (default: directory of the first Compose file)")
 	pf.StringArrayVar(&opts.EnvFiles, "env-file", nil, "Environment file (repeatable)")
 	pf.StringArrayVar(&opts.Profiles, "profile", nil, "Profile to enable (repeatable)")
+	pf.BoolVar(&opts.Strict, "strict", false, "Treat each unsupported setting as an error")
 	pf.BoolVar(&opts.Debug, "debug", false, "Print debug output (secrets are redacted)")
 	pf.StringVar(&opts.ContainerBin, "container-bin", "", "Absolute path of the container CLI (default /usr/local/bin/container)")
 
 	e := &env{opts: opts, deps: deps}
-	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd())
+	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd())
 	for _, c := range []struct{ use, short string }{
 		{"start [SERVICE...]", "Start existing containers"},
 		{"stop [SERVICE...]", "Stop running containers"},
@@ -122,7 +125,6 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 		{"exec SERVICE COMMAND [ARG...]", "Run a command in a running service container"},
 		{"build [SERVICE...]", "Build service images"},
 		{"pull [SERVICE...]", "Pull service images"},
-		{"config", "Show the normalised project and unsupported settings"},
 	} {
 		root.AddCommand(&cobra.Command{
 			Use:   c.use,
@@ -142,41 +144,46 @@ type env struct {
 }
 
 func (e *env) check() error {
-	switch {
-	case len(e.opts.EnvFiles) > 0:
-		return fmt.Errorf("--env-file: %w", ErrNotImplemented)
-	case len(e.opts.Profiles) > 0:
-		return fmt.Errorf("--profile: %w", ErrNotImplemented)
-	case e.opts.Debug:
+	if e.opts.Debug {
 		return fmt.Errorf("--debug: %w", ErrNotImplemented)
 	}
 	return nil
 }
 
-func (e *env) projectOptions() (project.Options, error) {
-	wd, err := e.deps.Getwd()
-	if err != nil {
-		return project.Options{}, err
-	}
+func (e *env) projectOptions() project.Options {
 	return project.Options{
 		Files:            e.opts.Files,
 		ProjectName:      e.opts.ProjectName,
 		ProjectDirectory: e.opts.ProjectDirectory,
-		WorkDir:          wd,
-		Getenv:           e.deps.Getenv,
-	}, nil
+		EnvFiles:         e.opts.EnvFiles,
+		Profiles:         e.opts.Profiles,
+		Environ:          e.deps.Environ(),
+		Strict:           e.opts.Strict,
+	}
+}
+
+// load loads the project and writes the warnings. It gives an error if a finding stops the command.
+func (e *env) load(ctx context.Context, w io.Writer) (*project.Project, error) {
+	p, err := project.Load(ctx, e.projectOptions())
+	if err != nil {
+		return nil, err
+	}
+	if err := p.Err(); err != nil {
+		return nil, err
+	}
+	for _, f := range p.Findings {
+		fmt.Fprintln(w, Escape(f.String()))
+	}
+	return p, nil
 }
 
 // projectName needs no Compose file if -p or COMPOSE_PROJECT_NAME gives the name.
-func (e *env) projectName() (string, error) {
-	po, err := e.projectOptions()
-	if err != nil {
-		return "", err
-	}
+func (e *env) projectName(ctx context.Context) (string, error) {
+	po := e.projectOptions()
 	if name, ok, err := project.ResolveName(po); ok || err != nil {
 		return name, err
 	}
-	p, err := project.Load(po)
+	p, err := project.Load(ctx, po)
 	if err != nil {
 		return "", err
 	}
@@ -207,11 +214,7 @@ func (e *env) upCmd() *cobra.Command {
 			if !detach {
 				return fmt.Errorf("up without -d: %w", ErrNotImplemented)
 			}
-			po, err := e.projectOptions()
-			if err != nil {
-				return err
-			}
-			p, err := project.Load(po)
+			p, err := e.load(cmd.Context(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -246,7 +249,7 @@ func (e *env) downCmd() *cobra.Command {
 			if err := e.check(); err != nil {
 				return err
 			}
-			name, err := e.projectName()
+			name, err := e.projectName(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -255,6 +258,31 @@ func (e *env) downCmd() *cobra.Command {
 				return err
 			}
 			return o.Down(cmd.Context(), name)
+		},
+	}
+}
+
+// configCmd shows the model and all findings. It gives exit code 2 if a finding stops `up`, so it can
+// examine a file in a script.
+func (e *env) configCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "config",
+		Short: "Show the normalised project and the unsupported settings",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := e.check(); err != nil {
+				return err
+			}
+			p, err := project.Load(cmd.Context(), e.projectOptions())
+			if err != nil {
+				return err
+			}
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(p); err != nil {
+				return err
+			}
+			return p.Err()
 		},
 	}
 }
@@ -272,7 +300,7 @@ func (e *env) psCmd() *cobra.Command {
 			if format != "table" && format != "json" {
 				return usageError{fmt.Errorf("--format must be table or json, not %s", strconv.Quote(format))}
 			}
-			name, err := e.projectName()
+			name, err := e.projectName(cmd.Context())
 			if err != nil {
 				return err
 			}

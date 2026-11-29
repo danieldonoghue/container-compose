@@ -91,6 +91,27 @@ Validation occurs after interpolation and before the plan. All rules are allow-l
 An error message gives the file, the service and the field. It shows the rejected value escaped
 (`strconv.Quote`), never raw.
 
+## 4a. Risks from compose-go
+
+compose-go (D3) parses the Compose files. It makes no network access: we do not register its remote
+loaders (git, OCI). It limits the YAML nodes that it visits, and it validates the schema. These risks
+stay:
+
+- **It reads the files that the Compose file names:** `include`, `extends`, `env_file` and `label_file`.
+  These paths can go outside the project directory, for example `../../.aws/credentials`. Now
+  `environment`, `env_file` and `label_file` give an error finding, so no value goes into a container.
+  **Before Milestone 4 supports them, the tool must accept these paths only in the project directory**
+  (the same rule as T8).
+- **Interpolation can use each variable of the calling shell,** for example `${AWS_SECRET_ACCESS_KEY}`
+  in a `command`. Docker Compose has the same behavior, because the format needs it. Milestone 4 adds
+  a warning for variable names that look like secrets.
+- **The size limit of 4 MiB applies only to the files from `-f` (or the default search) and to the
+  `.env` files.** compose-go reads the files of `include` and `extends` without our limit.
+- **Its messages can contain parts of the file.** We escape them (T13). Its warnings go through a
+  logrus hook into the findings (D19).
+- **Its dependencies can be old.** We require newer versions in `go.mod` when `make vuln` finds a
+  problem.
+
 ## 5. Process execution
 
 - Only `internal/runtime` uses `exec.CommandContext`. A test makes sure of this. The test also

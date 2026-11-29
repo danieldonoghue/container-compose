@@ -57,8 +57,10 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// testDeps changes the working directory to wd, because compose-go reads it.
 func testDeps(t *testing.T, rt runtime.Runtime, wd string, env map[string]string) Deps {
 	t.Helper()
+	t.Chdir(wd)
 	return Deps{
 		NewRuntime: func(bin string) (runtime.Runtime, error) {
 			if bin != "" && bin != "/opt/container" {
@@ -66,8 +68,14 @@ func testDeps(t *testing.T, rt runtime.Runtime, wd string, env map[string]string
 			}
 			return rt, nil
 		},
-		Getenv:   func(k string) string { return env[k] },
-		Getwd:    func() (string, error) { return wd, nil },
+		Getenv: func(k string) string { return env[k] },
+		Environ: func() []string {
+			var kv []string
+			for k, v := range env {
+				kv = append(kv, k+"="+v)
+			}
+			return kv
+		},
 		StateDir: filepath.Join(t.TempDir(), "state"),
 	}
 }
@@ -105,7 +113,7 @@ func TestUpPsDown(t *testing.T) {
 		t.Fatalf("ps json: %v %q", err, out)
 	}
 	// down needs no file when -p gives the name.
-	deps.Getwd = func() (string, error) { return t.TempDir(), nil }
+	t.Chdir(t.TempDir())
 	if _, stderr, err := run(t, deps, "-p", "demo", "down"); err != nil || !strings.Contains(stderr, "demo_default  Removed") {
 		t.Fatalf("down: %v %q", err, stderr)
 	}
@@ -117,12 +125,13 @@ func TestUpPsDown(t *testing.T) {
 func TestExitCodes(t *testing.T) {
 	deps := testDeps(t, fake.New(), t.TempDir(), nil)
 	for _, args := range [][]string{
-		{"up"},                              // not implemented without -d
-		{"up", "-d"},                        // no Compose file
-		{"-p", "Bad/Name", "ps"},            // validation
-		{"ps", "--format", "yaml"},          // usage
-		{"ps", "--nothere"},                 // unknown flag
-		{"--profile", "x", "-p", "a", "ps"}, // not implemented
+		{"up"},                       // not implemented without -d
+		{"up", "-d"},                 // no Compose file
+		{"-p", "Bad/Name", "ps"},     // validation
+		{"ps", "--format", "yaml"},   // usage
+		{"ps", "--nothere"},          // unknown flag
+		{"--debug", "-p", "a", "ps"}, // not implemented
+		{"config"},                   // no Compose file
 	} {
 		_, _, err := run(t, deps, args...)
 		if code := ExitCode(err); code != 2 {
@@ -131,6 +140,36 @@ func TestExitCodes(t *testing.T) {
 	}
 	if ExitCode(errors.New("runtime failed")) != 1 || ExitCode(nil) != 0 {
 		t.Error("wrong exit code for a runtime error or nil")
+	}
+}
+
+func TestConfig(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(
+		"name: demo\nservices: {a: {image: alpine, restart: always}, b: {image: alpine, ports: ['80:80']}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fake.New()
+	deps := testDeps(t, rt, dir, nil)
+	out, _, err := run(t, deps, "config")
+	if ExitCode(err) != 2 {
+		t.Errorf("config with an error finding: exit code %d (%v)", ExitCode(err), err)
+	}
+	var got struct {
+		Name     string `json:"name"`
+		Findings []struct {
+			Severity string `json:"severity"`
+			Field    string `json:"field"`
+		} `json:"findings"`
+	}
+	if json.Unmarshal([]byte(out), &got) != nil || got.Name != "demo" || len(got.Findings) != 2 {
+		t.Errorf("config output %s", out)
+	}
+	if _, _, err := run(t, deps, "up", "-d"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "ports") {
+		t.Errorf("up with an error finding: %v", err)
+	}
+	if len(rt.Calls()) != 0 {
+		t.Errorf("runtime calls before the findings stopped up: %q", rt.Calls())
 	}
 }
 

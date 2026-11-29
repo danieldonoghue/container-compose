@@ -49,8 +49,9 @@ runtime has and does not have. [SECURITY.md](SECURITY.md) gives the security mod
 | D14 | We keep state (generated files) in `~/Library/Application Support/container-compose/`, mode `0700` | It is for each user. It is outside the project directory. A Compose file cannot control the path |
 | D15 | Secret values go to `container` through the **process environment** (`-e KEY`), not argv | Then values do not appear in `ps` output or in our debug logs. Open question 1 in APPLE_CONTAINER.md must confirm this |
 | D16 | The path of the `container` binary is fixed (`/usr/local/bin/container`). You can change it only with an absolute path in `--container-bin` or `CONTAINER_COMPOSE_BIN` | No `$PATH` search, so a dangerous directory in `$PATH` cannot supply a different binary |
-| D17 | Until Milestone 3, a temporary loader reads `name`, `services.<name>.image` and `services.<name>.command` (list) with `go.yaml.in/yaml/v4` (pinned to **v4.0.0-rc.4**). Each other key gives an error | compose-go v2.16.2 needs this exact module and version. Thus Milestone 3 adds no other YAML parser. The version was 10 months old at the time of selection |
+| D17 | (Replaced.) Milestone 2 used a temporary loader with `go.yaml.in/yaml/v4`. compose-go replaced it in Milestone 3. The YAML module stays as a dependency of compose-go | |
 | D18 | `make vuln` runs `govulncheck` (`golang.org/x/vuln`, pinned to **v1.9.0**) with `go run`. It is not part of `make check` | The Go team makes it. It reports only vulnerabilities in code that we can call, also in the standard library. `go run` with a version checks the download against the checksum database and adds nothing to `go.mod`. The scan needs the network, so it stays out of `make check`. Milestone 6 runs it in CI |
+| D19 | `internal/project` imports `github.com/sirupsen/logrus` (the version that compose-go needs) only to catch the warnings of compose-go. They become findings. Our own logs use `log/slog` (D5) | compose-go writes warnings through the global logrus logger. Without the hook they would go to stderr without escapes (SECURITY.md T13), and not with the other findings. compose-go already brings the module, so the binary gets no new code |
 
 ## 3. Package layout
 
@@ -132,8 +133,10 @@ Labels. The keys obey the stricter rule for network labels. The values never con
 | `dev.container-compose.config-hash` | sha256 of the normalised service model. `up` uses it to find changes |
 | `dev.container-compose.hosts-hash` | sha256 of the hosts file of the container. The tool uses it to find stale name resolution |
 | `dev.container-compose.version` | tool version |
+| `dev.container-compose.container-name` | the `container_name` from the file (only if it is set) |
 
-Ownership: a project owns a resource only if **both** the name and the project label agree. `down` never
+Ownership: a project owns a resource only if **both** the name and the project label agree. For a
+container, the name must be `<project>-<service>-1`, or the value of the `container-name` label. `down` never
 deletes a resource that has a correct name but no label.
 
 ## 7. Plans and their execution

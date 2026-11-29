@@ -74,6 +74,16 @@ func (f *Runtime) AddContainer(spec runtime.ContainerSpec, running bool) {
 	}
 }
 
+// Spec gives the spec of a container, so a test can examine the argv.
+func (f *Runtime) Spec(id string) runtime.ContainerSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if e, ok := f.containers[id]; ok {
+		return e.spec
+	}
+	return runtime.ContainerSpec{}
+}
+
 func (f *Runtime) AddNetwork(n runtime.Network) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

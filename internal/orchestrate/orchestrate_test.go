@@ -284,3 +284,38 @@ func TestNames(t *testing.T) {
 		t.Errorf("runtime calls before validation: %q", rt.Calls())
 	}
 }
+
+func TestContainerNameAndEntrypoint(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	p := &project.Project{Name: "web", Services: []project.Service{{
+		Name: "db", Image: "postgres:17", ContainerName: "my-db",
+		Entrypoint: []string{"tini", "--"}, Command: []string{"postgres"}, WorkingDir: "/srv",
+	}}}
+	if err := o.Up(ctx, p, nil); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rt.Inspect(ctx, "my-db")
+	if err != nil || c.Labels[LabelContainerName] != "my-db" {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	args, _ := runtime.CreateArgs(rt.Spec("my-db"))
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--entrypoint=tini") || !strings.HasSuffix(joined, "postgres:17 -- postgres") || !strings.Contains(joined, "--workdir=/srv") {
+		t.Errorf("argv %q", joined)
+	}
+	if rows, _ := o.PS(ctx, "web", nil, true); len(rows) != 1 || rows[0].Name != "my-db" {
+		t.Errorf("ps %+v", rows)
+	}
+	// A container with the custom-name label, but another ID, is not ours.
+	rt.AddContainer(runtime.ContainerSpec{Name: "other-db", Image: "alpine",
+		Labels: map[string]string{LabelProject: "web", LabelService: "db", LabelContainerName: "my-db"}}, false)
+	if err := o.Down(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := rt.ListContainers(ctx, true)
+	if len(cs) != 1 || cs[0].ID != "other-db" {
+		t.Errorf("left %+v", cs)
+	}
+}

@@ -47,6 +47,11 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, services []st
 	if err != nil {
 		return err
 	}
+	for _, s := range selected {
+		if len(s.DependsOn) > 0 {
+			return project.Errorf("service %s: depends_on: not implemented yet", strconv.Quote(s.Name))
+		}
+	}
 	netName, err := NetworkName(p.Name, defaultNetworkKey)
 	if err != nil {
 		return err
@@ -107,21 +112,30 @@ func selectServices(p *project.Project, names []string) ([]project.Service, erro
 }
 
 func (o *Orchestrator) containerSpec(proj string, s project.Service, netName string) (runtime.ContainerSpec, error) {
-	name, err := ContainerName(proj, s.Name)
+	name, err := serviceContainerName(proj, s)
 	if err != nil {
 		return runtime.ContainerSpec{}, err
 	}
 	spec := runtime.ContainerSpec{
-		Name:     name,
-		Image:    s.Image,
-		Command:  s.Command,
-		Networks: []string{netName},
+		Name:       name,
+		Image:      s.Image,
+		Command:    s.Command,
+		WorkingDir: s.WorkingDir,
+		Networks:   []string{netName},
+	}
+	// The runtime takes one executable. The other entrypoint words go before the command.
+	if len(s.Entrypoint) > 0 {
+		spec.Entrypoint = s.Entrypoint[0]
+		spec.Command = append(append([]string{}, s.Entrypoint[1:]...), s.Command...)
 	}
 	spec.Labels = map[string]string{
 		LabelProject:    proj,
 		LabelService:    s.Name,
 		LabelConfigHash: configHash(spec),
 		LabelVersion:    o.Version,
+	}
+	if s.ContainerName != "" {
+		spec.Labels[LabelContainerName] = s.ContainerName
 	}
 	return spec, nil
 }

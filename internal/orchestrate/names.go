@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
+	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
 	"github.com/danieldonoghue/container-compose/internal/validate"
 )
@@ -18,6 +19,8 @@ const (
 	LabelNetwork    = LabelPrefix + "network"
 	LabelConfigHash = LabelPrefix + "config-hash"
 	LabelVersion    = LabelPrefix + "version"
+	// LabelContainerName is set only for a container_name from the file.
+	LabelContainerName = LabelPrefix + "container-name"
 
 	defaultNetworkKey = "default"
 )
@@ -41,8 +44,18 @@ func ownsContainer(c runtime.Container, project string) bool {
 	if validate.ServiceName(svc) != nil {
 		return false
 	}
+	if custom := c.Labels[LabelContainerName]; custom != "" {
+		return c.ID == custom
+	}
 	name, err := ContainerName(project, svc)
 	return err == nil && c.ID == name
+}
+
+func serviceContainerName(project string, s project.Service) (string, error) {
+	if s.ContainerName != "" {
+		return s.ContainerName, validate.ContainerName(s.ContainerName)
+	}
+	return ContainerName(project, s.Name)
 }
 
 func ownsNetwork(n runtime.Network, project string) bool {
@@ -57,11 +70,13 @@ func ownsNetwork(n runtime.Network, project string) bool {
 // lets a later version change the input without a false match.
 func configHash(spec runtime.ContainerSpec) string {
 	b, _ := json.Marshal(struct {
-		Image    string
-		Command  []string
-		Networks []string
-		Ports    []runtime.Port
-	}{spec.Image, spec.Command, spec.Networks, spec.Ports})
+		Image      string
+		Entrypoint string
+		Command    []string
+		WorkingDir string
+		Networks   []string
+		Ports      []runtime.Port
+	}{spec.Image, spec.Entrypoint, spec.Command, spec.WorkingDir, spec.Networks, spec.Ports})
 	sum := sha256.Sum256(append([]byte("v1\x00"), b...))
 	return hex.EncodeToString(sum[:])
 }
