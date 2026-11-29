@@ -23,8 +23,9 @@ type EnvWriter interface {
 
 type Orchestrator struct {
 	RT          runtime.Runtime
-	Env         EnvWriter // needed only for services with environment values
-	Progress    io.Writer // lines such as "Container web-app-1  Started"
+	Env         EnvWriter   // needed only for services with environment values
+	Hosts       HostsWriter // nil: no generated hosts files
+	Progress    io.Writer   // lines such as "Container web-app-1  Started"
 	Version     string
 	StopTimeout time.Duration
 
@@ -99,6 +100,11 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 			o.say("Network", n.ID, "Removed")
 		case n.Labels[LabelProject] == proj:
 			o.say("Network", strconv.Quote(n.ID), "Skipped (project label, but the name does not agree)")
+		}
+	}
+	if o.Hosts != nil && len(errs) == 0 {
+		if err := o.Hosts.RemoveHostsFiles(nil); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	if !opts.Volumes {

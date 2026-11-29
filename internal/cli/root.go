@@ -254,6 +254,7 @@ func (e *env) upCmd() *cobra.Command {
 				return err
 			}
 			o.Env = d
+			o.Hosts = d
 			uo.Services = args
 			return o.Up(cmd.Context(), p, uo)
 		},
@@ -283,6 +284,21 @@ func (e *env) downCmd() *cobra.Command {
 			o, err := e.orchestrator(cmd.ErrOrStderr())
 			if err != nil {
 				return err
+			}
+			// With a Compose file, down knows the state directory and removes the hosts files. With
+			// only -p, they stay; the next up of the project removes them.
+			if p, err := project.Load(cmd.Context(), e.projectOptions()); err == nil && p.Name == name {
+				sr, err := state.Open(e.deps.StateDir)
+				if err != nil {
+					return err
+				}
+				defer sr.Close()
+				d, err := sr.Project(p.Dir, p.Name)
+				if err != nil {
+					return err
+				}
+				defer d.Close()
+				o.Hosts = d
 			}
 			return o.Down(cmd.Context(), name, do)
 		},

@@ -42,6 +42,8 @@ type container struct {
 	spec   runtime.ContainerSpec
 	env    map[string]string
 	health *project.HealthCheck
+	svc    project.Service
+	deps   []string // all services that this service depends on, for the hosts file
 }
 
 func (o *Orchestrator) containerSpec(proj string, s project.Service) (container, error) {
@@ -83,7 +85,7 @@ func (o *Orchestrator) containerSpec(proj string, s project.Service) (container,
 	if s.ContainerName != "" {
 		spec.Labels[LabelContainerName] = s.ContainerName
 	}
-	return container{spec: spec, env: s.Environment, health: s.Health}, nil
+	return container{spec: spec, env: s.Environment, health: s.Health, svc: s}, nil
 }
 
 // journal holds what this `up` changed, so a failure can reverse it (D13).
@@ -121,6 +123,7 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		if err != nil {
 			return err
 		}
+		c.deps = dependencies(p, st.Service)
 		if len(c.env) > 0 && o.Env == nil {
 			return errors.New("internal error: no writer for environment values")
 		}
@@ -183,7 +186,28 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		}
 		o.say("Volume", v.Name, "Created")
 	}
-	return o.execute(ctx, pl, specs, existing, j, opts)
+	if err := o.execute(ctx, pl, specs, existing, j, opts); err != nil {
+		return err
+	}
+	return o.removeUnusedHosts(ctx, p.Name)
+}
+
+// removeUnusedHosts removes the hosts files that no container of the project uses.
+func (o *Orchestrator) removeUnusedHosts(ctx context.Context, proj string) error {
+	if o.Hosts == nil {
+		return nil
+	}
+	cs, err := o.RT.ListContainers(ctx, true)
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, c := range cs {
+		if ownsContainer(c, proj) && c.Labels[LabelHostsHash] != "" {
+			keep[c.Labels[LabelHostsHash]] = true
+		}
+	}
+	return o.Hosts.RemoveHostsFiles(keep)
 }
 
 // checkNetworks finds the networks that the selected services use, and gives the networks to make.
@@ -313,7 +337,7 @@ func (o *Orchestrator) execute(ctx context.Context, pl *plan.Plan, specs map[str
 		go func() {
 			defer wg.Done()
 			out := outcomes[st.Service]
-			err := o.runStep(ctx, failCtx, st, specs[st.Service], existing[st.Service], outcomes, steps, sem, j, opts)
+			err := o.runStep(ctx, failCtx, st, specs, existing[st.Service], outcomes, steps, sem, j, opts)
 			out.finish(err)
 			if err != nil && !errors.Is(err, errSkipped) {
 				fail()
@@ -352,8 +376,9 @@ func waitFor(failCtx context.Context, w plan.Wait, dep *outcome) error {
 	return nil
 }
 
-func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, want container, c *runtime.Container,
+func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, specs map[string]container, c *runtime.Container,
 	outcomes map[string]*outcome, steps map[string]plan.Step, sem chan struct{}, j *journal, opts UpOptions) error {
+	want := specs[st.Service]
 	for _, w := range st.Waits {
 		if err := waitFor(failCtx, w, outcomes[w.Service]); err != nil {
 			return err
@@ -369,7 +394,7 @@ func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, want 
 		if failCtx.Err() != nil {
 			return errSkipped
 		}
-		return o.bringUp(ctx, st, want, c, j, opts)
+		return o.bringUp(ctx, st, want, specs, c, j, opts)
 	}()
 	if err != nil || st.OneShot {
 		return err
@@ -383,10 +408,23 @@ func (o *Orchestrator) runStep(ctx, failCtx context.Context, st plan.Step, want 
 
 // bringUp makes the container (or uses the existing one) and starts it. A one-shot service runs to
 // completion.
-func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container, c *runtime.Container, j *journal, opts UpOptions) error {
+func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container, specs map[string]container,
+	c *runtime.Container, j *journal, opts UpOptions) error {
 	spec := want.spec
+	if o.Hosts != nil {
+		path, hash, err := o.hostsFile(ctx, want, specs)
+		if err != nil {
+			return err
+		}
+		spec.Mounts = append(slices.Clone(spec.Mounts), runtime.Mount{Type: runtime.MountBind, Source: path, Target: "/etc/hosts", ReadOnly: true})
+		spec.Labels = maps.Clone(spec.Labels)
+		spec.Labels[LabelHostsHash] = hash
+	}
 	if c != nil {
-		if c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash] {
+		sameConfig := c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash]
+		// A dependency got a new address, so the mounted hosts file is stale (DESIGN.md §8).
+		stale := o.Hosts != nil && c.Labels[LabelHostsHash] != spec.Labels[LabelHostsHash]
+		if sameConfig && !stale {
 			switch {
 			case st.OneShot && c.State == runtime.StateRunning:
 				return errors.New("the container runs, so the tool cannot wait for it to complete; stop it first")
@@ -413,7 +451,11 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 			return err
 		}
 		j.add(&j.replaced, spec.Name)
-		o.say("Container", spec.Name, "Removed (configuration changed)")
+		reason := "configuration changed"
+		if sameConfig {
+			reason = "name resolution changed"
+		}
+		o.say("Container", spec.Name, "Removed ("+reason+")")
 	}
 	if err := o.create(ctx, spec, want.env); err != nil {
 		return err

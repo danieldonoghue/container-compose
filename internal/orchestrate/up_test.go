@@ -2,9 +2,13 @@ package orchestrate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
+	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -532,5 +536,129 @@ func TestStartedDependentDoesNotWaitForHealth(t *testing.T) {
 	calls := rt.Calls()
 	if logStart, firstExec := indexOf(calls, "start hp-log-1"), indexOf(calls, "exec hp-db-1"); logStart < 0 || logStart > indexOf(calls, "create hp-app-1") || firstExec < 0 {
 		t.Errorf("sequence %q", calls)
+	}
+}
+
+// dirHosts is a HostsWriter in a test directory.
+type dirHosts struct{ dir string }
+
+func (d dirHosts) WriteHostsFile(content []byte) (string, string, error) {
+	sum := sha256.Sum256(content)
+	hash := hex.EncodeToString(sum[:])
+	path := filepath.Join(d.dir, "hosts-"+hash)
+	return path, hash, os.WriteFile(path, content, 0o644)
+}
+
+func (d dirHosts) RemoveHostsFiles(keep map[string]bool) error {
+	entries, _ := os.ReadDir(d.dir)
+	for _, e := range entries {
+		if h, ok := strings.CutPrefix(e.Name(), "hosts-"); ok && !keep[h] {
+			os.Remove(filepath.Join(d.dir, e.Name()))
+		}
+	}
+	return nil
+}
+
+func hostsProject() *project.Project {
+	return &project.Project{Name: "hn", Services: []project.Service{
+		{Name: "app", Image: "alpine", DependsOn: []project.Dependency{dep("api", project.ConditionStarted)},
+			ExtraHosts: []project.HostEntry{{IP: netip.MustParseAddr("10.9.9.9"), Hosts: []string{"ext.local"}}}},
+		{Name: "api", Image: "alpine", DependsOn: []project.Dependency{dep("db", project.ConditionStarted)},
+			Aliases: map[string][]string{"hn_default": {"backend"}}},
+		{Name: "db", Image: "alpine"},
+		{Name: "other", Image: "alpine"},
+	}}
+}
+
+func hostsOf(t *testing.T, rt *fake.Runtime, id string) string {
+	t.Helper()
+	for _, m := range rt.Spec(id).Mounts {
+		if m.Target == "/etc/hosts" {
+			if !m.ReadOnly {
+				t.Error("the hosts file is not read-only")
+			}
+			b, err := os.ReadFile(m.Source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+	}
+	t.Fatalf("%s has no hosts file", id)
+	return ""
+}
+
+func ipOf(t *testing.T, rt *fake.Runtime, id string) string {
+	t.Helper()
+	c, err := rt.Inspect(context.Background(), id)
+	if err != nil || len(c.Networks) == 0 {
+		t.Fatalf("%s: %v %+v", id, err, c)
+	}
+	return c.Networks[0].IPv4.Addr().String()
+}
+
+func TestHostsFiles(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, out := newOrch(rt)
+	dir := t.TempDir()
+	o.Hosts = dirHosts{dir}
+	if err := o.Up(ctx, hostsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	app := hostsOf(t, rt, "hn-app-1")
+	want := "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n127.0.1.1\thn-app-1 app\n" +
+		ipOf(t, rt, "hn-api-1") + "\tapi hn-api-1 backend\n" +
+		ipOf(t, rt, "hn-db-1") + "\tdb hn-db-1\n" +
+		"10.9.9.9\text.local\n"
+	if app != want {
+		t.Errorf("app hosts:\n%s\nwant:\n%s", app, want)
+	}
+	if other := hostsOf(t, rt, "hn-other-1"); strings.Contains(other, "db") {
+		t.Errorf("a service without depends_on resolves db:\n%s", other)
+	}
+
+	// A second up changes nothing.
+	before := len(rt.Calls())
+	if err := o.Up(ctx, hostsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
+		t.Errorf("second up: %q", got)
+	}
+
+	// db gets a new address at a restart, so api and app are stale. other is not.
+	_ = rt.Stop(ctx, "hn-db-1", 0)
+	_ = rt.Start(ctx, "hn-db-1")
+	out.Reset()
+	before = len(rt.Calls())
+	if err := o.Up(ctx, hostsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rt.Calls()[before:]
+	for _, id := range []string{"hn-api-1", "hn-app-1"} {
+		if !slices.Contains(calls, "create "+id) {
+			t.Errorf("%s was not made again: %q", id, calls)
+		}
+	}
+	if slices.Contains(calls, "create hn-other-1") || slices.Contains(calls, "create hn-db-1") {
+		t.Errorf("a container that is not stale was made again: %q", calls)
+	}
+	if !strings.Contains(out.String(), "hn-app-1  Removed (name resolution changed)") {
+		t.Errorf("output %q", out.String())
+	}
+	if got := hostsOf(t, rt, "hn-app-1"); !strings.Contains(got, ipOf(t, rt, "hn-db-1")+"\tdb") {
+		t.Errorf("app has the old address of db:\n%s", got)
+	}
+	// Old files are removed; the files in use stay.
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 4 {
+		t.Errorf("%d hosts files, want 4 (one for each container)", len(entries))
+	}
+	if err := o.Down(ctx, "hn", DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("down left %d hosts files", len(entries))
 	}
 }

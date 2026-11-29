@@ -22,6 +22,7 @@ const (
 	LabelNetwork    = LabelPrefix + "network"
 	LabelConfigHash = LabelPrefix + "config-hash"
 	LabelVersion    = LabelPrefix + "version"
+	LabelHostsHash  = LabelPrefix + "hosts-hash"
 	// LabelContainerName is set only for a container_name from the file.
 	LabelContainerName = LabelPrefix + "container-name"
 	LabelVolume        = LabelPrefix + "volume"

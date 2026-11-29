@@ -198,30 +198,35 @@ By default, it has no name resolution (APPLE_CONTAINER.md §4). Thus the tool ha
 ### `hosts` mode (default)
 
 1. A service starts only after its dependencies (the usual Compose sequence). Immediately before the tool
-   **creates** a container, it reads the IP addresses of all project containers that *run*
-   (`container list --format json`, filtered by label).
+   makes or keeps a container, it reads the current addresses of the services in its `depends_on`
+   (also the dependencies of those) with `container inspect`. For each one it uses the first network of
+   the container that the dependency is also on.
 2. It makes a hosts file with these lines:
    - the `localhost` lines;
-   - one line for each service that runs: `<ip> <service> <container-name>`;
-   - the validated `extra_hosts`;
-   - the service name of the container itself, with the address `127.0.1.1`.
+   - the container name and the service name of the container itself, with the address `127.0.1.1`;
+   - one line for each dependency that runs: `<ip> <service> <container-name> <aliases>`;
+   - the validated `extra_hosts`.
 
-   The lines are sorted. Thus the content and its hash are the same each time.
-3. It writes the file to the state directory (SECURITY.md §3) and mounts it read-only:
-   `-v <state>/…/hosts-<hash>:/etc/hosts:ro`.
+   A dependency that does not run (for example a completed one-shot service) has no line. The content
+   is the same for the same input, so its hash is the same.
+3. It writes the file to the state directory (SECURITY.md §3) with the name `hosts-<sha256>`, and mounts
+   it read-only: `-v <state>/…/hosts-<hash>:/etc/hosts:ro`. It never writes a file again that exists,
+   because a rename would break the mount of a running container.
 4. It keeps the sha256 of the file in the `hosts-hash` label.
 
 Properties and limits:
 
-- A service always resolves the services in its `depends_on`. It also resolves each service that ran
-  when the tool created it. It does **not** resolve services that start after it. The documentation tells
-  the user: "Put each service that you connect to in `depends_on`."
+- A service resolves only the services in its `depends_on` (also the dependencies of those). It does
+  **not** resolve other services, also when they run. The documentation tells the user: "Put each
+  service that you connect to in `depends_on`." This rule keeps the content stable, so a changed hash
+  always means a stale file.
 - The tool cannot change the mounted file while the container runs (see the test in
   APPLE_CONTAINER.md §4). If a dependency gets a new IP address (after a restart or after the tool makes
-  it again), each container that has the old address in its hosts file is **stale**. `restart`, `start`
-  and `up` compare the current content with the `hosts-hash` label. They make the stale dependent
-  containers again, in dependency sequence. With `--no-deps`, they show a warning and do not make the
-  containers again. `ps` shows stale containers.
+  it again), the hash of the dependent changes. `up` then makes the dependent container again, in
+  dependency sequence ("Removed (name resolution changed)").
+- `up` removes the hosts files that no container of the project uses. `down` removes all hosts files of
+  the project, if it can load the Compose file. With only `-p`, they stay until the next `up`.
+- `ps` does not show stale containers yet.
 - The hostname in a container stays the container name, because the runtime has no `--hostname`.
 
 ### `dns` mode (optional: `--discovery=dns` or `x-container-compose: {discovery: dns}`)

@@ -214,3 +214,36 @@ func TestWriteEnvFile(t *testing.T) {
 		t.Errorf("remove did not delete the file: %v", err)
 	}
 }
+
+func TestHostsFiles(t *testing.T) {
+	r, _ := newRoot(t)
+	d, err := r.Project("/src/app", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	p1, h1, err := d.WriteHostsFile([]byte("127.0.0.1\tlocalhost\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi1, _ := os.Stat(p1)
+	if fi1.Mode().Perm() != 0o644 || !strings.HasSuffix(p1, "hosts-"+h1) {
+		t.Errorf("path %q, mode %v", p1, fi1.Mode())
+	}
+	// The same content gives the same file, and the file is not written again (same inode).
+	p2, h2, _ := d.WriteHostsFile([]byte("127.0.0.1\tlocalhost\n"))
+	fi2, _ := os.Stat(p2)
+	if p2 != p1 || h2 != h1 || !os.SameFile(fi1, fi2) {
+		t.Error("the same content was written again")
+	}
+	p3, h3, _ := d.WriteHostsFile([]byte("other\n"))
+	if err := d.RemoveHostsFiles(map[string]bool{h3: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p1); !os.IsNotExist(err) {
+		t.Error("an unused hosts file stays")
+	}
+	if _, err := os.Stat(p3); err != nil {
+		t.Error("a used hosts file was removed")
+	}
+}

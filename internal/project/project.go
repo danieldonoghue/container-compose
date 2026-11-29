@@ -77,6 +77,15 @@ type Service struct {
 	Mounts        []Mount           `json:"mounts,omitempty"`
 	Networks      []string          `json:"networks,omitempty"` // final names; the first gets the ports
 	Health        *HealthCheck      `json:"healthcheck,omitempty"`
+	// Aliases by network name, and ExtraHosts, go into the generated hosts files (DESIGN.md §8).
+	Aliases    map[string][]string `json:"aliases,omitempty"`
+	ExtraHosts []HostEntry         `json:"extra_hosts,omitempty"`
+}
+
+// HostEntry is one validated line of a hosts file (SECURITY.md T3).
+type HostEntry struct {
+	IP    netip.Addr `json:"ip"`
+	Hosts []string   `json:"hosts"`
 }
 
 // A Port without HostIP binds to 127.0.0.1 (D9). The runtime cannot choose a host port.
@@ -580,11 +589,19 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		return Service{}, nil, Errorf("%s: %v", where("healthcheck"), err)
 	}
 	out.Health = hc
-	nets, err := serviceNetworks(s, mc.networks, find)
+	nets, aliases, err := serviceNetworks(s, mc.networks, find)
 	if err != nil {
 		return Service{}, nil, Errorf("%s: %v", where("networks"), err)
 	}
 	out.Networks = nets
+	if len(aliases) > 0 {
+		out.Aliases = aliases
+	}
+	extra, err := extraHosts(s.ExtraHosts, find)
+	if err != nil {
+		return Service{}, nil, Errorf("%s: %v", where("extra_hosts"), err)
+	}
+	out.ExtraHosts = extra
 	for _, dep := range sortedKeys(s.DependsOn) {
 		d := s.DependsOn[dep]
 		switch d.Condition {
@@ -680,6 +697,34 @@ func normalisePort(sp types.ServicePortConfig) (Port, string) {
 }
 
 // checkPorts: two services cannot publish the same host port.
+// extraHosts validates each name and address separately, so no value can add a line (SECURITY.md T3).
+func extraHosts(h types.HostsList, find func(Severity, string, string)) ([]HostEntry, error) {
+	byIP := map[netip.Addr][]string{}
+	for _, host := range sortedKeys(h) {
+		if err := validate.Hostname(host); err != nil {
+			return nil, err
+		}
+		for _, ipText := range h[host] {
+			if ipText == "host-gateway" {
+				find(Failure, "extra_hosts", fmt.Sprintf("%s: host-gateway is not supported", strconv.Quote(host)))
+				continue
+			}
+			ip, err := validate.IP(ipText)
+			if err != nil {
+				return nil, err
+			}
+			byIP[ip] = append(byIP[ip], host)
+		}
+	}
+	var out []HostEntry
+	for ip, hosts := range byIP {
+		sort.Strings(hosts)
+		out = append(out, HostEntry{IP: ip, Hosts: hosts})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].IP.Less(out[j].IP) })
+	return out, nil
+}
+
 func checkPorts(services []Service) error {
 	seen := map[string]string{}
 	for _, s := range services {

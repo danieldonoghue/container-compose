@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -187,6 +188,53 @@ func (d *Dir) WriteEnvFile(data []byte) (path string, remove func(), err error) 
 		return "", nil, err
 	}
 	return filepath.Join(d.path, name), func() { d.root.Remove(name) }, nil
+}
+
+// WriteHostsFile writes a hosts file with mode 0644 (the container reads it) and a name from the
+// sha256 of its content. It never writes a file again that exists: a container can mount it, and a
+// rename would break that mount (APPLE_CONTAINER.md §4).
+func (d *Dir) WriteHostsFile(content []byte) (path, hash string, err error) {
+	sum := sha256.Sum256(content)
+	hash = hex.EncodeToString(sum[:])
+	name := "hosts-" + hash
+	fi, err := d.root.Lstat(name)
+	switch {
+	case err == nil && fi.Mode().IsRegular():
+	case err == nil:
+		return "", "", fmt.Errorf("state file %s is not a regular file", strconv.Quote(name))
+	case errors.Is(err, fs.ErrNotExist):
+		if err := d.WriteFile(name, content, 0o644); err != nil {
+			return "", "", err
+		}
+	default:
+		return "", "", err
+	}
+	return filepath.Join(d.path, name), hash, nil
+}
+
+// RemoveHostsFiles removes each hosts file whose hash is not in keep. It removes only names with our
+// pattern (SECURITY.md §3).
+func (d *Dir) RemoveHostsFiles(keep map[string]bool) error {
+	f, err := d.root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, n := range names {
+		hash, ok := strings.CutPrefix(n, "hosts-")
+		if !ok || keep[hash] || checkName(n) != nil {
+			continue
+		}
+		if err := d.root.Remove(n); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (d *Dir) ReadFile(name string) ([]byte, error) {

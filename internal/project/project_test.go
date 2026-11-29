@@ -737,3 +737,44 @@ func TestHealthCheckRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestExtraHostsAndAliases(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a:
+    image: alpine
+    extra_hosts: ["db.local=10.0.0.5", "api.local:10.0.0.5", "v6.local=::1"]
+    networks:
+      default: {aliases: [api, api.internal]}
+`})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	a, _ := p.Service("a")
+	want := []HostEntry{{IP: netip.MustParseAddr("10.0.0.5"), Hosts: []string{"api.local", "db.local"}},
+		{IP: netip.MustParseAddr("::1"), Hosts: []string{"v6.local"}}}
+	if !reflect.DeepEqual(a.ExtraHosts, want) {
+		t.Errorf("extra_hosts %+v", a.ExtraHosts)
+	}
+	if !reflect.DeepEqual(a.Aliases, map[string][]string{"p_default": {"api", "api.internal"}}) {
+		t.Errorf("aliases %v", a.Aliases)
+	}
+}
+
+func TestHostsInjection(t *testing.T) {
+	for name, content := range map[string]string{
+		"newline in host": `services: {a: {image: alpine, extra_hosts: ["evil\n1.2.3.4 github.com=10.0.0.1"]}}`,
+		"space in host":   `services: {a: {image: alpine, extra_hosts: ["a b=10.0.0.1"]}}`,
+		"bad ip":          `services: {a: {image: alpine, extra_hosts: ["a=10.0.0.1 github.com"]}}`,
+		"zone":            `services: {a: {image: alpine, extra_hosts: ["a=fe80::1%en0"]}}`,
+		"host-gateway":    `services: {a: {image: alpine, extra_hosts: ["host=host-gateway"]}}`,
+		"bad alias":       `services: {a: {image: alpine, networks: {default: {aliases: ["a\nb"]}}}}`,
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": content})
+		p, err := load(t, Options{})
+		if err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
