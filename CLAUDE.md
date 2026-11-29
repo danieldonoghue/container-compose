@@ -85,11 +85,12 @@ local development only. It does not replace Docker Compose.
 
 ## Current status
 
-- **Complete:** Milestone 1 (research, design documents, skeleton) and Milestone 2 (`internal/runtime`
-  with the Apple adapter, `runtime/fake`, `internal/state`, `up -d`, `ps`, `down`, install targets).
-  A temporary loader (`internal/project/minimal.go`) reads only `image` and `command` (list form).
-- **Next:** Milestone 3: compose-go in `internal/project` (it replaces the temporary loader), the
-  `config` command, `internal/plan`, `depends_on`, the rollback journal, and open question 3.
+- **Complete:** Milestones 1, 2 and 3. compose-go loads the project (`internal/project`, the field
+  table in `fields.go`). `internal/plan` makes the plan. The executor in `internal/orchestrate/up.go`
+  handles `depends_on`, one-shot services and parallel work. `config` and `up --dry-run` operate.
+- **Next:** Milestone 4: ports, volumes, bind mounts (T8), environment (`-e KEY`, open question 1),
+  health checks, name resolution. Before `env_file`, `include` or `extends` values reach a container,
+  limit their paths to the project directory (SECURITY.md §4a).
 - If `network create` does not complete, read the vmnet note in APPLE_CONTAINER.md §4 before you
   restart anything.
 

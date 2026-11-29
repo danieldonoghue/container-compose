@@ -36,18 +36,23 @@ Status: ✅ complete · 🔜 next · ⬜ planned
 Until Milestone 3, a temporary loader reads the Compose file (DESIGN.md D17). It reads only `name`,
 `services.<name>.image` and `services.<name>.command` (list form).
 
-## 🔜 Milestone 3: Compose support
+## ✅ Milestone 3: Compose support
 
-- `internal/project`: load with compose-go (`-f`, `.env`, interpolation, `-p`, profiles), the table that
-  puts each field into a group, findings, the `config` command
-- `internal/plan`: graph, cycle detection, plans with the same result each time, golden tests,
+- [x] `internal/project`: load with compose-go (`-f`, `.env`, `--env-file`, interpolation, `-p`,
+  profiles, merges, `extends`, `include`), the table that puts each field into a group (a test finds new
+  compose-go fields), findings, `--strict`, the `config` command
+- [x] `internal/plan`: graph, cycle detection, plans with the same result each time, golden tests,
   `up --dry-run`
-- Executor with a concurrency limit, `depends_on` conditions (`service_started`,
-  `service_completed_successfully`)
-- Rollback journal
-- Answer open question 3 (attached one-shot services)
+- [x] Executor with a concurrency limit (`--parallel`), `depends_on` conditions (`service_started`,
+  `service_completed_successfully`), `--wait-timeout`
+- [x] Rollback journal. Conflicts are found before the first change
+- [x] Answer open question 3 (attached one-shot services)
+- [x] Raise the old dependencies of compose-go (`make vuln` finds no vulnerabilities)
 
-## ⬜ Milestone 4: Runtime functions
+Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`, `container_name`,
+`depends_on` and `profiles`. Each other setting gives a finding (`config` shows them).
+
+## 🔜 Milestone 4: Runtime functions
 
 - Named networks and volumes (labels, `external`, `down -v`), bind mounts with the T8 checks
 - Ports (127.0.0.1 by default, warnings for wider binding)
@@ -81,9 +86,15 @@ Until Milestone 3, a temporary loader reads the Compose file (DESIGN.md D17). It
 - No restart policies, `hostname`, `network_mode`, `privileged`, `secrets`, `configs` or `deploy`.
 - To register `container compose`, an administrator must do one step, because root owns the plugin
   directory of the runtime.
-- Until Milestone 3, `up` reads only `image` and `command` (list form). Each other setting, variable
-  interpolation, more than one `-f`, `--env-file` and `--profile` give an error.
-- `up` operates only with `-d`. `start`, `stop`, `restart`, `logs`, `exec`, `build`, `pull` and `config`
-  are not implemented yet. `--debug` is not implemented yet.
+- Many settings are not supported yet: `ports`, `volumes`, `environment`, `env_file`, `healthcheck`,
+  `build`, named networks and others. They give findings. Each finding that changes behavior stops
+  `up`. `config` shows the findings.
+- A service that depends on a one-shot service waits until the one-shot service completes, also with
+  the condition `service_started`.
+- `down` stops the containers in reverse name sequence, not in reverse dependency sequence
+  (Milestone 5).
+- `up` operates only with `-d`. `start`, `stop`, `restart`, `logs`, `exec`, `build` and `pull` are not
+  implemented yet. `--debug` is not implemented yet.
+- The size limit of 4 MiB does not apply to the files of `include` and `extends` (SECURITY.md §4a).
 - If the macOS daemon `InternetSharing` stops to answer, `container network create` does not complete,
   and `up` stops at the time limit of 5 minutes. APPLE_CONTAINER.md §4 tells how to repair it.
