@@ -1,58 +1,59 @@
 # container-compose
 
-Run local development stacks described by a Compose file on Apple's native
-[`container`](https://github.com/apple/container) runtime, without Docker Desktop.
+`container-compose` starts local development stacks from a Compose file on the Apple
+[`container`](https://github.com/apple/container) runtime. You do not need Docker Desktop.
 
 ```bash
-container compose up -d      # as a plugin of Apple's CLI
+container compose up -d      # as a plugin of the Apple CLI
 container-compose up -d      # standalone
 ```
 
-> **Status: early development (Milestone 1 of 6).** The architecture and the research are done; the
-> commands are registered but not implemented yet. See [ROADMAP.md](ROADMAP.md).
+> **Status: early development (Milestone 1 of 6).** The architecture and the research are complete. The
+> commands are registered, but they do not operate yet. See [ROADMAP.md](ROADMAP.md).
 
-It reads the Compose file format with the reference parser (`compose-go`). It is **not** a drop-in
-Docker Compose replacement: the runtime differs (one VM per container, no built-in service DNS, no
-restart policies, no health checks), and anything that can't be translated is reported, never silently
-ignored.
+The tool reads the Compose file format with the reference parser (`compose-go`). It does **not** replace
+Docker Compose. The runtime is different: each container is a VM, and the runtime has no DNS for
+services, no restart policies and no health checks. If the tool cannot change a setting into a runtime
+option, it tells you. It never ignores a setting silently.
 
 ## Requirements
 
-- A Mac with Apple silicon, macOS 26 or later
-- Apple `container` 1.7.1 (the tested version), with `container system start` run once
-- Go 1.26 to build
+- A Mac with Apple silicon and macOS 26 or later
+- Apple `container` 1.7.1 (the tested version). Do `container system start` one time
+- Go 1.26, to build the tool
 
-## Install
+## Installation
 
-Standalone (no administrator rights):
+To install the standalone tool (you do not need administrator rights):
 
 ```bash
 make install
 ```
 
-This installs `~/.local/bin/container-compose`. Add `~/.local/bin` to your `PATH` if needed.
+This command installs `~/.local/bin/container-compose`. If `~/.local/bin` is not in your `PATH`, add it.
 
-Register as `container compose`. This is a one-time step that needs an administrator, because Apple's plugin
-directory `/usr/local/libexec/container-plugins` is root-owned:
+To register the tool as `container compose`, do the command below one time. It needs an administrator,
+because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`.
 
 ```bash
 make install-plugin
 ```
 
-Upgrade: run the same command again. Uninstall: `make uninstall` and `make uninstall-plugin`.
+To upgrade, do the same command again. To remove the tool, do `make uninstall` and
+`make uninstall-plugin`.
 
 ## Documents
 
 | Document | Contents |
 |---|---|
-| [APPLE_CONTAINER.md](APPLE_CONTAINER.md) | What the runtime can and can't do (findings, with sources) |
+| [APPLE_CONTAINER.md](APPLE_CONTAINER.md) | The functions that the runtime has and does not have (findings, with sources) |
 | [DESIGN.md](DESIGN.md) | Architecture and decisions |
 | [SECURITY.md](SECURITY.md) | Threat model and rules |
-| [ROADMAP.md](ROADMAP.md) | Milestones and known limitations |
+| [ROADMAP.md](ROADMAP.md) | Milestones and known limits |
 
 ## Development
 
 ```bash
-make check         # gofmt, go vet, unit tests (no runtime needed)
-make integration   # against a running container system
+make check         # gofmt, go vet, unit tests (you do not need the runtime)
+make integration   # tests with the container system (it must operate)
 ```

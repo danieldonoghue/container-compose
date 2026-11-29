@@ -1,63 +1,73 @@
 # CLAUDE.md
 
-Standing instructions for working in this repository. Read this first.
+These are the standing instructions for work in this repository. Read them first.
 
-## What this is
+## Function of the tool
 
-A Go tool that runs local development stacks from a Compose file on Apple's `container` runtime. One
-binary works as `container compose <cmd>` (CLI plugin) and `container-compose <cmd>`. Local development
-only; not a Docker Compose replacement.
+This Go tool starts local development stacks from a Compose file on the Apple `container` runtime. One
+binary operates as `container compose <cmd>` (CLI plugin) and as `container-compose <cmd>`. It is for
+local development only. It does not replace Docker Compose.
 
 | Read | When |
 |---|---|
-| `APPLE_CONTAINER.md` | Before any change that calls the runtime. What `container` can and can't do, with sources and experiments; open questions at the end |
-| `DESIGN.md` | Before adding a package, a dependency or a command. Decisions D1–D16, package layout, naming, labels, discovery |
-| `SECURITY.md` | Before touching input handling, files, processes, ports, mounts or installation. Rules and threat list |
-| `ROADMAP.md` | To see the current milestone, what is next and the known limitations |
+| `APPLE_CONTAINER.md` | Before a change that calls the runtime. It tells what `container` can and cannot do, with sources and tests. The open questions are at the end |
+| `DESIGN.md` | Before you add a package, a dependency or a command. It gives decisions D1 to D16, the package layout, names, labels and name resolution |
+| `SECURITY.md` | Before you change input processing, files, processes, ports, mounts or installation. It gives the rules and the threats |
+| `ROADMAP.md` | To find the current milestone, the next work and the known limits |
 
-## Rules (non-negotiable)
+## Rules (mandatory)
 
-1. **Security over features.** A change that weakens a rule in SECURITY.md needs the reason written there.
-2. **Only `internal/runtime` starts processes.** `exec.CommandContext` with argv only; never `sh -c` on the
-   host. `internal/archtest` enforces it.
-3. **No Compose-controlled string becomes a path.** Files in the state directory are named by hash and
-   written only through `os.Root`.
-4. **Validate every identifier** with `internal/validate` before it reaches argv or generated output.
-   Quote rejected values in errors (`strconv.Quote`).
-5. **Never ignore a Compose setting silently.** Classify it: supported, orchestrator, ignored-harmless or
-   unsupported (finding).
-6. **No secrets in argv or logs.** Env values go through the child's environment (`-e KEY`); debug output
-   is redacted.
-7. **Ports bind to 127.0.0.1** unless the Compose file gives a host IP.
-8. **Never change macOS networking or DNS, no daemons, no `sudo` for normal use.** Only `make install-plugin`
-   needs an administrator; plugin files are root-owned (SECURITY.md §6).
-9. **Public `container` CLI only.** No XPC, no private APIs, no reading the runtime's state files.
-10. **Don't claim Docker Compose compatibility** in docs, help text or messages.
+1. **Security is more important than functions.** If a change makes a rule in SECURITY.md weaker, write
+   the reason in SECURITY.md.
+2. **Only `internal/runtime` starts processes.** Use `exec.CommandContext` with argv only. Never use
+   `sh -c` on the host. `internal/archtest` makes sure of this.
+3. **A string from a Compose file never becomes a path.** Files in the state directory get their names
+   from a hash. Write them only through `os.Root`.
+4. **Validate each identifier** with `internal/validate` before it goes into argv or a generated file.
+   Quote rejected values in error messages (`strconv.Quote`).
+5. **Never ignore a Compose setting silently.** Put each setting into one group: supported,
+   orchestrator, ignored-harmless or unsupported (finding).
+6. **No secrets in argv or logs.** Environment values go through the environment of the child process
+   (`-e KEY`). The debug output hides secrets.
+7. **Ports bind to 127.0.0.1**, if the Compose file does not give a host IP.
+8. **Never change macOS networking or DNS. No daemons. No `sudo` for normal use.** Only
+   `make install-plugin` needs an administrator. Root owns the plugin files (SECURITY.md §6).
+9. **Use only the public `container` CLI.** Do not use XPC or private APIs. Do not read the state files
+   of the runtime.
+10. **Do not say that the tool is compatible with Docker Compose** in documents, help text or messages.
 
 ## Writing and commits
 
-- **Write all explanations and documentation in ASD-STE100 Simplified Technical English.** This includes
-  docs, help text, error messages, commit messages and replies. Use short sentences, the active voice,
-  one instruction for each sentence, and one word for one meaning.
-- **Code comments:** two or three lines at most. Write a comment only if it tells something that the
-  code does not show clearly (the reason, a runtime fact, a security constraint). Do not repeat the code.
+- **Write all explanations and documentation in ASD-STE100 Simplified Technical English.** This rule
+  applies to documents, help text, error messages, commit messages and replies. Use short sentences and
+  the active voice. Write one instruction in each sentence. Use one word for one meaning.
+- **Code comments:** a maximum of two or three lines. Write a comment only if it tells something that the
+  code does not show clearly, for example the reason, a runtime fact or a security limit. Do not repeat
+  the code.
 - **Small commits.** Each commit contains one discrete change. Do not put unrelated changes in one commit.
 - **Do not push without explicit consent.** Get consent for each push. Consent for one push does not
   apply to the next push or to the rest of the session.
 
-## How to work
+## Work procedure
 
-- `make check` (gofmt, vet, unit tests) before every commit; it must pass. Unit tests never need the
-  runtime: use `internal/runtime/fake`.
-- `make integration` after changes to `internal/runtime` or the orchestrator (needs `container system start`).
-- Work milestone by milestone (ROADMAP.md). At the end of a milestone: all tests pass, review against
-  SECURITY.md, update ROADMAP.md (status, known limitations) and README status, commit.
-- Answer runtime questions by experiment, not assumption. Record the result in APPLE_CONTAINER.md (mark
-  it [run]) and remove it from the open questions.
-- Experiments: name everything `ccprobe-*` and delete it afterwards (`container delete --force`, then
-  `container network delete`; a network can't be deleted while any container, even stopped, uses it).
-  Never touch containers, networks or volumes you didn't create.
-- New dependency: only with a reason in DESIGN.md, an exact version, and preferably at least two weeks old.
+- Do `make check` (gofmt, vet, unit tests) before each commit. It must pass. Unit tests must not need
+  the runtime. Use `internal/runtime/fake`.
+- Do `make integration` after changes to `internal/runtime` or to the orchestrator. It needs
+  `container system start`.
+- Do the work one milestone at a time (ROADMAP.md). At the end of a milestone, do these steps:
+  1. Make sure that all tests pass.
+  2. Examine the code against SECURITY.md.
+  3. Update ROADMAP.md (status, known limits) and the status in the README.
+  4. Commit.
+- Find answers about the runtime with tests, not with assumptions. Write the result in
+  APPLE_CONTAINER.md with the mark [run]. Remove the question from the open questions.
+- Tests on the runtime:
+  - Give all resources a name that starts with `ccprobe-`.
+  - Delete them after the test. First do `container delete --force`, then `container network delete`.
+    You cannot delete a network while a container uses it, also if the container is stopped.
+  - Never change containers, networks or volumes that you did not make.
+- A new dependency needs a reason in DESIGN.md and an exact version. If possible, use a version that is
+  a minimum of two weeks old.
 
 ## Facts that are easy to get wrong
 
@@ -65,18 +75,19 @@ only; not a Docker Compose replacement.
 |---|---|
 | Tested runtime | `container` 1.7.1, Apple commit `a15b460`, macOS 27.2.1, arm64 |
 | Go | 1.26 (`go.mod`), `CGO_ENABLED=0`, darwin/arm64 only |
-| Pinned dependencies | cobra v1.10.2; compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old when chosen); added to `go.mod` in Milestone 3 |
-| Module path | `container-compose`, a placeholder until the repository has a public home |
-| Plugin location | `/usr/local/libexec/container-plugins/compose/{config.toml,bin/compose}`; argv[0] is the binary's absolute path |
-| `container` binary | `/usr/local/bin/container`, or an absolute `--container-bin`; never a `$PATH` lookup |
-| Label prefix | `dev.container-compose.` (keys: lowercase, digits, `.`, `-`; values: no `=`) |
+| Pinned dependencies | cobra v1.10.2. compose-go/v2 **v2.16.2** (v2.17.0 was 13 days old at the time of selection). compose-go goes into `go.mod` in Milestone 3 |
+| Module path | `container-compose`. It is temporary, until the repository has a public location |
+| Plugin location | `/usr/local/libexec/container-plugins/compose/{config.toml,bin/compose}`. argv[0] is the absolute path of the binary |
+| `container` binary | `/usr/local/bin/container`, or an absolute path in `--container-bin`. Never a `$PATH` search |
+| Label prefix | `dev.container-compose.` (keys: lowercase letters, digits, `.` and `-`; values: no `=`) |
 | State directory | `~/Library/Application Support/container-compose/`, mode 0700 |
 
-## Where things stand
+## Current status
 
-- **Done:** Milestone 1 (research, design docs, skeleton). Commands are registered but return "not
-  implemented yet" (exit 2), except `version`.
+- **Complete:** Milestone 1 (research, design documents, skeleton). The commands are registered. All
+  commands except `version` give "not implemented yet" (exit code 2).
 - **Next:** Milestone 2: `internal/runtime` (interface, argv builder, Apple adapter, JSON fixtures from
-  1.7.1), `internal/runtime/fake`, `internal/state`, `ps`, basic `up -d`/`down`, install targets.
+  1.7.1), `internal/runtime/fake`, `internal/state`, `ps`, a basic `up -d` and `down`, and the install
+  targets.
 
-Update this section at the end of every milestone.
+Update this section at the end of each milestone.

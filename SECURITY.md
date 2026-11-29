@@ -1,140 +1,156 @@
 # Security model
 
-Security comes before feature coverage in this project. This document describes what we protect, from
-whom, and how. It's also the checklist for code review: a change that weakens one of the rules below needs
-a reason written here.
+In this project, security is more important than the number of supported functions. This document tells
+what we protect, from whom, and how. Use it also as the checklist for code review. If a change makes a
+rule in this document weaker, write the reason here.
 
 ## 1. Assets and trust boundaries
 
 **Assets**
 
-- The user's files: anything outside the project's own state directory must never be written by us.
-- The user's secrets: environment values, `.env` files, registry credentials.
-- The user's Mac: no privilege escalation, no change to system networking or DNS, no background services.
-- The integrity of the tool itself and of the plugin directory.
+- The files of the user. We must never write a file outside the state directory of the project.
+- The secrets of the user: environment values, `.env` files, registry credentials.
+- The Mac of the user. No privilege escalation. No change to the networking or DNS of the system. No
+  background services.
+- The integrity of the tool and of the plugin directory.
 
-**Trust levels**
+**Levels of trust**
 
 | Input | Trust |
 |---|---|
-| Compose files, `.env` files, files they include or `extends` | **Untrusted.** A developer may run a stack from a repository they only just cloned |
-| Environment variables of the calling shell | Trusted for values, untrusted as *names* used in generated output |
-| Output of the `container` CLI (JSON) | Semi-trusted: parsed strictly; values (IPs, names) are validated again before use |
-| Container images and what runs in them | Untrusted; isolated by the runtime (one VM per container), not by us |
-| The `container` binary | Trusted (Apple-signed, root-owned) |
+| Compose files, `.env` files, and the files that they include or `extends` | **Not trusted.** A developer can start a stack from a repository that they cloned a short time ago |
+| Environment variables of the calling shell | Trusted as values. Not trusted as *names* in generated output |
+| Output of the `container` CLI (JSON) | Partially trusted. We parse it strictly. We validate the values (IP addresses, names) again before we use them |
+| Container images and the programs in them | Not trusted. The runtime isolates them (one VM for each container). We do not |
+| The `container` binary | Trusted (signed by Apple, owned by root) |
 
 ## 2. Threats and responses
 
 | # | Threat | Response |
 |---|---|---|
-| T1 | **Path traversal through names.** A service, container, network or volume name such as `../../.ssh/x` makes us write outside the state directory. (The earlier Swift implementation's `ProjectHosts.swift` had this class of bug.) | No Compose-controlled string is ever used as a path component (§3). Files are named by a hash. All writes go through `os.Root`, which refuses to leave its directory |
-| T2 | **Symlink attacks** on generated files (state directory or a file in it replaced by a link to `~/.zshrc`) | State directory created `0700` and checked: owned by the user, not a symlink, not group/world-writable. Writes through `os.Root` (no following links out of the root), new files with `O_CREAT\|O_EXCL\|O_NOFOLLOW`, then an atomic rename inside the root |
-| T3 | **Line injection into hosts files** (`extra_hosts: ["evil\n1.2.3.4 github.com"]`, hostile names) | Hostnames and IPs validated separately (§4); control characters and whitespace rejected; the renderer only accepts validated types, so a raw string can't reach it |
-| T4 | **Argument / option injection into `container`** (a service name or image `--mount=…`, a value starting with `-`) | No shell is ever used. argv is built as a slice from typed specs. Identifiers are validated so they can't start with `-`. Positional arguments that can be user-chosen (image, command) go after the options. Image references are parsed and normalised |
-| T5 | **Shell injection** | `exec.CommandContext` with argv only. No `sh -c` on the host. The only shell is the one Compose defines *inside* a container (`CMD-SHELL` health checks, `command:` strings), which runs in the container's VM and is the documented Compose behaviour |
-| T6 | **Secret leakage** in logs, errors, `ps` output, debug output | Env values are passed through the child process's environment (`-e KEY`), not argv (D15). The debug log prints argv with values of `-e`, `--build-arg`, and any label or option containing a secret-like key replaced by `***`. `config` output redacts `environment` values unless `--show-secrets` |
-| T7 | **Unintended network exposure** | Ports with no host IP are bound to `127.0.0.1` (D9). Binding to `0.0.0.0` or a LAN address needs an explicit host IP in the Compose file, and `up` prints a warning naming the service and port |
-| T8 | **Mounting sensitive host paths** (`/`, `~`, `~/.ssh`, `/var/run`) from an untrusted Compose file | Bind sources are resolved (`filepath.EvalSymlinks`) and shown in `config`. Mounting `/`, the home directory itself, or a path under `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/Library/Keychains` is refused unless `--allow-sensitive-mounts`. Relative sources must stay inside the project directory unless they are explicitly absolute |
-| T9 | **Deleting the wrong resources** | A resource is ours only if name **and** project label match. `down` never deletes volumes without `-v`, never deletes `external` volumes or networks, and prints what it removed |
-| T10 | **Binary hijacking** through `$PATH` | The `container` binary is a fixed absolute path or an explicit absolute override (D16). `exec.LookPath` is not used |
-| T11 | **Malicious plugin directory** | See §6 |
-| T12 | **Denial of service** from a hostile file (huge files, deep YAML, millions of services, cycles) | Size limit on Compose and `.env` files (4 MiB each); service/network/volume count limits (256); cycle detection; every runtime call has a context deadline |
-| T13 | **Terminal escape injection** (names or log lines with ANSI sequences) | Names are validated; our own messages escape non-printable characters in values from the file or runtime. Container log output is passed through unchanged (as Docker does), since it is the user's own program output |
-| T14 | **Supply chain** | Few dependencies, pinned in `go.sum`; `govulncheck` in CI; reproducible builds (`-trimpath`, fixed `-ldflags`, `CGO_ENABLED=0`); checksums and build provenance for releases; no self-update; no download-and-run |
+| T1 | **Path traversal through names.** A service, container, network or volume name such as `../../.ssh/x` causes a write outside the state directory. (The `ProjectHosts.swift` file of an earlier Swift implementation had this type of bug.) | We never use a string from a Compose file as a path component (§3). Files get their names from a hash. All writes go through `os.Root`, which does not let a path go out of its directory |
+| T2 | **Symlink attacks** on generated files. For example, a symlink to `~/.zshrc` replaces the state directory or a file in it | We make the state directory with mode `0700` and examine it: the user owns it, it is not a symlink, and the group and others cannot write to it. Writes go through `os.Root` (it does not follow links out of the root). New files use `O_CREAT\|O_EXCL\|O_NOFOLLOW`. Then an atomic rename in the root replaces the file |
+| T3 | **Line injection into hosts files**, for example `extra_hosts: ["evil\n1.2.3.4 github.com"]` or dangerous names | We validate hostnames and IP addresses separately (§4). We reject control characters and whitespace. The renderer accepts only validated types, so a raw string cannot get to it |
+| T4 | **Injection of arguments or options into `container`**. For example, a service name or an image `--mount=…`, or a value that starts with `-` | We never use a shell. We make argv as a slice from typed specs. Validation makes sure that identifiers cannot start with `-`. Positional arguments that the user can set (image, command) go after the options. We parse and normalise image references |
+| T5 | **Shell injection** | We use `exec.CommandContext` with argv only. We never use `sh -c` on the host. The only shell is the shell that Compose defines *in* a container (`CMD-SHELL` health checks, `command:` strings). It runs in the VM of the container, and it is the documented Compose behavior |
+| T6 | **Secrets in logs, errors, `ps` output or debug output** | Environment values go through the environment of the child process (`-e KEY`), not argv (D15). The debug log replaces these values with `***`: values of `-e` and `--build-arg`, and labels or options with a key that looks like a secret. `config` hides `environment` values, unless you use `--show-secrets` |
+| T7 | **Network exposure that the user did not intend** | A port without a host IP binds to `127.0.0.1` (D9). To bind to `0.0.0.0` or a LAN address, the Compose file must give the host IP. Then `up` shows a warning with the service and the port |
+| T8 | **Mounts of sensitive host paths** (`/`, `~`, `~/.ssh`, `/var/run`) from a Compose file that is not trusted | We resolve bind sources (`filepath.EvalSymlinks`) and `config` shows them. We refuse these mounts, unless you use `--allow-sensitive-mounts`: `/`, the home directory itself, and paths below `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud` and `~/Library/Keychains`. A relative source must stay in the project directory. To use a path outside it, write an absolute path |
+| T9 | **Deletion of the wrong resources** | A resource is ours only if the name **and** the project label agree. Without `-v`, `down` never deletes volumes. It never deletes `external` volumes or networks. It shows the resources that it deleted |
+| T10 | **A different binary through `$PATH`** | The path of the `container` binary is fixed, or it is an explicit absolute path (D16). We do not use `exec.LookPath` |
+| T11 | **A dangerous plugin directory** | See §6 |
+| T12 | **Denial of service** from a dangerous file (very large files, deep YAML, millions of services, cycles) | Size limit of 4 MiB for each Compose file and `.env` file. Limit of 256 services, networks and volumes. Cycle detection. Each runtime call has a context deadline |
+| T13 | **Terminal escape injection** (names or log lines with ANSI sequences) | We validate names. Our messages escape characters that cannot be printed in values from the file or the runtime. We do not change the log output of containers (Docker does the same), because it is the output of the user's own program |
+| T14 | **Supply chain** | Few dependencies, pinned in `go.sum`. `govulncheck` in CI. Reproducible builds (`-trimpath`, fixed `-ldflags`, `CGO_ENABLED=0`). Checksums and build provenance for releases. No self-update. No download and execution of scripts |
 
-## 3. Filesystem rules
+## 3. Rules for files
 
-1. **State root:** `~/Library/Application Support/container-compose/` (from `os.UserConfigDir`).
-   Created `0700`. On every run: `Lstat` must show a directory (not a symlink) owned by the current uid
-   with no group/other write bit; otherwise stop with an error.
-2. **Project directory:** `projects/<id>/` where `<id>` = first 32 hex characters of
-   `sha256("v1\x00" + canonical project directory + "\x00" + project name)`. No Compose string becomes
-   a path component.
-3. **Generated files:** named by content or purpose, for example `hosts-<sha256 of content>`, never by
-   a service or container name. A map from service to file is kept in memory and in labels only.
-4. **All file operations under the state root use `os.Root`** (Go 1.24+), which rejects `..`, absolute
-   paths and symlinks that leave the root. Writes: create a temporary file with `O_EXCL|O_NOFOLLOW`,
-   mode `0600` (hosts files `0644` because the container reads them), write, `fsync`, `Rename` inside the
+1. **State root:** `~/Library/Application Support/container-compose/` (from `os.UserConfigDir`). We make
+   it with mode `0700`. At each start, `Lstat` must show a directory, not a symlink. The current uid must
+   own it. The group and others must not have write permission. If one of these conditions is not
+   correct, the tool stops with an error.
+2. **Project directory:** `projects/<id>/`. `<id>` is the first 32 hex characters of
+   `sha256("v1\x00" + canonical project directory + "\x00" + project name)`. No string from a Compose
+   file becomes a path component.
+3. **Generated files:** their names come from their content or function, for example
+   `hosts-<sha256 of content>`. A file name never contains a service name or a container name. The
+   relation between a service and its file is only in memory and in labels.
+4. **All file operations below the state root use `os.Root`** (Go 1.24 or later). `os.Root` rejects `..`,
+   absolute paths and symlinks that go out of the root. To write a file:
+   1. Make a temporary file with `O_EXCL|O_NOFOLLOW` and mode `0600`. Hosts files use mode `0644`, because
+      the container reads them.
+   2. Write the content.
+   3. Do `fsync`.
+   4. Do `Rename` in the root.
+5. **Cleanup** deletes only files with our own name pattern. It also uses `os.Root`.
+6. **Defence in depth:** names never get into paths. But `validate` also rejects `/`, `\`, `..`, NUL and
+   control characters in all identifiers. A test makes sure that each path that we make is in the state
    root.
-5. **Cleanup** deletes only files that match our own naming pattern, again through `os.Root`.
-6. **Defence in depth:** even though names never reach paths, `validate` rejects `/`, `\`, `..`, NUL and
-   control characters in every identifier, and a test asserts that every path we produce is inside the
-   state root.
 
 ## 4. Input validation
 
-Run after interpolation, before any planning. All rules are allow-lists.
+Validation occurs after interpolation and before the plan. All rules are allow-lists.
 
 | Input | Rule |
 |---|---|
 | Project name | `^[a-z0-9][a-z0-9_-]{0,39}$` |
-| Service name | `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$` (Compose allows `.`; we reject it, because dots change DNS meaning in the runtime) |
-| Container name (derived or `container_name`) | runtime rule `^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`, ≤ 63, and no `.` |
+| Service name | `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`. Compose permits `.`. We reject it, because a dot changes the DNS name in the runtime |
+| Container name (derived, or from `container_name`) | Runtime rule `^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`, 63 characters or less, and no `.` |
 | Network name (final) | `^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$` |
 | Volume name (final) | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$` |
-| Hostname (`extra_hosts`, aliases) | RFC 1123: labels `^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`, total ≤ 253 |
-| IP address | `net/netip.ParseAddr`, no zone; rendered from the parsed value, not the input string |
-| Environment variable name | `^[A-Za-z_][A-Za-z0-9_]*$`; values: any bytes except NUL |
-| Label key/value (ours) | key: network-label rule; value: printable, no `=`, ≤ 1024 |
-| Port | 1–65535; protocol `tcp`/`udp`; host IP via `netip`; ranges of equal length |
-| Image reference | parsed with the distribution reference grammar; no leading `-`; ≤ 255 |
-| Bind source | absolute after resolution relative to the project directory; must exist; T8 checks |
-| Container path (mount target, `working_dir`) | absolute, clean (`path.Clean` equal), no NUL/control characters |
-| Durations / sizes | parsed by compose-go; bounded (timeouts ≤ 1 h) |
+| Hostname (`extra_hosts`, aliases) | RFC 1123. Each label: `^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`. Total: 253 characters or less |
+| IP address | `net/netip.ParseAddr`, no zone. We write the parsed value to the output, not the input string |
+| Environment variable name | `^[A-Za-z_][A-Za-z0-9_]*$`. Values: all bytes except NUL |
+| Label key and value (our labels) | Key: the rule for network labels. Value: printable characters, no `=`, 1024 characters or less |
+| Port | 1 to 65535. Protocol `tcp` or `udp`. Host IP through `netip`. Ranges must have the same length |
+| Image reference | Parsed with the grammar of distribution references. It must not start with `-`. 255 characters or less |
+| Bind source | Absolute after resolution relative to the project directory. It must exist. The T8 checks apply |
+| Path in a container (mount target, `working_dir`) | Absolute and clean (equal to `path.Clean`). No NUL or control characters |
+| Durations and sizes | compose-go parses them. They have limits (time limits 1 h or less) |
 
-Errors name the file, the service and the field, and show the rejected value escaped
+An error message gives the file, the service and the field. It shows the rejected value escaped
 (`strconv.Quote`), never raw.
 
 ## 5. Process execution
 
-- `exec.CommandContext` only, in `internal/runtime` only (enforced by a test).
-- `cmd.Env` is built explicitly: the caller's environment plus the service variables needed by `-e KEY`.
-  Nothing else is added.
-- `cmd.Cancel` sends SIGTERM; `cmd.WaitDelay` (10 s) then kills. Ctrl-C cancels the root context, so all
-  children are stopped and rollback runs.
-- stdin is attached only for `exec -i` and attached `up`; otherwise `/dev/null`.
-- stderr of `container` is captured (bounded to 64 KiB) for error messages, after redaction.
+- Only `internal/runtime` uses `exec.CommandContext`. A test makes sure of this.
+- We make `cmd.Env` explicitly. It contains the environment of the caller and the service variables for
+  `-e KEY`. It contains nothing more.
+- `cmd.Cancel` sends SIGTERM. After 10 s, `cmd.WaitDelay` kills the process. Ctrl-C cancels the root
+  context. Then all child processes stop and the rollback starts.
+- stdin is attached only for `exec -i` and for attached `up`. In all other cases, stdin is `/dev/null`.
+- We keep the stderr of `container` (maximum 64 KiB) for error messages. We hide secrets in it first.
 
 ## 6. Plugin installation
 
-The runtime looks for user plugins in `/usr/local/libexec/container-plugins/`, which is under a
-root-owned directory and does not exist by default (APPLE_CONTAINER.md §1). Rules:
+The runtime looks for user plugins in `/usr/local/libexec/container-plugins/`. This directory is below a
+directory that root owns, and it does not exist after installation (APPLE_CONTAINER.md §1). The rules
+are:
 
-- **Normal use never needs `sudo`.** The standalone `container-compose` binary installs to
-  `~/.local/bin` (or any directory the user chooses).
-- Registering as `container compose` is a **separate, explicit, one-time** step that needs an
-  administrator, done by `make install-plugin` (or the commands in README). It installs the binary and
-  manifest **owned by root, mode 0755/0644**, with `install -o root -g wheel`.
-- We do **not** recommend making the plugin directory user-writable. `container` is sometimes run with
-  `sudo` (for example `sudo container system dns create`), and a user-writable plugin directory would
-  let any process running as the user plant code that a later `sudo container <name>` runs as root.
-- The plugin binary checks at start (in plugin mode, detected from `argv[0]`) that its own file and
-  directory are not group/world-writable and warns if they are.
-- Upgrade = install again; uninstall = remove the `compose` directory. No post-install scripts.
+- **Normal use never needs `sudo`.** The standalone binary `container-compose` goes into `~/.local/bin`
+  or into a directory that the user selects.
+- Registration as `container compose` is a **separate, explicit step that occurs one time**. It needs an
+  administrator. `make install-plugin` does it, or the user does the commands in the README. It installs
+  the binary and the manifest with `install -o root -g wheel`. **Root owns them. The modes are 0755 and
+  0644.**
+- We do **not** recommend that the user gets write permission on the plugin directory. Users sometimes
+  start `container` with `sudo` (for example `sudo container system dns create`). If the user can write
+  to the plugin directory, each process of the user can put code there. A later `sudo container <name>`
+  then runs this code as root.
+- In plugin mode (we find it from `argv[0]`), the plugin binary examines its own file and directory at
+  the start. If the group or others can write to them, it shows a warning.
+- To upgrade, install again. To uninstall, remove the `compose` directory. There are no scripts after
+  installation.
 
 ## 7. Release and supply chain
 
-- Dependencies pinned in `go.mod`/`go.sum`; new dependencies need a reason in DESIGN.md.
-- CI runs `go vet`, `staticcheck`, `govulncheck`, unit and fuzz-seed tests.
-- Releases: `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=true -ldflags='-s -w -X …version=…'`,
-  `SHA256SUMS` next to the binaries, GitHub artifact attestation (SLSA provenance) when published from CI,
-  and a note on how to rebuild and compare.
-- The binary never contacts the network itself (only `container` does, for images), never updates
-  itself, and never downloads scripts.
+- Dependencies are pinned in `go.mod` and `go.sum`. Each new dependency needs a reason in DESIGN.md.
+- CI runs `go vet`, `staticcheck`, `govulncheck`, the unit tests and the fuzz seed tests.
+- Releases use
+  `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=true -ldflags='-s -w -X …version=…'`.
+  Each release has `SHA256SUMS` next to the binaries. If CI publishes the release, it also has a GitHub
+  artifact attestation (SLSA provenance). The release notes tell how to build the binary again and
+  compare it.
+- The binary never connects to the network itself. Only `container` does, for images. The binary never
+  updates itself, and it never downloads scripts.
 
-## 8. Reporting a vulnerability
+## 8. Report a vulnerability
 
-Until the project has a public home, report security issues privately to the maintainer rather than in a
-public issue.
+The project does not have a public location yet. Until it has one, report security problems to the
+maintainer privately, not in a public issue.
 
 ## 9. Security tests
 
-The test suite includes malicious fixtures in `testdata/malicious/` and checks that each is rejected
-before any runtime call (the fake runtime records zero calls):
+The test suite has dangerous fixtures in `testdata/malicious/`. For each fixture, a test makes sure that
+the tool rejects it before a runtime call. (The fake runtime records zero calls.) The fixtures contain:
 
-`../` and absolute paths in service, container, network and volume names; names with `/`, `\`, NUL,
-newline, tab, ANSI escapes; names starting with `-`; shell metacharacters (`;`, `|`, `` ` ``, `$()`)
-in names and image references; `extra_hosts` with newlines or invalid IPs; environment names with `=` or
-spaces; malicious values (newlines, NUL, `--flag` lookalikes) passed safely as values; symlinked state
-directory and symlinked files inside it; bind mounts of sensitive paths; oversized files and dependency
-cycles.
+- `../` and absolute paths in service, container, network and volume names;
+- names with `/`, `\`, NUL, newline, tab and ANSI escapes;
+- names that start with `-`;
+- shell metacharacters (`;`, `|`, `` ` ``, `$()`) in names and image references;
+- `extra_hosts` with newlines or incorrect IP addresses;
+- environment names with `=` or spaces;
+- dangerous values (newlines, NUL, values that look like `--flag`), which must go through safely as values;
+- a state directory that is a symlink, and symlinks in it;
+- bind mounts of sensitive paths;
+- very large files and dependency cycles.

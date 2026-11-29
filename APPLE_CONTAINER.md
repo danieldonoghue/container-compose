@@ -1,17 +1,23 @@
-# Apple Container: capabilities and limitations
+# Apple Container: capabilities and limits
 
-Technical findings that the design of `container-compose` is based on.
+This document gives the facts about the Apple `container` runtime that the design of `container-compose`
+uses.
 
 | | |
 |---|---|
-| Runtime examined | `container` CLI **1.7.1**, commit `a15b460` (release build) |
+| Runtime | `container` CLI **1.7.1**, commit `a15b460` (release build) |
 | Host | macOS 27.2.1 (26B131), arm64 |
-| Source | <https://github.com/apple/container> at `a15b460`; paths below are relative to that tree |
+| Source | <https://github.com/apple/container> at `a15b460`. The paths in this document are relative to that tree |
 | Date | 2026-11-29 |
 
-Each finding is marked **[src]** (read in the source or `docs/`), **[run]** (observed on the running
-system) or **[both]**. Anything not yet confirmed is listed under [Open questions](#open-questions).
-Re-check this document when the supported `container` version changes.
+Each finding has one of these marks:
+
+- **[src]**: we read it in the source code or in `docs/`.
+- **[run]**: we saw it on the running system.
+- **[both]**: we read it and saw it.
+
+The section [Open questions](#open-questions) lists the items that we did not confirm. When the supported
+`container` version changes, examine this document again.
 
 ---
 
@@ -19,30 +25,32 @@ Re-check this document when the supported `container` version changes.
 
 ### Discovery [src]
 
-When `container <word>` is not a built-in command, the hidden `DefaultCommand`
-(`Sources/ContainerCommands/DefaultCommand.swift:36-101`) asks the plugin loader for a plugin named
-`<word>`. The loader (`Sources/Services/ContainerAPIService/Client/Utility+PluginLoader.swift`)
-searches these directories **in order**:
+The command `container <word>` can be a built-in command or a plugin. If `<word>` is not a built-in
+command, the hidden `DefaultCommand` asks the plugin loader for a plugin with the name `<word>`
+(`Sources/ContainerCommands/DefaultCommand.swift:36-101`).
 
-1. **User plugins:** `<install-root>/libexec/container-plugins` (used only if the directory exists)
-   — `PluginLoader.userPluginsDir`, `Sources/ContainerPlugin/PluginLoader.swift:62-67`.
-2. Plugins inside an app bundle (`Bundle.main.resourceURL/plugins`).
+The loader (`Sources/Services/ContainerAPIService/Client/Utility+PluginLoader.swift`) searches these
+directories in this sequence:
+
+1. **User plugins:** `<install-root>/libexec/container-plugins`. The loader uses this directory only if it
+   exists (`PluginLoader.userPluginsDir`, `Sources/ContainerPlugin/PluginLoader.swift:62-67`).
+2. Plugins in an app bundle: `Bundle.main.resourceURL/plugins`.
 3. **Built-in plugins:** `<install-root>/libexec/container/plugins`.
 
-The install root is reported by the **API server** (`ClientHealthCheck.ping` → `health.installRoot`),
-not by the client environment. For the standard installer it is `/usr/local`, so:
+The **API server** supplies the install root (`ClientHealthCheck.ping` → `health.installRoot`). The client
+environment does not change it. The standard installer uses `/usr/local`. Thus:
 
-| Directory | Owner on this Mac | Exists by default |
+| Directory | Owner on this Mac | Exists after installation |
 |---|---|---|
 | `/usr/local/libexec/container-plugins` | `/usr/local/libexec` is `root:wheel 755` | **No** |
-| `/usr/local/libexec/container/plugins` | `root:wheel` | Yes (Apple's plugins) |
+| `/usr/local/libexec/container/plugins` | `root:wheel` | Yes (Apple plugins) |
 
-**Consequence:** despite the name "user plugins", there is **no per-user plugin directory**. Registering
-a plugin needs one privileged step (create the directory and copy two files). The plugin directory
-**cannot** be pointed at `$HOME`. `CONTAINER_INSTALL_ROOT` changes the install root of the client, but
-the loader uses the root that the API server reports.
+**Result:** The name is "user plugins", but there is **no plugin directory for each user**. To register a
+plugin, an administrator must do one step: make the directory and copy two files into it. You cannot
+move the plugin directory into `$HOME`. The variable `CONTAINER_INSTALL_ROOT` changes the install root of
+the client only. The loader uses the install root from the API server.
 
-The plugins are loaded only while the system services are running. Otherwise the CLI prints
+The loader finds plugins only when the system services operate. If they are stopped, the CLI shows
 `Plugins are unavailable. Start the container system services` (`DefaultCommand.swift:69-81`).
 
 ### Layout and manifest [both]
@@ -50,55 +58,55 @@ The plugins are loaded only while the system services are running. Otherwise the
 ```
 /usr/local/libexec/container-plugins/
 └── compose/
-    ├── config.toml          # manifest (legacy config.json is still read, with a warning)
+    ├── config.toml          # manifest (the loader also reads the old config.json, with a warning)
     └── bin/
-        └── compose          # executable; MUST have the same name as the directory
+        └── compose          # executable; its name MUST be the same as the directory name
 ```
 
-- The **plugin name is the directory name** (`PluginFactory.swift:79`). It must be a single regular
-  path component (`validatePluginName`, `PluginFactory.swift:33-37`).
-- `config.toml` fields (`Sources/ContainerPlugin/PluginConfig.swift`):
+- The **name of the directory is the name of the plugin** (`PluginFactory.swift:79`). The name must be one
+  regular path component (`validatePluginName`, `PluginFactory.swift:33-37`).
+- These are the fields of `config.toml` (`Sources/ContainerPlugin/PluginConfig.swift`):
 
-  | Field | Required | Meaning |
+  | Field | Necessary | Function |
   |---|---|---|
-  | `abstract` | yes | One-line help text shown in `container --help` |
-  | `author` | no | Metadata only |
-  | `version` | no | Present in Apple's manifests but not in `PluginConfig` (ignored) |
-  | `servicesConfig` | no | **Leave it out for a CLI plugin.** If present, the plugin is a launchd/XPC service plugin and is *not* dispatched as a CLI command (`isCLI == servicesConfig == nil`) |
+  | `abstract` | Yes | One line of help text in `container --help` |
+  | `author` | No | Metadata only |
+  | `version` | No | Apple manifests have it, but `PluginConfig` does not read it |
+  | `servicesConfig` | No | **Do not use it for a CLI plugin.** If it is present, the plugin is a launchd/XPC service plugin and the CLI does not start it as a command (`isCLI == servicesConfig == nil`) |
 
-- An optional `resources/` directory next to `bin/` is exposed as `Plugin.resourceURL`.
-- No signature, ownership or permission check is made on the binary in the loader.
+- An optional `resources/` directory next to `bin/` becomes `Plugin.resourceURL`.
+- The loader does not examine the signature, the owner or the permissions of the binary.
 
-Minimum manifest for this project:
+This is the smallest manifest for this project:
 
 ```toml
 abstract = "Run multi-container development stacks from a Compose file"
 author = "container-compose"
 ```
 
-### Invocation [src]
+### Start of a plugin [src]
 
-`Plugin.exec` (`Sources/ContainerPlugin/Plugin.swift:102-111`):
+`Plugin.exec` (`Sources/ContainerPlugin/Plugin.swift:102-111`) operates as follows:
 
-- Uses **`execvp` with no fork**: the plugin *replaces* the `container` process, so the exit status,
-  stdin, stdout, stderr and TTY are the plugin's own.
-- **argv:** `argv[0]` is the **absolute path of the plugin binary**. `argv[1:]` are the words after
-  the plugin name, unchanged. `container compose up -d` gives
+- It uses **`execvp` without `fork`**. The plugin **replaces** the `container` process. Thus the exit
+  status, stdin, stdout, stderr and the TTY are those of the plugin.
+- **argv:** `argv[0]` is the **absolute path of the plugin binary**. `argv[1:]` contains the words after
+  the plugin name, without changes. For example, `container compose up -d` gives
   `["/usr/local/libexec/container-plugins/compose/bin/compose", "up", "-d"]`.
-- **Environment:** inherited unchanged from the user's shell. No `CONTAINER_*` variables are added for
-  CLI plugins (`CONTAINER_APP_ROOT` / `CONTAINER_INSTALL_ROOT` / `CONTAINER_LOG_ROOT` are set only for
-  service plugins loaded by launchd, `PluginLoader.swift:270-290`).
-- SIGINT and SIGTERM are reset to their defaults before `exec` (`DefaultCommand.swift:97-107`), so
-  the plugin handles signals normally.
-- The hidden `--debug` option is consumed by `container` (`DefaultCommand.logOptions`). The plugin sees
-  `CONTAINER_DEBUG` only if the user set it in the environment.
-- Built-in commands win: a plugin can't shadow `run`, `build`, etc. The built-ins `build`,
-  `builder`, `cluster` are themselves plugins in the built-in directory, searched *after* the user directory.
-  Do not choose those names.
-- CLI plugins are listed under `OTHER SUBCOMMANDS:` in `container --help` (`PluginLoader.alterCLIHelpText`).
+- **Environment:** the plugin gets the environment of the user's shell without changes. The CLI adds no
+  `CONTAINER_*` variables for a CLI plugin. The CLI sets `CONTAINER_APP_ROOT`, `CONTAINER_INSTALL_ROOT` and
+  `CONTAINER_LOG_ROOT` only for service plugins that launchd starts (`PluginLoader.swift:270-290`).
+- Before `exec`, the CLI sets SIGINT and SIGTERM back to their default actions
+  (`DefaultCommand.swift:97-107`). Thus the plugin can process signals normally.
+- `container` uses the hidden option `--debug` itself. The plugin sees `CONTAINER_DEBUG` only if the user
+  set it in the environment.
+- A plugin cannot replace a built-in command such as `run` or `build`. The commands `build`, `builder` and
+  `cluster` are plugins in the built-in directory. The loader searches that directory *after* the user
+  directory. Do not use these names.
+- `container --help` shows CLI plugins below `OTHER SUBCOMMANDS:` (`PluginLoader.alterCLIHelpText`).
 
-**Consequence:** one Go binary can serve both `container compose …` and `container-compose …`; it does
-not need to know how it was called except to print the right usage name.
+**Result:** One Go binary can operate as `container compose …` and as `container-compose …`. The binary
+must know how the user started it only to show the correct name in the help text.
 
 ---
 
@@ -106,27 +114,27 @@ not need to know how it was called except to print the right usage name.
 
 | Command | Notes |
 |---|---|
-| `run` / `create` | `create` makes a stopped container. `run -d` prints the ID |
-| `start` | Detached by default. `-a`/`-i` attach and **return the process's exit code**. Fails if a bind-mount source has gone |
+| `run` / `create` | `create` makes a stopped container. `run -d` shows the ID |
+| `start` | Detached by default. With `-a` or `-i`, it attaches and **gives the exit code of the process**. It fails if the source of a bind mount is not there |
 | `stop` | `-s` signal (default SIGTERM), `-t` seconds (default 5), `--all` |
 | `kill` | `-s` (default KILL) |
 | `delete` / `rm` | `-f/--force`, `--all` |
-| `exec` | `-i -t -d -e -u -w`. **Exit code of the process is returned**; 127 if the process could not start |
-| `logs` | `-f`, `-n N`, `--boot` (VM boot log) |
+| `exec` | `-i -t -d -e -u -w`. **It gives the exit code of the process**. It gives 127 if the process cannot start |
+| `logs` | `-f`, `-n N`, `--boot` (boot log of the VM) |
 | `list` / `ls` | `-a`, `-q`, `--format json\|yaml\|toml\|table`. **No filters** |
-| `inspect` | JSON array, same object as `list --format json` |
-| `stats`, `export`, `commit`, `cp`, `prune` | Not needed by this project yet |
+| `inspect` | A JSON array. Each object is the same as in `list --format json` |
+| `stats`, `export`, `commit`, `cp`, `prune` | This project does not use them now |
 
-**Not available:** `wait`, restart policies (`--restart`), health checks, `--add-host`, `--hostname`,
-label filters on any `list` command, a `--project` concept.
+**These functions are not available:** `wait`, restart policies (`--restart`), health checks,
+`--add-host`, `--hostname`, label filters on `list` commands, and a project concept.
 
-Each container is a lightweight VM. Default resources are 4 CPUs and 1 GiB (from `container system
-property list`, `[container]`). The first start of an image can take tens of seconds (observed: 35 s for
-the first `alpine` start, about 1 s afterwards).
+Each container is a small VM. By default, a container gets 4 CPUs and 1 GiB of memory (see
+`container system property list`, section `[container]`). The first start of an image can take tens of
+seconds. We saw 35 s for the first start of `alpine`. After that, a start took approximately 1 s.
 
 ### Container JSON (`list --format json`, `inspect`) [both]
 
-The fields we use (`ContainerConfiguration.swift`, `RuntimeStatus.swift`, `Attachment.swift`):
+We use these fields (`ContainerConfiguration.swift`, `RuntimeStatus.swift`, `Attachment.swift`):
 
 ```jsonc
 {
@@ -146,8 +154,8 @@ The fields we use (`ContainerConfiguration.swift`, `RuntimeStatus.swift`, `Attac
 }
 ```
 
-There is **no exit code** in the status. To learn whether a one-shot service succeeded we run it attached
-(`start -a` or `run` without `-d`) and read the process's exit status.
+The status does **not** contain an exit code. To find if a one-shot service completed successfully, we
+start it attached (`start -a`, or `run` without `-d`). Then we read the exit status of the process.
 
 ---
 
@@ -155,18 +163,19 @@ There is **no exit code** in the status. To learn whether a one-shot service suc
 
 | Item | Rule | Source |
 |---|---|---|
-| Container name (= ID) | `^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`, 2–63 characters, unique; without `--name` a lowercase UUID | `ManagedContainer.swift:45-52` |
+| Container name (= ID) | `^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`, 2 to 63 characters, unique. Without `--name`, the ID is a lowercase UUID | `ManagedContainer.swift:45-52` |
 | Network name | `^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$` (lowercase) | `NetworkResource.swift:57-60` |
 | Volume name | `^[A-Za-z0-9][A-Za-z0-9_.-]*$` | `VolumeConfiguration.swift:138` |
-| Network label key | lowercase letters, digits, `-`, `.` (`/` in OCI form); ≤128; whole label ≤4096 | `ResourceLabels.swift:21-60` |
-| Container label | `k=v`; split with `maxSplits: 2`, so **a value containing `=` is rejected** | `Parser.swift:311-328` |
+| Network label key | Lowercase letters, digits, `-` and `.` (also `/` in the OCI form). Maximum 128 characters for the key and 4096 for the label | `ResourceLabels.swift:21-60` |
+| Container label | `k=v`. The parser splits with `maxSplits: 2`. Thus **it rejects a value that contains `=`** | `Parser.swift:311-328` |
 
-A container name that contains a dot is used as its DNS name as-is (`Utility.swift:285-294`), so we
-never put dots in container names. The container's hostname is the first DNS label of its ID.
+If a container name contains a dot, the runtime uses the full name as its DNS name
+(`Utility.swift:285-294`). Thus we do not put dots in container names. The hostname of a container is
+the first DNS label of its ID.
 
-**Grouping into projects:** there is no project concept. We group resources with labels and filter the
-JSON output of `list` ourselves. Label keys used by this project must satisfy the stricter network-label
-rule, and values must not contain `=`.
+**Projects:** The runtime has no project concept. We put labels on resources and filter the JSON output
+of `list` ourselves. Our label keys must obey the stricter rule for network labels. Our label values must
+not contain `=`.
 
 ---
 
@@ -175,150 +184,163 @@ rule, and values must not contain `=`.
 ### Networks [both]
 
 - `container network create [--internal] [--label] [--option] [--plugin] [--subnet] [--subnet-v6] <name>`.
-  User-defined networks need macOS 26 or later.
-- `--internal` makes a host-only network (no outside access).
-- Containers on the same network reach each other **by IP** [run: ping between two containers on a new
-  network]. Different networks are isolated from each other.
-- A network that still has containers attached (even stopped ones) can't be deleted
-  [run: `cannot delete subnet … with referring containers`].
-- `--network <name>[,mac=…][,mtu=…][,alias=NAME]…` attaches a container. Published ports forward to
-  the **first** network's interface.
+  User networks are available on macOS 26 or later only.
+- `--internal` makes a network for the host only. Containers on it cannot connect to external networks.
+- Containers on the same network can connect to each other **by IP address**. [run: we sent a ping
+  between two containers on a new network.] Different networks are isolated from each other.
+- You cannot delete a network while a container uses it, also if the container is stopped. [run: the
+  error was `cannot delete subnet … with referring containers`.]
+- `--network <name>[,mac=…][,mtu=…][,alias=NAME]…` attaches a container to a network. Published ports go
+  to the interface on the **first** network.
 
 ### IP addresses [run]
 
-- The address is allocated **when the container starts**, not when it is created (a created container
-  has no address).
-- **The address changes on every restart** (observed: `.3` → `.4` after `stop`/`start`).
-- There is no option to request a fixed address.
+- The runtime gives the address **when the container starts**. A created container has no address.
+- **The address changes at each restart.** We saw `.3` change to `.4` after `stop` and `start`.
+- You cannot request a fixed address.
 
 ### Name resolution between containers [both]
 
-**Default behaviour: there is none.** On a fresh install (`[dns]` empty, `container system dns list`
-empty), `nslookup <other-container>` from inside a container returns `NXDOMAIN` [run].
+**By default, there is no name resolution between containers.** On a new installation, `[dns]` is empty
+and `container system dns list` is empty. In this condition, `nslookup <other-container>` in a container
+gives `NXDOMAIN` [run].
 
-- `/etc/resolv.conf` points at the network gateway (`nameserver 192.168.65.1`) [run].
-- `/etc/hosts` is generated with only `localhost` and the container's own hostname and IP. The source
-  says user entries are not supported yet, and there is no `--add-host` (`RuntimeService.swift:279-290`).
-- `/etc/hosts` inside the container is writable by root [run].
+- `/etc/resolv.conf` contains the gateway of the network (`nameserver 192.168.65.1`) [run].
+- The runtime makes `/etc/hosts` with only `localhost` and the hostname and IP address of the container
+  itself. The source says that the runtime does not support user entries yet. There is no `--add-host`
+  (`RuntimeService.swift:279-290`).
+- The root user in the container can write to `/etc/hosts` [run].
 
-**Built-in DNS (opt-in)** [src, not yet run]:
+**Built-in DNS (optional)** [src, not tested]:
 
-- The API server runs a DNS server (127.0.0.1:2053 on the host, answered through the gateway) that resolves
-  `<container-id>.<domain>` **only if** a default domain is set: `[dns] domain = "test"` in
-  `~/.config/container/config.toml`, followed by `container system stop` / `start`
-  (`docs/networking.md:11-49`, `Utility.swift:283-324`). This is a **user-level** setting. Making the
-  *Mac* resolve those names as well needs `sudo container system dns create <domain>`, which writes
-  `/etc/resolver/<domain>` — a change to macOS networking that we must not make.
-- Lookups are **not scoped to a network**: the handler searches every network (`NetworksService.swift:302-328`).
-- `alias=` names must be fully qualified with at least two labels [run: `alias "svc-a" must be a fully
-  qualified name with at least 2 labels`], must be unique across **all** containers, are fixed at
-  creation, at most 32 per network.
-- Docs note that bare names do not resolve on custom networks (apple/container#1809); use the
-  domain-qualified name (`docs/networking.md:93-103`).
+- The API server has a DNS server. On the host, it listens on 127.0.0.1:2053. Containers send their
+  queries through the gateway. It resolves `<container-id>.<domain>` **only if** a default domain is set.
+  To set it, write `[dns] domain = "test"` in `~/.config/container/config.toml`. Then do
+  `container system stop` and `container system start` (`docs/networking.md:11-49`,
+  `Utility.swift:283-324`). This is a **user** setting.
+- For the *Mac* to resolve these names too, an administrator must do
+  `sudo container system dns create <domain>`. This command writes `/etc/resolver/<domain>`. That is a
+  change to macOS networking, and we must not do it.
+- The DNS server **does not limit a query to one network**. It searches all networks
+  (`NetworksService.swift:302-328`).
+- An `alias=` name must be a fully qualified name with a minimum of two labels. [run: the error was
+  `alias "svc-a" must be a fully qualified name with at least 2 labels`.] An alias must be unique on all
+  containers. You set it when you create the container, and you cannot change it. The maximum is 32 for
+  each network.
+- The docs say that bare names do not resolve on custom networks (apple/container#1809). Use the name
+  with the domain (`docs/networking.md:93-103`).
 
-**Conclusion:** the runtime does **not** provide Compose-style service-name resolution by default.
-`container-compose` must provide it (see DESIGN.md §8). The built-in DNS can be an opt-in mode for users who
-have already set a domain.
+**Conclusion:** By default, the runtime does **not** resolve Compose service names. `container-compose`
+must supply this function (see DESIGN.md §8). Users who set a domain can use the built-in DNS as an
+optional mode.
 
-### Mounting a generated `/etc/hosts` [run]
+### Mount of a generated `/etc/hosts` [run]
 
-| Experiment | Result |
+| Test | Result |
 |---|---|
-| `-v <file>:/etc/hosts:ro` (single file) | Works: the container resolves names from the file (`getent hosts`) |
-| Change the file on the host in place after start | **Not seen** in the container (content stays as at start) |
+| `-v <file>:/etc/hosts:ro` (one file) | It operates. The container resolves names from the file (`getent hosts`) |
+| Change the file on the host after the start, in the same file | The container does **not** see the change. The content stays as it was at the start |
 | Replace the file on the host with an atomic rename | The mount **breaks** (`/etc/hosts: No such file or directory`) |
-| `--mount type=bind,source=<dir>,…,readonly`, then atomic rename of a file in it | The new content **is** seen |
+| `--mount type=bind,source=<dir>,…,readonly`, then an atomic rename of a file in the directory | The container **sees** the new content |
 
-Note: the source says `--mount type=bind` needs a directory (`Parser.swift:454-583`); a single file
-works with `-v`. Our integration tests must keep checking this, because a runtime update could change it.
+Note: the source says that `--mount type=bind` must have a directory as its source
+(`Parser.swift:454-583`). One file operates with `-v`. Our integration tests must examine this
+behavior, because an update of the runtime can change it.
 
 ### Port publishing [src]
 
-- `-p [host-ip:]host-port:container-port[/tcp|udp]`; IPv6 host addresses in brackets; ranges `a-b:c-d`
-  of equal length. **The default host IP is 0.0.0.0** (all interfaces).
-- `--publish-socket host-path:container-path` for Unix sockets.
+- `-p [host-ip:]host-port:container-port[/tcp|udp]`. Put an IPv6 host address in brackets. A range
+  `a-b:c-d` must have the same length on the two sides. **The default host IP is 0.0.0.0** (all
+  interfaces).
+- `--publish-socket host-path:container-path` publishes a Unix socket.
 
-### Container → host [src]
+### Connection from a container to the host [src]
 
-Documented only through `sudo container system dns create host.container.internal --localhost <ip>`
-(`docs/host-integration.md:52-88`), which adds packet-filter rules. That is a privileged host change and
-out of scope. Whether the gateway IP reaches host services is not documented; see open questions.
+The docs give only one procedure: `sudo container system dns create host.container.internal --localhost <ip>`
+(`docs/host-integration.md:52-88`). This procedure adds packet-filter rules. It is a change to the host
+that needs an administrator, so it is out of scope. The docs do not say if the gateway IP address gives
+access to services on the host. See the open questions.
 
 ---
 
 ## 5. Volumes and mounts [both]
 
-- `container volume create [--label] [--opt size=…|journal=…] [-s size] <name>`: a sparse ext4 image
-  (default maximum 512 GiB). Volumes persist until `volume delete`.
-- `-v src:dst[:opts]`: a source with `/` (or `.`, `..`) is a **bind mount**, otherwise a **named
-  volume**. `-v /path` alone creates an anonymous volume with a UUID name. The host path must exist.
-- `--mount type=bind|virtiofs|volume|tmpfs,source=…,target=…[,readonly]`; `size`/`mode` for tmpfs.
-- A named volume that does not exist is **created implicitly** on use — so we always create volumes
-  explicitly first, with our labels, and pass names we have validated.
-- `volume delete` refuses a volume used by any container (running or stopped).
+- `container volume create [--label] [--opt size=…|journal=…] [-s size] <name>` makes a sparse ext4
+  image. The default maximum size is 512 GiB. A volume stays until you do `volume delete`.
+- `-v src:dst[:opts]`: if the source contains `/` (or is `.` or `..`), it is a **bind mount**. If not, it
+  is a **named volume**. `-v /path` without a source makes an anonymous volume with a UUID name. The host
+  path must exist.
+- `--mount type=bind|virtiofs|volume|tmpfs,source=…,target=…[,readonly]`. `size` and `mode` are for
+  tmpfs only.
+- If a named volume does not exist, the runtime **makes it automatically**. Thus we always make volumes
+  ourselves first, with our labels, and we use only names that we validated.
+- `volume delete` does not delete a volume that a container uses, also if the container is stopped.
 - `--rm` does not delete anonymous volumes.
-- `volume list --format json` works; labels are at `.configuration.labels`.
+- `volume list --format json` operates. The labels are in `.configuration.labels`.
 
 ---
 
 ## 6. Images and build [src]
 
-- `container image pull [--platform|--arch|--os] [--scheme] <ref>`; `image list --format json`.
+- `container image pull [--platform|--arch|--os] [--scheme] <ref>`. `image list --format json`.
 - `container build -t <tag> [-f file] [--build-arg k=v] [--target] [--no-cache] [--pull] [--platform] [-l] <context>`.
-  Uses `Dockerfile`, then `Containerfile`. `build` starts the builder VM itself (2 CPUs, 2 GiB by default).
-- The default registry domain is `docker.io` (`[registry] domain`), so short names like `postgres:17` work.
+  It uses `Dockerfile`. If there is no `Dockerfile`, it uses `Containerfile`. `build` starts the builder
+  VM itself. By default, the builder VM gets 2 CPUs and 2 GiB of memory.
+- The default registry domain is `docker.io` (`[registry] domain`). Thus short names such as
+  `postgres:17` operate.
 
 ---
 
 ## 7. Health checks [src]
 
-There is **no native health check** and no health status in the JSON. `exec` returns the exit
-code of the command it runs. A Compose `healthcheck` can therefore be carried out by the orchestrator:
-it runs the test command with `container exec` at the configured interval, with a timeout per
-attempt.
+The runtime has **no health checks**. The JSON output has no health status. `exec` gives the exit code of
+the command. Thus the orchestrator can do a Compose `healthcheck` itself. It runs the test command with
+`container exec` at the configured interval, with a time limit for each attempt.
 
 ---
 
-## 8. Process options available to Compose services [src]
+## 8. Process options for Compose services [src]
 
-`--entrypoint` (a single string), `-w`, `-e KEY=VALUE` or **`-e KEY` (inherit the value from the
-calling process's environment)**, `--env-file`, `-u name|uid[:gid]`, `--uid`, `--gid`, `-c/--cpus`,
-`-m/--memory`, `--platform`, `--read-only`, `--tmpfs`, `--cap-add`, `--cap-drop`, `--ulimit`,
-`--shm-size`, `--init`, `-i`, `-t`, `--rm`, `--cidfile`.
+These options are available: `--entrypoint` (one string), `-w`, `-e KEY=VALUE`, **`-e KEY` (the value
+comes from the environment of the process that calls `container`)**, `--env-file`, `-u name|uid[:gid]`,
+`--uid`, `--gid`, `-c/--cpus`, `-m/--memory`, `--platform`, `--read-only`, `--tmpfs`, `--cap-add`,
+`--cap-drop`, `--ulimit`, `--shm-size`, `--init`, `-i`, `-t`, `--rm`, `--cidfile`.
 
 ---
 
-## 9. Comparison with what Docker Compose relies on
+## 9. Comparison with the functions that Docker Compose uses
 
-| Docker feature | Apple Container 1.7.1 | Effect on container-compose |
+| Docker function | Apple Container 1.7.1 | Effect on container-compose |
 |---|---|---|
-| Embedded DNS for service names | None by default; opt-in global domain | We provide name resolution (generated hosts file) |
-| Stable IPs across restart | No | Hosts files go stale; dependants are recreated (DESIGN.md §8) |
-| `--add-host`, `--hostname` | No | `extra_hosts` goes into the generated hosts file; `hostname` unsupported |
-| Network aliases | FQDN only, needs domain | `aliases` only in DNS mode |
-| Health checks | No | Done by the orchestrator through `exec` |
-| Restart policies | No | `restart` other than `no` is reported as unsupported |
-| Label filters | No | Filter `list --format json` ourselves |
-| Exit code in inspect | No | Run one-shot services attached |
-| `wait` | No | As above |
-| Default port binding | 0.0.0.0 | We default to 127.0.0.1 unless a host IP is given |
-| Shared kernel | No (one VM per container) | Higher memory use; slower first start |
-| `network_mode`, `ipc`, `pid`, `devices`, `privileged`, `secrets`, `configs`, `deploy` | No equivalent | Reported as unsupported |
-| Container → host (`host.docker.internal`) | Only via privileged DNS setup | Not provided; documented |
+| Embedded DNS for service names | Not by default. Optional global domain | We supply name resolution (a generated hosts file) |
+| Stable IP addresses after a restart | No | Hosts files become stale. We make the dependent containers again (DESIGN.md §8) |
+| `--add-host`, `--hostname` | No | `extra_hosts` goes into the generated hosts file. We do not support `hostname` |
+| Network aliases | Fully qualified names only, with a domain | `aliases` only in DNS mode |
+| Health checks | No | The orchestrator does them with `exec` |
+| Restart policies | No | We report each `restart` value other than `no` as not supported |
+| Label filters | No | We filter the output of `list --format json` ourselves |
+| Exit code in `inspect` | No | We start one-shot services attached |
+| `wait` | No | Same as the row above |
+| Default port binding | 0.0.0.0 | We use 127.0.0.1 if the file does not give a host IP |
+| Shared kernel | No (one VM for each container) | More memory. The first start is slower |
+| `network_mode`, `ipc`, `pid`, `devices`, `privileged`, `secrets`, `configs`, `deploy` | No equivalent | We report them as not supported |
+| Connection to the host (`host.docker.internal`) | Only with a DNS setup that needs an administrator | We do not supply it. The documentation tells the user |
 
 ---
 
 ## Open questions
 
-To be answered by experiment in the milestone that needs them:
+We will do a test for each question in the milestone that needs the answer:
 
-1. Does `-e KEY` (no value) take the value from the calling process environment for `run`/`create`, so
-   that secret values never appear in argv? (Milestone 4)
-2. With `[dns] domain` set: do `<id>.<domain>` and FQDN aliases resolve between containers on a custom
-   network, and does `--dns-search <project>.<domain>` make bare service names work? (Milestone 4)
-3. Does `container start -a` of a created container return the exit code reliably for one-shot
-   services, and does detaching (closing our side) leave the container running? (Milestone 3/4)
-4. Can a container reach a service on the host through its network gateway IP? (Milestone 4)
-5. Behaviour of `stop -t` when the process ignores SIGTERM (is it killed after the timeout?). (Milestone 2)
-6. Does `container build` accept a build context outside the current directory and `--build-arg`
-   values containing `=`? (Milestone 5)
+1. Does `-e KEY` (without a value) take the value from the environment of the calling process for `run`
+   and `create`? If yes, secret values do not appear in argv. (Milestone 4)
+2. With `[dns] domain` set: do `<id>.<domain>` and fully qualified aliases resolve between containers on a
+   custom network? Does `--dns-search <project>.<domain>` make bare service names resolve? (Milestone 4)
+3. Does `container start -a` on a created container give the exit code correctly for one-shot services?
+   If we disconnect, does the container continue to run? (Milestone 3 or 4)
+4. Can a container connect to a service on the host through the gateway IP address of its network?
+   (Milestone 4)
+5. What does `stop -t` do if the process ignores SIGTERM? Does the runtime kill it after the time limit?
+   (Milestone 2)
+6. Does `container build` accept a build context outside the current directory? Does it accept
+   `--build-arg` values that contain `=`? (Milestone 5)
