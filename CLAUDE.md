@@ -86,13 +86,16 @@ local development only. It does not replace Docker Compose.
 
 ## Current status
 
-- **Complete:** Milestones 1, 2 and 3. compose-go loads the project (`internal/project`, the field
-  table in `fields.go`). `internal/plan` makes the plan. The executor in `internal/orchestrate/up.go`
-  handles `depends_on`, one-shot services and parallel work. `config` and `up --dry-run` operate.
-- **In progress:** Milestone 4. Done: `environment` and `env_file` (env file, D15), the path check for
-  `env_file` and `label_file` (SECURITY.md §4a), open question 1. Next: ports, volumes and bind mounts
-  (T8), named networks, health checks, name resolution.
+- **Complete:** Milestones 1 to 4. compose-go loads the project (`internal/project`, the field table
+  in `fields.go`). `internal/plan` makes the plan. The executor in `internal/orchestrate/up.go` handles
+  `depends_on`, one-shot services, health checks (also from the image, `internal/imagehealth`),
+  networks, volumes, the env file (D15) and generated hosts files (`hosts.go`). `make integration` runs
+  six scenarios on the runtime.
+- **Next:** Milestone 5: `logs`, `exec`, `build` (open question 6), `pull`, attached `up`, `start`/
+  `stop`/`restart` in dependency sequence, better diagnostics.
 - If `network create` does not complete, read the vmnet note in APPLE_CONTAINER.md §4 before you
   restart anything.
+- The runtime keeps the values of `~/.config/container/config.toml` after the file is deleted
+  (APPLE_CONTAINER.md §4). Restore a test change with an explicit empty value, then a restart.
 
 Update this section at the end of each milestone.

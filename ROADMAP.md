@@ -52,19 +52,24 @@ Until Milestone 3, a temporary loader reads the Compose file (DESIGN.md D17). It
 Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`, `container_name`,
 `depends_on` and `profiles`. Each other setting gives a finding (`config` shows them).
 
-## 🔜 Milestone 4: Runtime functions
+## ✅ Milestone 4: Runtime functions
 
-- Named networks and volumes (labels, `external`, `down -v`), bind mounts with the T8 checks
-- Ports (127.0.0.1 by default, warnings for wider binding)
-- Health checks through `exec`, and `service_healthy`
-- Name resolution: `hosts` mode, detection of stale containers, and new containers for the dependent
-  services. `dns` mode, if a test confirms open question 2
-- Environment through `-e KEY` (open question 1)
-- Integration tests: PostgreSQL + application, NATS + application, PostgreSQL + Redis + application, and
-  a stack of more services with health checks. Persistence after `down` and `up`. Name resolution.
-  Failure of a dependency
+- [x] Named networks (`internal`, `external`, `priority`) and volumes (labels, `external`, `down -v`),
+  bind mounts with the T8 checks, tmpfs
+- [x] Ports (127.0.0.1 by default, warnings for wider binding)
+- [x] Health checks through `exec`, and `service_healthy`. A check in the image is read through
+  `container image save`, with a cache for each image digest
+- [x] Name resolution: generated hosts files (`depends_on`, aliases, `extra_hosts`), detection of stale
+  files, and new containers for the dependent services. The `dns` mode is not possible without an
+  administrator step (open question 2, D8)
+- [x] Environment and `env_file` through a short-lived env file (D15, open question 1); `env_file` and
+  `label_file` only in the project directory
+- [x] Integration tests (`make integration`): PostgreSQL with a migration and persistence after `down`
+  and `up`, NATS, PostgreSQL + Redis + application with health checks, failure of a dependency, ports,
+  name resolution after a restart
+- [x] Open questions 1, 2 and 4
 
-## ⬜ Milestone 5: Developer experience
+## 🔜 Milestone 5: Developer experience
 
 - `logs` (lines from all services, `-f`, `-n`), `exec`, `build` (open question 6), `pull`, attached `up`
 - `start`, `stop` and `restart` in dependency sequence
@@ -81,14 +86,18 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
 ## Known limits (now)
 
 - We tested only on macOS 27.2.1 with `container` 1.7.1, on Apple silicon.
-- In `hosts` mode, a container cannot resolve the names of services that start after it. Put these
-  services in `depends_on`.
-- No restart policies, `hostname`, `network_mode`, `privileged`, `secrets`, `configs` or `deploy`.
-- To register `container compose`, an administrator must do one step, because root owns the plugin
-  directory of the runtime.
-- Many settings are not supported yet: `ports`, `volumes`, `environment`, `env_file`, `healthcheck`,
-  `build`, named networks and others. They give findings. Each finding that changes behavior stops
-  `up`. `config` shows the findings.
+- Name resolution: a container resolves only the services in its `depends_on` (also the dependencies of
+  those). When a dependency gets a new address, `up` makes the dependent containers again. Between two
+  `up` runs, a dependent of a restarted service has a stale hosts file. `ps` does not show this yet.
+- The root of a runtime volume has `lost+found`. Programs that need an empty directory fail, for
+  example PostgreSQL at its default data path. Use a subdirectory, for example
+  `PGDATA=/var/lib/postgresql/data/pgdata` (APPLE_CONTAINER.md §5).
+- No restart policies, `hostname`, `network_mode`, `privileged`, `secrets`, `configs`, `deploy`,
+  `build`, `user`, `labels`, resource limits and others. They give findings; `config` shows them.
+- A value with a line break in `environment` is not supported (the env file of the runtime has one
+  line for each variable).
+- A container can reach a service on the Mac only at the gateway address of its network, and only if
+  the service listens on that address. The tool does not supply `host.docker.internal`.
 - A service that depends on a one-shot service waits until the one-shot service completes, also with
   the condition `service_started`.
 - `down` stops the containers in reverse name sequence, not in reverse dependency sequence
@@ -96,5 +105,7 @@ Supported service settings now: `image`, `command`, `entrypoint`, `working_dir`,
 - `up` operates only with `-d`. `start`, `stop`, `restart`, `logs`, `exec`, `build` and `pull` are not
   implemented yet. `--debug` is not implemented yet.
 - The size limit of 4 MiB does not apply to the files of `include` and `extends` (SECURITY.md §4a).
+- To register `container compose`, an administrator must do one step, because root owns the plugin
+  directory of the runtime.
 - If the macOS daemon `InternetSharing` stops to answer, `container network create` does not complete,
   and `up` stops at the time limit of 5 minutes. APPLE_CONTAINER.md §4 tells how to repair it.
