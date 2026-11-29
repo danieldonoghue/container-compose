@@ -10,11 +10,14 @@ COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS     := -s -w -X github.com/danieldonoghue/container-compose/internal/version.Version=$(VERSION) -X github.com/danieldonoghue/container-compose/internal/version.Commit=$(COMMIT)
 GOFLAGS_REL := -trimpath -buildvcs=true
 
+# Pinned (DESIGN.md D18). v1.10.0 was 12 days old at the time of selection.
+GOVULNCHECK_VERSION := v1.9.0
+
 PREFIX      ?= $(HOME)/.local
 PLUGIN_ROOT ?= /usr/local/libexec/container-plugins
 PLUGIN_DIR  := $(PLUGIN_ROOT)/compose
 
-.PHONY: all build test check vet fmt-check integration clean install uninstall install-plugin uninstall-plugin checksums help
+.PHONY: all build test check vet fmt-check integration clean install uninstall install-plugin uninstall-plugin checksums vuln help
 
 all: check build ## Run all checks and build the binary
 
@@ -31,6 +34,10 @@ fmt-check: ## Check Go formatting
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt needed"; exit 1; }
 
 check: fmt-check vet test ## Run formatting, vet, and test checks
+
+# Not part of check: it needs the network (vuln.go.dev), and a new database entry must not block commits.
+vuln: ## Scan for known vulnerabilities in code that we call (needs network)
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 # Needs a running Apple container system. Creates and removes its own uniquely named projects.
 integration: ## Run integration tests against Apple container

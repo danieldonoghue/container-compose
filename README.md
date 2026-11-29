@@ -57,4 +57,5 @@ To upgrade, do the same command again. To remove the tool, do `make uninstall` a
 ```bash
 make check         # gofmt, go vet, unit tests (you do not need the runtime)
 make integration   # tests with the container system (it must operate)
+make vuln          # scan for known vulnerabilities (govulncheck; it needs the network)
 ```
