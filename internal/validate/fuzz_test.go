@@ -5,11 +5,14 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 )
 
 // noControl is true when s has no byte that can end a line or start a terminal escape.
+// noControl: valid UTF-8 (strconv.Quote escapes invalid bytes) and no control characters. A real U+FFFD
+// in the input is a printable character, so it is safe (fuzz input 3ac7858b38dd0365).
 func noControl(s string) bool {
-	return !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == unicode.ReplacementChar })
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
 // FuzzNames checks the properties that the callers depend on: an accepted value cannot be an option,
