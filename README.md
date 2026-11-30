@@ -8,7 +8,8 @@ container compose up -d      # as a plugin of the Apple CLI
 container-compose up -d      # standalone
 ```
 
-> **Status: early development (Milestones 1 to 6 are complete).**
+> **Status: usable for local development.** Milestones 1 to 6 are complete, and the latest release is
+> `v0.1.1`. The tool is tested with `container` 1.7.1 on real projects.
 >
 > - Commands: `up` (with or without `-d`, `--build`, `--dry-run`), `down`, `start`, `stop`,
 >   `restart`, `ps`, `logs`, `exec`, `build`, `pull`, `config`, `secret` and `version`.
