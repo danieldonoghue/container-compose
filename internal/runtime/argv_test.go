@@ -309,3 +309,23 @@ func TestCreateArgsMAC(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildArgsLabelsTagsSSH(t *testing.T) {
+	args, err := BuildArgs(BuildSpec{Tag: "p-a", Context: "/src", Dockerfile: "/src/Dockerfile",
+		Labels: map[string]string{"k": "v"}, Tags: []string{"p-a:extra"}, SSH: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(args, " ")
+	for _, want := range []string{"--tag=p-a:extra", "--label k=v", "--ssh default"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+	if args[len(args)-1] != "/src" {
+		t.Errorf("the context is not last: %q", args)
+	}
+	if _, err := BuildArgs(BuildSpec{Tag: "p-a", Context: "/src", Dockerfile: "/src/Dockerfile", Tags: []string{"-x"}}); err == nil {
+		t.Error("accepted a tag that starts with '-'")
+	}
+}

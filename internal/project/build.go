@@ -21,6 +21,9 @@ type Build struct {
 	Target     string            `json:"target,omitempty"`
 	NoCache    bool              `json:"no_cache,omitempty"`
 	Pull       bool              `json:"pull,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	Tags       []string          `json:"tags,omitempty"` // more tags, after the image name
+	SSH        bool              `json:"ssh,omitempty"`  // forward the SSH agent (only "default")
 }
 
 // buildFields has one entry for each field of types.BuildConfig (rule 5). A test makes sure of it.
@@ -32,8 +35,8 @@ var buildFields = map[string]rule{
 	"Args":               sup(), // the values are in argv (APPLE_CONTAINER.md §6, SECURITY.md T6)
 	"Provenance":         warnNever(),
 	"SBOM":               warnNever(),
-	"SSH":                errorNever(), // it forwards the SSH agent into the build
-	"Labels":             warnNever(),
+	"SSH":                sup(), // only default, and only with --allow-ssh-agent (SECURITY.md T16)
+	"Labels":             sup(),
 	"CacheFrom":          warnNever(),
 	"CacheTo":            warnNever(),
 	"NoCache":            sup(),
@@ -46,7 +49,7 @@ var buildFields = map[string]rule{
 	"Target":             sup(),
 	"Secrets":            errorUntil("a later version"),
 	"ShmSize":            warnNever(),
-	"Tags":               warnNever(),
+	"Tags":               sup(),
 	"Ulimits":            warnNever(),
 	"Platforms":          orch(), // only linux/arm64
 	"Privileged":         errorNever(),
@@ -102,6 +105,35 @@ func normaliseBuild(b *types.BuildConfig, mc mountContext, find func(Severity, s
 			return nil, Errorf("build target %s: letters, digits, '_', '.' and '-'", strconv.Quote(b.Target))
 		}
 		out.Target = b.Target
+	}
+	for _, k := range sortedKeys(b.Labels) {
+		v := b.Labels[k]
+		if msg := labelProblem(k, v); msg != "" {
+			return nil, Errorf("build label %s: %s", strconv.Quote(k), msg)
+		}
+		if out.Labels == nil {
+			out.Labels = map[string]string{}
+		}
+		out.Labels[k] = v
+	}
+	if len(b.Tags) > 16 {
+		return nil, Errorf("build.tags: more than 16 tags")
+	}
+	for _, t := range b.Tags {
+		if err := validate.ImageRef(t); err != nil {
+			return nil, Errorf("build.tags: %v", err)
+		}
+		out.Tags = append(out.Tags, t)
+	}
+	for _, k := range b.SSH {
+		switch {
+		case k.ID != "default" || k.Path != "":
+			find(Failure, "build.ssh", fmt.Sprintf("%s: the runtime supports only default (the SSH agent)", strconv.Quote(k.ID)))
+		case !mc.allowSSHAgent:
+			find(Failure, "build.ssh", "it gives the Dockerfile access to your SSH agent, and thus to your keys; use --allow-ssh-agent if you trust this file")
+		default:
+			out.SSH = true
+		}
 	}
 	for _, k := range sortedKeys(b.Args) {
 		v := b.Args[k]

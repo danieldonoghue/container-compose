@@ -108,6 +108,9 @@ type BuildSpec struct {
 	Target     string
 	NoCache    bool
 	Pull       bool
+	Labels     map[string]string
+	Tags       []string // more tags
+	SSH        bool     // --ssh default
 }
 
 type LogOptions struct {

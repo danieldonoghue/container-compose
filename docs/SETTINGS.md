@@ -130,7 +130,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `entitlements` | Not supported: error, `up` stops |
 | `extra_hosts` | Not supported: error, `up` stops |
 | `isolation` | Not supported: warning |
-| `labels` | Not supported: warning |
+| `labels` | Supported. The same rules as the labels of a service |
 | `network` | Not supported: warning |
 | `no_cache_filter` | Not supported: warning |
 | `no_cache` | Supported |
@@ -141,8 +141,8 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `sbom` | Not supported: warning |
 | `secrets` | Not supported: error, `up` stops (a later version) |
 | `shm_size` | Not supported: warning |
-| `ssh` | Not supported: error, `up` stops |
-| `tags` | Not supported: warning |
+| `ssh` | Supported. Only `default` (your SSH agent), and only with `--allow-ssh-agent`: it gives the build access to your keys |
+| `tags` | Supported. More tags for the built image |
 | `target` | Supported |
 | `ulimits` | Not supported: warning |
 | `x-*` | Ignored (no effect on a local stack) |

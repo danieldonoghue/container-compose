@@ -411,6 +411,20 @@ func BuildArgs(s BuildSpec) ([]string, error) {
 	if s.Pull {
 		args = append(args, "--pull")
 	}
+	for _, t := range s.Tags {
+		if err := validate.ImageRef(t); err != nil {
+			return nil, err
+		}
+		args = append(args, "--tag="+t)
+	}
+	labels, err := userLabelArgs(s.Labels)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, labels...)
+	if s.SSH {
+		args = append(args, "--ssh", "default")
+	}
 	// The context is the only positional argument. It is absolute, so it starts with '/'.
 	return append(args, s.Context), nil
 }

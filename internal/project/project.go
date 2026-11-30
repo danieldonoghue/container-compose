@@ -54,6 +54,8 @@ type Options struct {
 	AllowSensitiveMounts bool
 	// AllowOutsideMounts permits bind mounts and build inputs outside the project directory.
 	AllowOutsideMounts bool
+	// AllowSSHAgent permits build.ssh: default, which forwards the SSH agent into a build.
+	AllowSSHAgent bool
 }
 
 type Project struct {
@@ -498,7 +500,7 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	mc := mountContext{project: tp.Name, projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, allowOutside: opts.AllowOutsideMounts, volumes: tp.Volumes, networks: netByKey}
+	mc := mountContext{project: tp.Name, projectDir: projectDir, home: home, allowSensitive: opts.AllowSensitiveMounts, allowOutside: opts.AllowOutsideMounts, allowSSHAgent: opts.AllowSSHAgent, volumes: tp.Volumes, networks: netByKey}
 	for _, name := range sortedKeys(tp.Services) {
 		s, findings, err := normaliseService(tp.Services[name], mc)
 		if err != nil {

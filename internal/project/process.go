@@ -62,7 +62,7 @@ func normaliseProcess(s types.ServiceConfig, find func(Severity, string, string)
 		switch {
 		case strings.HasPrefix(strings.ToLower(k), ourLabels):
 			return p, Errorf("label %s: the prefix %s is for the tool only", strconv.Quote(k), ourLabels)
-		case k == "" || len(k) > 128 || strings.ContainsAny(k, "= ") || strings.HasPrefix(k, "-") || !printableASCII(k):
+		case labelKeyProblem(k):
 			return p, Errorf("label key %s: 1 to 128 printable characters, without '=' or space, not starting with '-'", strconv.Quote(k))
 		case strings.ContainsRune(v, '=') || len(v) > 1024 || !printableText(v):
 			// The runtime splits a label at '=' (APPLE_CONTAINER.md §3).
@@ -160,4 +160,22 @@ func printableText(s string) bool {
 		}
 	}
 	return true
+}
+
+func labelKeyProblem(k string) bool {
+	return k == "" || len(k) > 128 || strings.ContainsAny(k, "= ") || strings.HasPrefix(k, "-") || !printableASCII(k)
+}
+
+// labelProblem gives the problem of a label, or "". The rules are the same as for the labels of a
+// service (normaliseProcess).
+func labelProblem(k, v string) string {
+	switch {
+	case strings.HasPrefix(strings.ToLower(k), ourLabels):
+		return "the prefix " + ourLabels + " is for the tool only"
+	case labelKeyProblem(k):
+		return "the key must have 1 to 128 printable characters, without '=' or space, not starting with '-'"
+	case strings.ContainsRune(v, '=') || len(v) > 1024 || !printableText(v):
+		return "the value must not have '=', control characters or more than 1024 characters"
+	}
+	return ""
 }

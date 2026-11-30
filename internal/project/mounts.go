@@ -48,6 +48,7 @@ type mountContext struct {
 	home           string // canonical
 	allowSensitive bool
 	allowOutside   bool
+	allowSSHAgent  bool
 	volumes        map[string]types.VolumeConfig
 	networks       map[string]Network
 }

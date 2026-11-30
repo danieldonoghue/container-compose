@@ -237,7 +237,8 @@ func (o *Orchestrator) build(ctx context.Context, s project.Service, noCache, pu
 	var mu sync.Mutex
 	w := &prefixWriter{out: o.progressWriter(), mu: &mu, prefix: []byte(s.Name + " | ")}
 	spec := runtime.BuildSpec{Tag: s.Image, Context: s.Build.Context, Dockerfile: s.Build.Dockerfile,
-		Args: s.Build.Args, Target: s.Build.Target, NoCache: s.Build.NoCache || noCache, Pull: s.Build.Pull || pull}
+		Args: s.Build.Args, Target: s.Build.Target, NoCache: s.Build.NoCache || noCache, Pull: s.Build.Pull || pull,
+		Labels: s.Build.Labels, Tags: s.Build.Tags, SSH: s.Build.SSH}
 	err := errors.Join(o.RT.Build(ctx, spec, w), w.Flush())
 	if err != nil {
 		return err

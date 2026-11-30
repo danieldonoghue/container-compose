@@ -1611,3 +1611,44 @@ networks: {front: {}, back: {}}
 		}
 	}
 }
+
+func TestBuildLabelsTagsSSH(t *testing.T) {
+	compose := `services:
+  a:
+    build:
+      context: .
+      labels: {org.example.team: web}
+      tags: ["a:extra", "registry.example/a:v1"]
+      ssh: [default]
+`
+	writeProject(t, "p", map[string]string{"compose.yaml": compose, "Dockerfile": "FROM alpine\n"})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Err() == nil {
+		t.Error("build.ssh without --allow-ssh-agent gave no error")
+	}
+	p, err = load(t, Options{AllowSSHAgent: true})
+	if err != nil || p.Err() != nil {
+		t.Fatalf("%v %v", err, p.Err())
+	}
+	b := p.Services[0].Build
+	if b.Labels["org.example.team"] != "web" || !slices.Equal(b.Tags, []string{"a:extra", "registry.example/a:v1"}) || !b.SSH {
+		t.Errorf("build %+v", b)
+	}
+	for _, bad := range []string{
+		"labels: {dev.container-compose.project: x}",
+		"labels: {\"-k\": x}",
+		"tags: [\"--evil\"]",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    build:\n      context: .\n      " + bad + "\n", "Dockerfile": "FROM alpine\n"})
+		if _, err := load(t, Options{}); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    build:\n      context: .\n      ssh: [\"mykey=/tmp/key\"]\n", "Dockerfile": "FROM alpine\n"})
+	if p, err := load(t, Options{AllowSSHAgent: true}); err != nil || p.Err() == nil {
+		t.Errorf("ssh with a key path: %v %v", err, p.Err())
+	}
+}

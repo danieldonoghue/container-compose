@@ -13,6 +13,9 @@ import (
 // names; "build." is the prefix for the build table.
 var settingNotes = map[string]string{
 	"Build":           "See the build settings below",
+	"build.Labels":    "The same rules as the labels of a service",
+	"build.SSH":       "Only `default` (your SSH agent), and only with `--allow-ssh-agent`: it gives the build access to your keys",
+	"build.Tags":      "More tags for the built image",
 	"Configs":         "Read-only file mounts. `file:` must be in the project directory",
 	"ContainerName":   "Letters, digits, `_` and `-` only (no `.`)",
 	"CPUS":            "The runtime gives whole CPUs: a fraction is rounded up, with a warning. Also `deploy.resources.limits.cpus`",
