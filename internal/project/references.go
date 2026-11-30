@@ -8,11 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/loader"
+	"github.com/compose-spec/compose-go/v2/template"
 	"github.com/compose-spec/compose-go/v2/types"
 	"go.yaml.in/yaml/v4"
 )
@@ -32,7 +34,9 @@ type refFile struct {
 // file, project_directory and env_file that they name must be in the project directory, and each file
 // gets the size limit. compose-go decodes each file (!reset, !override, merge keys), so the check sees
 // the values that compose-go uses. Values must not use interpolation (SECURITY.md §4a).
-func checkReferences(ctx context.Context, dir string, files []string) error {
+func checkReferences(ctx context.Context, dir string, files []string, env map[string]string) error {
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	ports := 0
 	queue := make([]refFile, 0, len(files))
 	for _, f := range files {
 		abs, err := filepath.Abs(f)
@@ -71,6 +75,9 @@ func checkReferences(ctx context.Context, dir string, files []string) error {
 		next, err := references(dir, f, model)
 		if err != nil {
 			return err
+		}
+		if ports += portCount(model, lookup); ports > MaxPublishedPorts {
+			return Errorf("the Compose files publish more than %d ports; compose-go would make an entry for each one", MaxPublishedPorts)
 		}
 		queue = append(queue, next...)
 	}
@@ -269,4 +276,47 @@ func abs(base, p string) string {
 		return p
 	}
 	return filepath.Join(base, p)
+}
+
+// MaxPublishedPorts limits the ports of all port ranges (SECURITY.md T12). compose-go makes an entry for
+// each port of a range, and a full range 1-65535 costs seconds and about 150 MiB.
+const MaxPublishedPorts = 2 * 65536
+
+var rePortRange = regexp.MustCompile(`(\d+)\s*-\s*(\d+)`)
+
+// portCount counts the ports of the services of one file before compose-go expands the ranges. A
+// value with ${...} is substituted from the project environment, the same as in the load.
+func portCount(doc map[string]any, lookup template.Mapping) int {
+	width := func(s string) int {
+		if v, err := template.Substitute(s, lookup); err == nil {
+			s = v
+		}
+		n := 1
+		for _, m := range rePortRange.FindAllStringSubmatch(s, -1) {
+			a, err1 := strconv.Atoi(m[1])
+			b, err2 := strconv.Atoi(m[2])
+			if err1 == nil && err2 == nil && b >= a && b-a < 1<<20 {
+				n = max(n, b-a+1)
+			}
+		}
+		return n
+	}
+	total := 0
+	services, _ := doc["services"].(map[string]any)
+	for _, s := range services {
+		svc, _ := s.(map[string]any)
+		list, _ := svc["ports"].([]any)
+		for _, e := range list {
+			switch e := e.(type) {
+			case string:
+				total += width(e)
+			case map[string]any:
+				pub, _ := e["published"].(string)
+				total += width(pub)
+			default:
+				total++
+			}
+		}
+	}
+	return total
 }

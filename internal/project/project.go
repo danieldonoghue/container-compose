@@ -335,7 +335,7 @@ func loadCompose(ctx context.Context, opts Options, loadOpts ...func(*loader.Opt
 	if err != nil {
 		return nil, Errorf("%s", quoteMsg(err.Error()))
 	}
-	if err := checkReferences(ctx, wd, o.ConfigPaths); err != nil {
+	if err := checkReferences(ctx, wd, o.ConfigPaths, o.Environment); err != nil {
 		return nil, err
 	}
 	tp, err := o.LoadProject(ctx)

@@ -1385,3 +1385,28 @@ services:
 		t.Errorf("limit: %v", e)
 	}
 }
+
+// compose-go makes an entry for each port of a range, so a few full ranges cost seconds and GiB (review
+// of the port ranges, F1). The check counts the ranges before the load, also from .env.
+func TestPublishedPortLimit(t *testing.T) {
+	full := "services:\n  a:\n    image: alpine\n    ports: ['127.0.0.1:1-65535:1-65535', '127.0.0.2:1-65535:1-65535', '127.0.0.3:1-65535:1-65535']\n"
+	viaEnv := "services:\n  a:\n    image: alpine\n    ports: ['127.0.0.1:${R}:${R}', '127.0.0.2:${R}:${R}', {target: 80, published: '${R}', host_ip: 127.0.0.3}]\n"
+	for name, files := range map[string]map[string]string{
+		"literal": {"compose.yaml": full},
+		".env":    {"compose.yaml": viaEnv, ".env": "R=1-65535\n"},
+	} {
+		writeProject(t, "p", files)
+		start := time.Now()
+		_, err := load(t, Options{})
+		if err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Errorf("%s: got %v", name, err)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s: the refusal took %v", name, d)
+		}
+	}
+	writeProject(t, "ok", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['127.0.0.1:10000-20000:10000-20000/udp', '127.0.0.1:5060:5060/udp']\n"})
+	if p, err := load(t, Options{}); err != nil || p.Err() != nil {
+		t.Errorf("an RTP range: %v %v", err, p.Err())
+	}
+}
