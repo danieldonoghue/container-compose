@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -268,5 +269,23 @@ func TestPortRangeArg(t *testing.T) {
 	j := strings.Join(args, " ")
 	if !strings.Contains(j, "--publish 127.0.0.1:10000-10099:20000-20099/udp") || !strings.Contains(j, "--publish 127.0.0.1:8088:8088/tcp") {
 		t.Errorf("argv %q", j)
+	}
+}
+
+func TestCreateArgsDNS(t *testing.T) {
+	args, err := CreateArgs(ContainerSpec{Name: "p-a-1", Image: "alpine", DNS: []string{"1.1.1.1"}, DNSSearch: []string{"x.example"}, DNSOptions: []string{"ndots:2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--dns=1.1.1.1", "--dns-search=x.example", "--dns-option=ndots:2"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("no %s in %q", want, args)
+		}
+	}
+	for _, bad := range []ContainerSpec{{DNS: []string{"-x"}}, {DNSSearch: []string{"--net"}}, {DNSOptions: []string{"-o"}}} {
+		bad.Name, bad.Image = "p-a-1", "alpine"
+		if _, err := CreateArgs(bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
 	}
 }

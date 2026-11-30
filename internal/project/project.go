@@ -507,6 +507,15 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if len(p.Services) == 0 {
 		return nil, Errorf("no services (check the profiles)")
 	}
+	if p.Discovery == DiscoveryDNS {
+		// The dns mode mounts its own /etc/resolv.conf, so these settings would have no effect (rule 5).
+		for _, s := range p.Services {
+			if len(s.Process.DNS)+len(s.Process.DNSSearch)+len(s.Process.DNSOptions) > 0 {
+				p.Findings = append(p.Findings, Finding{Severity: Failure, Service: s.Name, Field: "dns",
+					Message: "dns, dns_search and dns_opt are not possible with discovery: dns"})
+			}
+		}
+	}
 	if err := checkUnique(p.Services); err != nil {
 		return nil, err
 	}

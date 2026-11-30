@@ -125,6 +125,25 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 	if s.MemoryMiB > 0 {
 		args = append(args, "--memory", strconv.Itoa(s.MemoryMiB)+"M")
 	}
+	for _, v := range s.DNS {
+		ip, err := validate.IP(v)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "--dns="+ip.String())
+	}
+	for _, v := range s.DNSSearch {
+		if err := validate.Hostname(v); err != nil {
+			return nil, err
+		}
+		args = append(args, "--dns-search="+v)
+	}
+	for _, v := range s.DNSOptions {
+		if !reDNSOption.MatchString(v) {
+			return nil, fmt.Errorf("invalid DNS option %s", strconv.Quote(v))
+		}
+		args = append(args, "--dns-option="+v)
+	}
 	for _, m := range s.Mounts {
 		a, err := mountArgs(m)
 		if err != nil {
@@ -437,6 +456,8 @@ func idArgs(verb, id string) ([]string, error) {
 var (
 	reCap    = regexp.MustCompile(`^(ALL|(CAP_)?[A-Z_]{2,32})$`)
 	reUlimit = regexp.MustCompile(`^[a-z]{2,16}$`)
+	// A resolv.conf option such as ndots:2 or rotate (the same rule as internal/project).
+	reDNSOption = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}(:[0-9]{1,4})?$`)
 )
 
 // userLabelArgs: labels from the file have a looser key rule than ours, but never our prefix and

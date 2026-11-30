@@ -166,12 +166,17 @@ type processHash struct {
 	Ulimits    []runtime.Ulimit
 	Platform   string
 	ShmSizeMiB int
+	// omitempty: a container without these settings keeps its earlier hash.
+	DNS        []string `json:",omitempty"`
+	DNSSearch  []string `json:",omitempty"`
+	DNSOptions []string `json:",omitempty"`
 }
 
 func newProcessHash(s runtime.ContainerSpec) *processHash {
-	p := processHash{s.UserLabels, s.User, s.CapAdd, s.CapDrop, s.Init, s.ReadOnly, s.Ulimits, s.Platform, s.ShmSizeMiB}
+	p := processHash{s.UserLabels, s.User, s.CapAdd, s.CapDrop, s.Init, s.ReadOnly, s.Ulimits, s.Platform, s.ShmSizeMiB,
+		s.DNS, s.DNSSearch, s.DNSOptions}
 	if len(p.UserLabels) == 0 && p.User == "" && len(p.CapAdd) == 0 && len(p.CapDrop) == 0 && !p.Init && !p.ReadOnly &&
-		len(p.Ulimits) == 0 && p.Platform == "" && p.ShmSizeMiB == 0 {
+		len(p.Ulimits) == 0 && p.Platform == "" && p.ShmSizeMiB == 0 && len(p.DNS)+len(p.DNSSearch)+len(p.DNSOptions) == 0 {
 		return nil
 	}
 	return &p

@@ -81,6 +81,9 @@ type ContainerSpec struct {
 	MemoryMiB  int // 0: the runtime default; at least 200
 	Networks   []string
 	Ports      []Port
+	DNS        []string // nameserver addresses
+	DNSSearch  []string
+	DNSOptions []string
 }
 
 // ExecSpec is for an interactive exec of the user. Values for EnvFile come from an env file (rule 6).

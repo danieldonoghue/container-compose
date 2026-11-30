@@ -2,6 +2,7 @@ package project
 
 import (
 	"fmt"
+	"github.com/danieldonoghue/container-compose/internal/validate"
 	"regexp"
 	"sort"
 	"strconv"
@@ -22,6 +23,10 @@ type Process struct {
 	Ulimits    []Ulimit          `json:"ulimits,omitempty"`
 	Platform   string            `json:"platform,omitempty"`
 	ShmSizeMiB int               `json:"shm_size_mib,omitempty"`
+	// dns, dns_search and dns_opt, in the sequence of the file (the sequence of resolv.conf).
+	DNS        []string `json:"dns,omitempty"`
+	DNSSearch  []string `json:"dns_search,omitempty"`
+	DNSOptions []string `json:"dns_opt,omitempty"`
 }
 
 type Ulimit struct {
@@ -34,6 +39,8 @@ var (
 	reUser   = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31})?$`)
 	reCap    = regexp.MustCompile(`^(ALL|(CAP_)?[A-Z_]{2,32})$`)
 	reUlimit = regexp.MustCompile(`^[a-z]{2,16}$`)
+	// A resolv.conf option such as ndots:2, timeout:3, rotate or edns0.
+	reDNSOption = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}(:[0-9]{1,4})?$`)
 	// The runtime has Rosetta, so linux/amd64 images run too (APPLE_CONTAINER.md §8).
 	platforms = map[string]bool{"linux/arm64": true, "linux/arm64/v8": true, "linux/amd64": true}
 )
@@ -95,6 +102,28 @@ func normaliseProcess(s types.ServiceConfig, find func(Severity, string, string)
 		} else {
 			p.Platform = s.Platform
 		}
+	}
+	if len(s.DNS) > 8 || len(s.DNSSearch) > 6 || len(s.DNSOpts) > 16 {
+		return p, Errorf("dns, dns_search or dns_opt: too many values (a maximum of 8, 6 and 16)")
+	}
+	for _, v := range s.DNS {
+		ip, err := validate.IP(v)
+		if err != nil {
+			return p, Errorf("dns: %s", err)
+		}
+		p.DNS = append(p.DNS, ip.String())
+	}
+	for _, v := range s.DNSSearch {
+		if err := validate.Hostname(v); err != nil {
+			return p, Errorf("dns_search: %s", err)
+		}
+		p.DNSSearch = append(p.DNSSearch, v)
+	}
+	for _, v := range s.DNSOpts {
+		if !reDNSOption.MatchString(v) {
+			return p, Errorf("dns_opt %s: an option such as ndots:2 or rotate", strconv.Quote(v))
+		}
+		p.DNSOptions = append(p.DNSOptions, v)
 	}
 	if s.ShmSize > 0 {
 		mib := (int64(s.ShmSize) + (1<<20 - 1)) >> 20

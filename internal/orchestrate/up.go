@@ -78,6 +78,9 @@ func (o *Orchestrator) containerSpec(ctx context.Context, p *project.Project, s 
 		ReadOnly:   s.Process.ReadOnly,
 		Platform:   s.Process.Platform,
 		ShmSizeMiB: s.Process.ShmSizeMiB,
+		DNS:        s.Process.DNS,
+		DNSSearch:  s.Process.DNSSearch,
+		DNSOptions: s.Process.DNSOptions,
 	}
 	for _, u := range s.Process.Ulimits {
 		spec.Ulimits = append(spec.Ulimits, runtime.Ulimit{Name: u.Name, Soft: u.Soft, Hard: u.Hard})

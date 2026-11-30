@@ -40,9 +40,9 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `develop` | Ignored (no effect on a local stack) |
 | `device_cgroup_rules` | Not supported: error, `up` stops |
 | `devices` | Not supported: error, `up` stops |
-| `dns_opt` | Not supported: error, `up` stops |
-| `dns_search` | Not supported: error, `up` stops |
-| `dns` | Not supported: error, `up` stops |
+| `dns_opt` | Supported. Options such as `ndots:2` or `rotate`. Not with `discovery: dns` |
+| `dns_search` | Supported. Domain names. Not with `discovery: dns` |
+| `dns` | Supported. IP addresses. Not with `discovery: dns`, which gives the resolv.conf itself (NAME_RESOLUTION.md) |
 | `dockerfile` | Not supported: error, `up` stops. The Compose schema does not permit it for a service, so the load stops. Use `build.dockerfile` |
 | `domainname` | Not supported: warning |
 | `entrypoint` | Supported |

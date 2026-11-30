@@ -493,3 +493,17 @@ func TestResolvFilesFollowFirstNetworks(t *testing.T) {
 		t.Errorf("the resolv file of front is gone: %v", err)
 	}
 }
+
+// A container without DNS settings keeps the hash of the version before them.
+func TestConfigHashWithoutDNSUnchanged(t *testing.T) {
+	spec := runtime.ContainerSpec{Name: "p-a-1", Image: "alpine", User: "1000"}
+	before := configHash(spec, nil)
+	spec.DNS = []string{"1.1.1.1"}
+	if configHash(spec, nil) == before {
+		t.Error("dns does not change the hash")
+	}
+	// The value from the version before the DNS settings (c18819f, computed with that version).
+	if want := "64e6b30fee5dd6b9415b88538df4dc98729da8bdbb6001abbf352f6ccaf29722"; before != want {
+		t.Errorf("hash %s, want %s: containers would be made again after the upgrade", before, want)
+	}
+}

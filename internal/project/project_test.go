@@ -1549,3 +1549,33 @@ func TestPortCountSharedAndMerged(t *testing.T) {
 		}
 	}
 }
+
+func TestDNSSettings(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `services:
+  a:
+    image: alpine
+    dns: [1.1.1.1, "2606:4700:4700::1111"]
+    dns_search: [corp.example, b.example]
+    dns_opt: ["ndots:2", rotate]
+`})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatalf("%v %v", err, p.Err())
+	}
+	pr := p.Services[0].Process
+	if !slices.Equal(pr.DNS, []string{"1.1.1.1", "2606:4700:4700::1111"}) || !slices.Equal(pr.DNSSearch, []string{"corp.example", "b.example"}) ||
+		!slices.Equal(pr.DNSOptions, []string{"ndots:2", "rotate"}) {
+		t.Errorf("process %+v", pr)
+	}
+	for _, bad := range []string{"dns: [not-an-ip]", "dns_search: [\"bad domain\"]", "dns_opt: [\"--evil\"]", "dns_opt: [\"a b\"]"} {
+		writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    " + bad + "\n"})
+		if _, err := load(t, Options{}); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	// dns mode gives its own resolv.conf, so the settings would have no effect.
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine, dns: [1.1.1.1]}}\nx-container-compose: {discovery: dns}\n"})
+	if p, err := load(t, Options{}); err != nil || p.Err() == nil {
+		t.Errorf("dns with discovery dns: %v %v", err, p.Err())
+	}
+}
