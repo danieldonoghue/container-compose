@@ -284,3 +284,39 @@ services:
 		t.Errorf("app cannot reach db: %d %v %q", code, err, got.String())
 	}
 }
+
+// A new secret value makes the container again. Then up removes the old secret file, because the
+// runtime gives the mount sources and no container mounts the old file.
+func TestITOldSecretFileRemoved(t *testing.T) {
+	t.Setenv("CCPROBE_IT_SECRET", "one")
+	p := newIT(t, `
+services:
+  a: {image: alpine:3.20, command: [sleep, "3600"], secrets: [s]}
+secrets:
+  s: {environment: CCPROBE_IT_SECRET}
+`)
+	files := func() []string {
+		m, _ := filepath.Glob(filepath.Join(p.deps.StateDir, "projects", "*", "secret-*"))
+		return m
+	}
+	p.mustRun("up", "-d")
+	first := files()
+	if len(first) != 1 {
+		t.Fatalf("secret files after the first up: %v", first)
+	}
+	t.Setenv("CCPROBE_IT_SECRET", "two")
+	p.mustRun("up", "-d")
+	got := files()
+	if len(got) != 1 || got[0] == first[0] {
+		t.Fatalf("secret files after a new value: %v (first %v)", got, first)
+	}
+	if b, _ := os.ReadFile(got[0]); string(b) != "two" {
+		t.Errorf("content %q", b)
+	}
+	cs, _ := p.rt.ListContainers(context.Background(), true)
+	for _, c := range cs {
+		if c.ID == p.name+"-a-1" && !strings.Contains(strings.Join(c.Mounts, " "), filepath.Base(got[0])) {
+			t.Errorf("the container does not mount the new file: %q", c.Mounts)
+		}
+	}
+}

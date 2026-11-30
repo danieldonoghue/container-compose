@@ -292,7 +292,7 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	if err := o.execute(ctx, pl, specs, existing, j, opts); err != nil {
 		return err
 	}
-	if err := o.removeUnusedHosts(ctx, p.Name); err != nil {
+	if err := o.removeUnusedFiles(ctx, p.Name); err != nil {
 		return err
 	}
 	if o.PruneImageChecks != nil {
@@ -301,9 +301,10 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	return nil
 }
 
-// removeUnusedHosts removes the hosts files that no container of the project uses.
-func (o *Orchestrator) removeUnusedHosts(ctx context.Context, proj string) error {
-	if o.Hosts == nil {
+// removeUnusedFiles removes the hosts files that no container of the project uses, and the secret
+// files that no container mounts (an old value stays until it is not in use).
+func (o *Orchestrator) removeUnusedFiles(ctx context.Context, proj string) error {
+	if o.Hosts == nil && o.Secrets == nil {
 		return nil
 	}
 	cs, err := o.RT.ListContainers(ctx, true)
@@ -311,12 +312,24 @@ func (o *Orchestrator) removeUnusedHosts(ctx context.Context, proj string) error
 		return err
 	}
 	keep := map[string]bool{}
+	var mounted []string
+	mountsKnown := true
 	for _, c := range cs {
 		if ownsContainer(c, proj, o.ProjectID) && c.Labels[LabelHostsHash] != "" {
 			keep[c.Labels[LabelHostsHash]] = true
 		}
+		// All containers: a file in use must stay, also if the labels of its container changed.
+		mountsKnown = mountsKnown && c.Mounts != nil
+		mounted = append(mounted, c.Mounts...)
 	}
-	return o.Hosts.RemoveHostsFiles(keep)
+	var errs []error
+	if o.Hosts != nil {
+		errs = append(errs, o.Hosts.RemoveHostsFiles(keep))
+	}
+	if o.Secrets != nil && mountsKnown {
+		errs = append(errs, o.Secrets.RemoveSecretFiles(mounted))
+	}
+	return errors.Join(errs...)
 }
 
 // runningDependents gives the services that depend on one of names (also through other services)

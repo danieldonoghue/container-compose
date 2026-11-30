@@ -107,7 +107,9 @@ stay:
   after symlinks. Values from `environment:` or `content:` go to files in the project state directory.
   Their names are an HMAC of the value with a random key of the project (`hmac-key`, mode 0600), so a
   name does not help to guess a weak secret. `config` never shows these values, and `down` removes the
-  files. A read-only bind mount does not keep the host permissions: a user in the container could
+  files. After each `up`, the tool also removes each of these files that no container mounts, so an old
+  value does not stay. If the runtime does not give the mounts of a container, the files stay until
+  `down`. A read-only bind mount does not keep the host permissions: a user in the container could
   read a file with mode 0600 (APPLE_CONTAINER.md §5).
 - **External secrets** come from the login keychain (D20), with the canonical project directory in the
   service name. A Compose file can only name a secret of its own directory. The value goes into a file

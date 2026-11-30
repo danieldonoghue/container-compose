@@ -23,7 +23,8 @@ const DefaultStopTimeout = 10 * time.Second // the Compose default
 // SecretWriter writes the value of a secret or a config to a file and gives its path.
 type SecretWriter interface {
 	WriteSecretFile(content []byte) (string, error)
-	RemoveSecretFiles() error
+	// RemoveSecretFiles keeps each file that is in inUse (mount sources). nil removes all.
+	RemoveSecretFiles(inUse []string) error
 }
 
 // EnvWriter writes the environment values of one container to a file that only the user can read.
@@ -192,7 +193,7 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 		}
 	}
 	if o.Secrets != nil && len(errs) == 0 {
-		if err := o.Secrets.RemoveSecretFiles(); err != nil {
+		if err := o.Secrets.RemoveSecretFiles(nil); err != nil {
 			errs = append(errs, err)
 		}
 	}

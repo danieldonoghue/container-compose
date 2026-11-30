@@ -277,10 +277,19 @@ func TestSecretFiles(t *testing.T) {
 	if q, _ := d2.WriteSecretFile([]byte("hunter2")); filepath.Base(q) == filepath.Base(p1) {
 		t.Error("two projects share an HMAC key")
 	}
-	if err := d.RemoveSecretFiles(); err != nil {
+	if err := d.RemoveSecretFiles([]string{"/other/form/" + filepath.Base(p3)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p1); !os.IsNotExist(err) {
+		t.Error("an unused secret file stays")
+	}
+	if _, err := os.Stat(p3); err != nil {
+		t.Error("a secret file in use was removed")
+	}
+	if err := d.RemoveSecretFiles(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p3); !os.IsNotExist(err) {
 		t.Error("a secret file stays")
 	}
 	key := filepath.Join(filepath.Dir(p1), "hmac-key")

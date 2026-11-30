@@ -330,8 +330,18 @@ func (d *Dir) WriteSecretFile(content []byte) (string, error) {
 	return filepath.Join(d.path, name), nil
 }
 
-// RemoveSecretFiles removes the written values of secrets and configs (down).
-func (d *Dir) RemoveSecretFiles() error { return d.removeUnused("secret-", nil) }
+// RemoveSecretFiles removes the written values of secrets and configs, but not a file whose name is
+// the last element of a path in inUse (the mount sources of containers). The name is enough: the
+// runtime can give another form of the path. down gives nil.
+func (d *Dir) RemoveSecretFiles(inUse []string) error {
+	keep := map[string]bool{}
+	for _, p := range inUse {
+		if k, ok := strings.CutPrefix(filepath.Base(p), "secret-"); ok {
+			keep[k] = true
+		}
+	}
+	return d.removeUnused("secret-", keep)
+}
 
 func (d *Dir) hmacKey() ([]byte, error) {
 	key, err := d.root.ReadFile("hmac-key")

@@ -137,15 +137,19 @@ At the end of this milestone, the supported service settings were: `image`, `com
   of large ranges. The port conflict check knows `0.0.0.0`, `::` and IPv4-mapped addresses
 - [x] Troubleshooting for a login to a private registry (`container registry login`)
 
+## ⬜ Not released
+
+- [x] After each `up`, the tool removes each secret file that no container mounts, so an old value does
+  not stay until `down`
+
 ## ⬜ Later
 
 - When the repository is public: Developer ID signature and notarization, provenance attestations, a
   Homebrew tap.
-- Remove old secret files after a secret changes. Now they stay until `down`.
 - A DNS container for each project (CoreDNS with the `hosts` plugin and `reload`, or similar). The tool
   updates its hosts file through a mounted directory, so a restarted service does not make its
-  dependents again, and each service can resolve each other service. A test must first confirm the
-  reload through a directory mount and the cost of the extra VM.
+  dependents again, and each service can resolve each other service. The runtime tests are complete
+  (APPLE_CONTAINER.md §4, "A DNS server in a container"). The design needs a decision.
 
 ## Known limits (now)
 

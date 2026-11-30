@@ -461,7 +461,7 @@ func (e *env) downCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					err = errors.Join(d.RemoveHostsFiles(nil), d.RemoveSecretFiles())
+					err = errors.Join(d.RemoveHostsFiles(nil), d.RemoveSecretFiles(nil))
 					d.Close()
 					if err != nil {
 						return err

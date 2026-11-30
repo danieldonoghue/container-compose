@@ -1072,10 +1072,12 @@ func (d dirSecrets) WriteSecretFile(content []byte) (string, error) {
 	return p, os.WriteFile(p, content, 0o644)
 }
 
-func (d dirSecrets) RemoveSecretFiles() error {
+func (d dirSecrets) RemoveSecretFiles(inUse []string) error {
 	m, _ := filepath.Glob(filepath.Join(d.dir, "secret-*"))
 	for _, f := range m {
-		os.Remove(f)
+		if !slices.Contains(inUse, f) {
+			os.Remove(f)
+		}
 	}
 	return nil
 }
@@ -1109,6 +1111,15 @@ func TestSecretMounts(t *testing.T) {
 	_ = o.Up(ctx, p, UpOptions{})
 	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
 		t.Errorf("second up: %q", got)
+	}
+	// A new value makes the container again. Then no container mounts the old file, so up removes it.
+	old := rt.Spec("sec-a-1").Mounts[0].Source
+	p.Files[0].Content = "hunter3"
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "secret-*")); len(m) != 1 || m[0] == old || m[0] != rt.Spec("sec-a-1").Mounts[0].Source {
+		t.Errorf("after a new value: %v (old %s)", m, old)
 	}
 	_ = o.Down(ctx, "sec", DownOptions{})
 	if m, _ := filepath.Glob(filepath.Join(dir, "secret-*")); len(m) != 0 {
