@@ -178,6 +178,10 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - The tool checks the path of an `env_file` before compose-go reads it, and it reads each Compose file
   for the `include` and `extends` check before the full load. A local process of the same user could
   change a file between the two steps.
+- The count of published ports before the load (a maximum of 131,072) also counts services of inactive
+  profiles, ranges that a later file removes, and a file that occurs in more than one context. Thus a
+  project with many large port ranges can be refused by mistake. The watchdog of the load stops it at
+  1 GiB of heap or 60 s.
 - If the home directory is a symlink to another volume, the directories above its target are not
   sensitive. `--allow-outside-mounts` is necessary to mount them.
 - The release binary has no Developer ID signature. Build from source.
