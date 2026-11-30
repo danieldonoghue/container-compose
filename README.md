@@ -9,7 +9,7 @@ container-compose up -d      # standalone
 ```
 
 > **Status: usable for local development.** Milestones 1 to 6 are complete, and the latest release is
-> `v0.1.1`. The tool is tested with `container` 1.7.1 on real projects.
+> `v0.2.0`. The tool is tested with `container` 1.7.1 on real projects.
 >
 > - Commands: `up` (with or without `-d`, `--build`, `--dry-run`), `down`, `start`, `stop`,
 >   `restart`, `ps`, `logs`, `exec`, `build`, `pull`, `config`, `secret`, `version` and `completion`.
@@ -19,10 +19,10 @@ container-compose up -d      # standalone
 >   resource limits, `hostname`, `user` and more.
 > - Services find each other through generated hosts files, with `host.docker.internal`.
 > - Each other Compose setting gives a finding ([docs/SETTINGS.md](docs/SETTINGS.md)).
-> - **On master, not in `v0.1.1` yet:** an optional DNS container for each project
+> - New in `v0.2.0`: an optional DNS container for each project
 >   (`x-container-compose: {discovery: dns}`, [docs/NAME_RESOLUTION.md](docs/NAME_RESOLUTION.md)),
 >   `dns`, `dns_search`, `dns_opt`, `mac_address`, `build.labels`, `build.tags`, `build.ssh` (with
->   `--allow-ssh-agent`), and `linux/amd64` builds. The documents in `docs/` describe master.
+>   `--allow-ssh-agent`), and `linux/amd64` builds.
 >
 > See [ROADMAP.md](ROADMAP.md).
 
@@ -48,7 +48,7 @@ Build the tool from source. The release binaries do not have a Developer ID sign
    ```
 
    ```bash
-   cd container-compose && git checkout v0.1.1
+   cd container-compose && git checkout v0.2.0
    ```
 
 2. Install the standalone tool. You do not need administrator rights:

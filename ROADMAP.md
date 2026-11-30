@@ -137,7 +137,7 @@ At the end of this milestone, the supported service settings were: `image`, `com
   of large ranges. The port conflict check knows `0.0.0.0`, `::` and IPv4-mapped addresses
 - [x] Troubleshooting for a login to a private registry (`container registry login`)
 
-## ✅ Done, not released yet
+## ✅ v0.2.0: DNS container, more settings, stops at the same time
 
 - [x] After each `up`, the tool removes each secret file that no container mounts, so an old value does
   not stay until `down`

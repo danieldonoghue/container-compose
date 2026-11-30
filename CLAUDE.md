@@ -99,14 +99,14 @@ local development only. It does not replace Docker Compose.
   handles `depends_on`, one-shot services, health checks (also from the image, `internal/imagehealth`),
   builds, networks, volumes, the env file (D15) and generated hosts files (`hosts.go`). `logs.go` has
   logs, exec, pull, build and attached up. All commands operate; `--debug` logs each runtime call.
-- **Released:** `v0.1.0`, and `v0.1.1` with the fixes of three more security reviews (ROADMAP.md).
-- **On master, not released** (ROADMAP.md "Not released"): `discovery: dns` (`dns.go`, a CoreDNS
+- **Released:** `v0.1.0`; `v0.1.1` with the fixes of three more security reviews; `v0.2.0`
+  (ROADMAP.md): `discovery: dns` (`dns.go`, a CoreDNS
   container for each project, D8, docs/NAME_RESOLUTION.md); `down`, `stop` and the rollback stop the
   containers at the same time (the vmnet trigger in APPLE_CONTAINER.md §4); removal of unused secret
   and `resolv-…` files; `dns`, `dns_search`, `dns_opt`, `mac_address`, `build.labels`, `build.tags`,
   `build.ssh` (only with `--allow-ssh-agent`, T16); the platform of the service for pull, build and
   the image check (`linux/amd64` through Rosetta).
-- **Next:** a release; then the "Later" items in ROADMAP.md.
+- **Next:** the "Later" items in ROADMAP.md.
 - Before each commit: `make check`. Also `make lint` after Go changes. A new fuzz failure goes into
   `testdata/fuzz` of its package. A new dangerous case goes into `testdata/malicious`.
 - Global options go before the command (`TraverseChildren`), so a command can reuse a short option,
