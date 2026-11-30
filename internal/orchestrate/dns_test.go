@@ -255,3 +255,15 @@ func TestDNSNotAService(t *testing.T) {
 		t.Errorf("ps rows %+v", rows)
 	}
 }
+
+func TestDNSStopsFirst(t *testing.T) {
+	cs := []runtime.Container{
+		{ID: "dp-web-1", Labels: map[string]string{LabelService: "web"}},
+		{ID: "dp-dns", Labels: map[string]string{LabelRole: roleDNS}},
+		{ID: "dp-db-1", Labels: map[string]string{LabelService: "db"}},
+	}
+	sortForStop(cs, []string{"web", "db"})
+	if cs[0].ID != "dp-dns" {
+		t.Errorf("order %v", cs)
+	}
+}

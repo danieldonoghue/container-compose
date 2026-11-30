@@ -101,6 +101,11 @@ func sortForStop(cs []runtime.Container, order []string) {
 		pos[s] = i
 	}
 	rank := func(c runtime.Container) int {
+		// The DNS container goes first, while the services still use its networks. A container on
+		// two networks whose other containers are gone failed to stop and broke vmnet [run].
+		if c.Labels[LabelRole] == roleDNS {
+			return -1
+		}
 		if i, ok := pos[c.Labels[LabelService]]; ok {
 			return i
 		}
