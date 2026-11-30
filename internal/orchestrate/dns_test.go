@@ -358,9 +358,34 @@ func TestStopsRunAtTheSameTime(t *testing.T) {
 		} else {
 			err = o.Down(ctx, "dp", DownOptions{})
 		}
-		if err != nil {
-			t.Errorf("%s: %v", op, err)
+		if err != nil || rt.failed {
+			t.Errorf("%s: %v, barrier failed %v", op, err, rt.failed)
 		}
+	}
+}
+
+// The rollback stops the running containers (started and new) at the same time.
+func TestRollbackStopsAtTheSameTime(t *testing.T) {
+	ctx := context.Background()
+	rt := &barrierRuntime{Runtime: fake.New(), n: 3}
+	o, _ := dnsOrch(t, rt)
+	if err := o.Up(ctx, dnsProject(), UpOptions{Services: []string{"db"}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = rt.Runtime.Stop(ctx, "dp-db-1", 0)
+	// The second up starts db again, makes web and proxy, and fails at the health check of proxy: db,
+	// web and proxy run, so the rollback stops three containers.
+	p := dnsProject()
+	p.Services[1].Health = &project.HealthCheck{Test: []string{"CMD", "false"}, Interval: time.Millisecond, Timeout: time.Second, Retries: 1}
+	p.Services = append(p.Services, project.Service{Name: "z", Image: "alpine", Networks: []string{"dp_front"},
+		DependsOn: []project.Dependency{{Service: "proxy", Condition: project.ConditionHealthy}}})
+	rt.SetExecResults("dp-proxy-1", 1, 1, 1)
+	rt.arm()
+	if err := o.Up(ctx, p, UpOptions{}); err == nil {
+		t.Fatal("up did not fail")
+	}
+	if rt.failed {
+		t.Error("the rollback stops did not run at the same time")
 	}
 }
 
@@ -371,6 +396,7 @@ type barrierRuntime struct {
 	mu      sync.Mutex
 	arrived int
 	all     chan struct{}
+	failed  bool
 }
 
 func (b *barrierRuntime) arm() { b.all = make(chan struct{}) }
@@ -385,6 +411,9 @@ func (b *barrierRuntime) Stop(ctx context.Context, id string, timeout time.Durat
 		select {
 		case <-b.all:
 		case <-time.After(5 * time.Second):
+			b.mu.Lock()
+			b.failed = true
+			b.mu.Unlock()
 			return errors.New("the stops did not run at the same time")
 		}
 	}

@@ -663,7 +663,7 @@ func (e *env) restartCmd() *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "restart [SERVICE...]",
-		Short: "Stop and start the containers in dependency sequence",
+		Short: "Stop the containers (at the same time), then start them in dependency sequence",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := e.stop(cmd, args, timeout); err != nil {
 				return err

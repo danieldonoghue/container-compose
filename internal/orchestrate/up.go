@@ -859,11 +859,25 @@ func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
 	ctx, cancel := context.WithTimeout(base, rollbackTimeout)
 	defer cancel()
 	var errs []error
-	// Stop the containers that this up only started, at the same time and before the deletes
-	// (APPLE_CONTAINER.md §4).
-	stopErrs := make([]error, len(j.started))
+	// Stop each running container of the journal (also the new ones) at the same time, before the
+	// first delete (APPLE_CONTAINER.md §4). A new container that does not stop is deleted with force.
+	cs, err := o.RT.ListContainers(ctx, true)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	running := map[string]bool{}
+	for _, c := range cs {
+		running[c.ID] = c.State == runtime.StateRunning
+	}
+	var stops []string
+	for _, id := range append(slices.Clone(j.started), j.created...) {
+		if running[id] {
+			stops = append(stops, id)
+		}
+	}
+	stopErrs := make([]error, len(stops))
 	var wg sync.WaitGroup
-	for i, id := range j.started {
+	for i, id := range stops {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -872,11 +886,12 @@ func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
 	}
 	wg.Wait()
 	for i, err := range stopErrs {
-		if err != nil {
+		switch {
+		case err == nil:
+			o.say("Container", stops[i], "Stopped (rollback)")
+		case slices.Contains(j.started, stops[i]):
 			errs = append(errs, err)
-			continue
 		}
-		o.say("Container", j.started[i], "Stopped (rollback)")
 	}
 	// The deletes get their own time limit: slow stops must not leave new containers.
 	ctx, cancel2 := context.WithTimeout(base, rollbackTimeout)
