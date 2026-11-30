@@ -1,0 +1,5 @@
+services:
+  a:
+    image: alpine
+    networks:
+      default: {mac_address: "02:42:ac:11:00:02,alias=evil.example"}

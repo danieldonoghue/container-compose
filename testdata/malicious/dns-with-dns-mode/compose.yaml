@@ -1,0 +1,5 @@
+services:
+  a:
+    image: alpine
+    dns: [1.1.1.1]
+x-container-compose: {discovery: dns}

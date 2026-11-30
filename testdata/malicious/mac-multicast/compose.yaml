@@ -1,0 +1,4 @@
+services:
+  a:
+    image: alpine
+    mac_address: 01:00:5e:00:00:01

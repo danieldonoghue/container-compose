@@ -1,0 +1,4 @@
+services:
+  a:
+    image: alpine
+    dns_opt: ["--network=host"]
