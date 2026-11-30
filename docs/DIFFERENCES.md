@@ -11,7 +11,7 @@ with each setting.
 |---|---|---|
 | Container | A process on a shared Linux kernel | A small VM for each container. The start takes longer, and each container uses more memory |
 | Address of a container | Usually the same after a restart | A new address at each start |
-| Name resolution | DNS for services on each network | Generated hosts files (default). A container resolves only its `depends_on` services (also their dependencies) and their aliases. With `x-container-compose: {discovery: dns}`, a CoreDNS container for each project resolves each service on the networks of the container (DESIGN.md §8) |
+| Name resolution | DNS for services on each network | Generated hosts files (default). A container resolves only its `depends_on` services (also their dependencies) and their aliases. With `x-container-compose: {discovery: dns}`, a CoreDNS container for each project resolves each service on the networks of the container ([NAME_RESOLUTION.md](NAME_RESOLUTION.md)) |
 | Restart policies | `restart:` operates | Not available (no daemon). A value other than `no` gives a warning |
 | Health checks | The engine runs them | The tool runs them with `container exec` during `up`. It reads a check from the image too |
 | Logs | Interleaved, with timestamps | stderr comes after stdout, without timestamps |

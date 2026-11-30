@@ -18,7 +18,8 @@ container-compose up -d      # standalone
 > - Services can also use secrets and configs (external secrets come from the macOS keychain),
 >   resource limits, `hostname`, `user` and more.
 > - Services find each other through generated hosts files, with `host.docker.internal`. Optional: a
->   DNS container for each project (`x-container-compose: {discovery: dns}`).
+>   DNS container for each project (`x-container-compose: {discovery: dns}`,
+>   [docs/NAME_RESOLUTION.md](docs/NAME_RESOLUTION.md)).
 > - Each other Compose setting gives a finding ([docs/SETTINGS.md](docs/SETTINGS.md)).
 >
 > See [ROADMAP.md](ROADMAP.md).
@@ -101,6 +102,7 @@ next `up` makes containers again if their configuration changed.
 |---|---|
 | [docs/SETTINGS.md](docs/SETTINGS.md) | What the tool does with each Compose setting (generated from the code) |
 | [docs/DIFFERENCES.md](docs/DIFFERENCES.md) | Differences from Docker Compose |
+| [docs/NAME_RESOLUTION.md](docs/NAME_RESOLUTION.md) | How services find each other: `hosts` mode and the optional `dns` mode |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Known problems and their repairs |
 | [APPLE_CONTAINER.md](APPLE_CONTAINER.md) | The functions that the runtime has and does not have (findings, with sources) |
 | [DESIGN.md](DESIGN.md) | Architecture and decisions |

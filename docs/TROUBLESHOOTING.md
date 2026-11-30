@@ -99,8 +99,8 @@ aliases.
 **Repair:** add the service to `depends_on`. If `ps` shows `running (stale hosts)`, a dependency got a
 new address. Do `up` again, or restart the service.
 
-In the `dns` mode (`x-container-compose: {discovery: dns}`), each service resolves each running service
-on its networks. If a name does not resolve:
+In the `dns` mode (`x-container-compose: {discovery: dns}`, [NAME_RESOLUTION.md](NAME_RESOLUTION.md)),
+each service resolves each running service on its networks. If a name does not resolve:
 
 1. Make sure that `ps` shows the container `<project>-dns` with the service `(dns)` as `running`.
 2. Make sure that the two services have a network in common.
