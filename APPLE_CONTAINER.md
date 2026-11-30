@@ -266,6 +266,10 @@ not contain `=`.
   two times with `down` and one time with `stop`. A sort cannot help: when all containers are on the
   same two networks, one of them always stops last. An earlier fix that only stopped the DNS container
   first was not sufficient for that case.
+- **A late kill does not cause it** [run, two times]: the same four containers, but the restarted CoreDNS
+  container has `stop_signal: SIGUSR1` (a reload for CoreDNS), so the runtime kills it after 10 s, 7 to
+  14 s after the other three stopped. Nothing failed. In each failure, the restarted container ended by
+  itself on SIGTERM.
 - **Fix in macOS** [src]: on 2026-11-16 a maintainer wrote in apple/container#2051 that the macOS 27.3
   beta fixes the shared-bridge failure. Not tested here (this Mac has 27.2.1). The open pull request
   apple/container#2357 fixes it in the vmnet helper. On macOS 27.3, test the trigger above again with

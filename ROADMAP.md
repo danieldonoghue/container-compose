@@ -160,10 +160,10 @@ At the end of this milestone, the supported service settings were: `image`, `com
   those). When a dependency gets a new address, `up` makes the dependent containers again. Between two
   `up` runs, a dependent of a restarted service has a stale hosts file. `ps` shows it as
   `running (stale hosts)`. The `dns` mode does not have this limit.
-- vmnet: the parallel stops avoid the failure in APPLE_CONTAINER.md §4 in the tested cases (three runs).
-  The fix relies on the time when each stop begins. A container that stops much later than the others
-  (a longer `stop_grace_period`, or a process that ignores SIGTERM while the others stop at once) can
-  still be the last one, and this case is not tested. On an external network, a `down` of another project can stop the last
+- vmnet: the parallel stops avoid the failure in APPLE_CONTAINER.md §4 in the tested cases. The fix
+  relies on the time when each stop begins. A restarted container that the runtime must kill after its
+  time limit, 7 to 14 s after the others stopped, did not cause the failure (two runs). A container
+  that ends by itself on its stop signal, but only after the others have stopped, is not tested. On an external network, a `down` of another project can stop the last
   other container on it. Manual `container stop` and `container delete` commands can also cause the
   failure. The repair is in docs/TROUBLESHOOTING.md.
 - `dns` mode: names change only at `up`, `start` or `restart`, not after a `container start` outside the
