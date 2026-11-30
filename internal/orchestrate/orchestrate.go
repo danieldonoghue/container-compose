@@ -100,16 +100,22 @@ func sortForStop(cs []runtime.Container, order []string) {
 	for i, s := range order {
 		pos[s] = i
 	}
+	// A running container on two networks, restarted and with traffic, failed to stop when the other
+	// containers on its networks were gone, and vmnet broke (APPLE_CONTAINER.md §4). Thus the DNS
+	// container goes first, then the other containers on two or more networks, each in order.
+	n := len(order) + 1
 	rank := func(c runtime.Container) int {
-		// The DNS container goes first, while the services still use its networks. A container on
-		// two networks whose other containers are gone failed to stop and broke vmnet [run].
-		if c.Labels[LabelRole] == roleDNS {
-			return -1
-		}
+		r := n - 1
 		if i, ok := pos[c.Labels[LabelService]]; ok {
-			return i
+			r = i
 		}
-		return len(order)
+		switch {
+		case c.Labels[LabelRole] == roleDNS:
+			return -2 * n
+		case len(c.Networks) > 1:
+			return r - n
+		}
+		return r
 	}
 	sort.SliceStable(cs, func(i, k int) bool {
 		if ri, rk := rank(cs[i]), rank(cs[k]); ri != rk {

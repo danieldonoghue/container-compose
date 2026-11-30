@@ -340,3 +340,23 @@ func TestSettleSharedChange(t *testing.T) {
 		t.Errorf("settle returned after %v: %v", time.Since(start), err)
 	}
 }
+
+// Containers on two or more networks stop before the others, each group in dependency order.
+func TestMultiNetworkStopsFirst(t *testing.T) {
+	two := []runtime.Attachment{{Network: "a"}, {Network: "b"}}
+	cs := []runtime.Container{
+		{ID: "p-db-1", Labels: map[string]string{LabelService: "db"}},
+		{ID: "p-hub-1", Labels: map[string]string{LabelService: "hub"}, Networks: two},
+		{ID: "p-web-1", Labels: map[string]string{LabelService: "web"}, Networks: two},
+		{ID: "p-dns", Labels: map[string]string{LabelRole: roleDNS}, Networks: two},
+		{ID: "p-proxy-1", Labels: map[string]string{LabelService: "proxy"}},
+	}
+	sortForStop(cs, []string{"proxy", "web", "db", "hub"})
+	var got []string
+	for _, c := range cs {
+		got = append(got, c.ID)
+	}
+	if want := []string{"p-dns", "p-web-1", "p-hub-1", "p-proxy-1", "p-db-1"}; !slices.Equal(got, want) {
+		t.Errorf("order %q, want %q", got, want)
+	}
+}
