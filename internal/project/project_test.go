@@ -1410,3 +1410,24 @@ func TestPublishedPortLimit(t *testing.T) {
 		t.Errorf("an RTP range: %v %v", err, p.Err())
 	}
 }
+
+// A range on an address that is not a loopback address gives one warning, not one for each port.
+func TestWideRangeGivesOneWarning(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['0.0.0.0:10000-10999:10000-10999']\n"})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	for _, f := range p.Findings {
+		if f.Field == "ports" {
+			n++
+			if !strings.Contains(f.Message, "10000-10999") {
+				t.Errorf("message %q", f.Message)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d warnings", n)
+	}
+}

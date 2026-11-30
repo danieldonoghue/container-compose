@@ -507,6 +507,17 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	}
 	for i, s := range p.Services {
 		p.Services[i].Ports = combinePorts(s.Ports)
+		// One warning for each range, not for each port of it.
+		for _, port := range p.Services[i].Ports {
+			if port.HostIP.IsValid() && !port.HostIP.IsLoopback() {
+				ports := strconv.Itoa(port.HostPort)
+				if port.Count > 1 {
+					ports = fmt.Sprintf("%d-%d", port.HostPort, port.HostPort+port.Count-1)
+				}
+				p.Findings = append(p.Findings, Finding{Severity: Warning, Service: s.Name, Field: "ports",
+					Message: fmt.Sprintf("port %s is published on %s; other computers can connect to it", ports, port.HostIP)})
+			}
+		}
 		if n := len(p.Services[i].Ports); n > MaxPortDescriptors {
 			p.Findings = append(p.Findings, Finding{Severity: Failure, Service: s.Name, Field: "ports",
 				Message: fmt.Sprintf("%d port publications after ranges are combined; the runtime permits %d for each container", n, MaxPortDescriptors)})
@@ -704,9 +715,6 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		if msg != "" {
 			find(Failure, "ports", msg)
 			continue
-		}
-		if port.HostIP.IsValid() && !port.HostIP.IsLoopback() {
-			find(Warning, "ports", fmt.Sprintf("port %d is published on %s; other computers can connect to it", port.HostPort, port.HostIP))
 		}
 		out.Ports = append(out.Ports, port)
 	}
