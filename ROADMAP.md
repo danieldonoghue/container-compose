@@ -132,6 +132,10 @@ At the end of this milestone, the supported service settings were: `image`, `com
   symlinks, and shell characters in the version of the Makefile
 - [x] A differential test (outside the repository) recorded each file that compose-go opened in about
   236,000 generated projects: no read outside the project after the check
+- [x] Port ranges: a range is one `--publish` value (the runtime permits 64 for each container). A
+  count on the raw YAML and a watchdog around the load (1 GiB of heap, 60 s or Ctrl-C) limit the cost
+  of large ranges. The port conflict check knows `0.0.0.0`, `::` and IPv4-mapped addresses
+- [x] Troubleshooting for a login to a private registry (`container registry login`)
 
 ## ⬜ Later
 
