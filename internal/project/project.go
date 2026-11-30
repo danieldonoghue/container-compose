@@ -66,7 +66,14 @@ type Project struct {
 	Volumes      []Volume     `json:"volumes,omitempty"` // sorted by key
 	Findings     []Finding    `json:"findings"`
 	Strict       bool         `json:"strict"`
+	// Discovery is DiscoveryHosts or DiscoveryDNS (DESIGN.md §8).
+	Discovery string `json:"discovery"`
 }
+
+const (
+	DiscoveryHosts = "hosts"
+	DiscoveryDNS   = "dns"
+)
 
 type Service struct {
 	Name       string   `json:"name"`
@@ -439,7 +446,8 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 		return nil, Errorf("more than %d services, %d networks or %d volumes", MaxServices, MaxNetworks, MaxVolumes)
 	}
 	p := &Project{Name: tp.Name, Dir: tp.WorkingDir, ComposeFiles: tp.ComposeFiles, Findings: []Finding{}, Strict: strict}
-	p.Findings = append(p.Findings, projectFindings(tp, &p.Strict)...)
+	p.Discovery = DiscoveryHosts
+	p.Findings = append(p.Findings, projectFindings(tp, p)...)
 
 	for _, name := range sortedKeys(tp.Services) {
 		if err := checkServiceFiles(tp.WorkingDir, tp.Services[name]); err != nil {
@@ -569,7 +577,7 @@ func combinePorts(ports []Port) []Port {
 	return out
 }
 
-func projectFindings(tp *types.Project, strict *bool) []Finding {
+func projectFindings(tp *types.Project, p *Project) []Finding {
 	var fs []Finding
 	add := func(sev Severity, field, msg string) {
 		fs = append(fs, Finding{Severity: sev, Field: field, Message: msg})
@@ -581,12 +589,12 @@ func projectFindings(tp *types.Project, strict *bool) []Finding {
 		add(Failure, "jobs", "not supported")
 	}
 	if ext, ok := tp.Extensions[ExtensionKey]; ok {
-		fs = append(fs, extensionFindings(ext, strict)...)
+		fs = append(fs, extensionFindings(ext, p)...)
 	}
 	return fs
 }
 
-func extensionFindings(ext any, strict *bool) []Finding {
+func extensionFindings(ext any, p *Project) []Finding {
 	m, ok := ext.(map[string]any)
 	if !ok {
 		return []Finding{{Severity: Failure, Field: ExtensionKey, Message: "must be a mapping"}}
@@ -599,13 +607,15 @@ func extensionFindings(ext any, strict *bool) []Finding {
 			if !ok {
 				fs = append(fs, Finding{Severity: Failure, Field: ExtensionKey + ".strict", Message: "must be true or false"})
 			} else if b {
-				*strict = true
+				p.Strict = true
 			}
 		case "discovery":
-			// hosts is the only mode. The built-in DNS needs an administrator step (DESIGN.md D8).
-			if v != "hosts" {
+			switch v {
+			case DiscoveryHosts, DiscoveryDNS:
+				p.Discovery = v.(string)
+			default:
 				fs = append(fs, Finding{Severity: Failure, Field: ExtensionKey + ".discovery",
-					Message: fmt.Sprintf("discovery %s is not possible; only hosts is supported (DESIGN.md D8)", strconv.Quote(fmt.Sprint(v)))})
+					Message: fmt.Sprintf("discovery %s is not known; use hosts or dns (DESIGN.md §8)", strconv.Quote(fmt.Sprint(v)))})
 			}
 		default:
 			fs = append(fs, Finding{Severity: Failure, Field: ExtensionKey + "." + k, Message: "unknown setting"})

@@ -36,6 +36,7 @@ type Orchestrator struct {
 	RT      runtime.Runtime
 	Env     EnvWriter   // needed only for services with environment values
 	Hosts   HostsWriter // nil: no generated hosts files
+	DNS     DNSWriter   // needed only for discovery: dns
 	Secrets SecretWriter
 	// Keychain gives the value of an external secret (DESIGN.md D20).
 	Keychain func(ctx context.Context, name string) (string, error)
@@ -192,6 +193,11 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 			errs = append(errs, err)
 		}
 	}
+	if o.DNS != nil && len(errs) == 0 {
+		if err := o.DNS.RemoveDNSFiles(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if o.Secrets != nil && len(errs) == 0 {
 		if err := o.Secrets.RemoveSecretFiles(nil); err != nil {
 			errs = append(errs, err)
@@ -254,7 +260,7 @@ func (o *Orchestrator) PS(ctx context.Context, proj string, services []string, a
 		if len(services) > 0 && !slices.Contains(services, svc) {
 			continue
 		}
-		r := Row{Name: c.ID, Service: svc, State: c.State, Image: c.Image, Ports: c.Ports, IPs: []string{}}
+		r := Row{Name: c.ID, Service: displayService(c), State: c.State, Image: c.Image, Ports: c.Ports, IPs: []string{}}
 		if r.Ports == nil {
 			r.Ports = []runtime.Port{} // JSON output gives [] and not null
 		}

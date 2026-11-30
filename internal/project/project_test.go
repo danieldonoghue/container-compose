@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -190,7 +191,7 @@ networks:
 volumes:
   data: {}
 x-container-compose:
-  discovery: dns
+  discovery: ldap
 `})
 	p, err := load(t, Options{})
 	if err != nil {
@@ -848,10 +849,20 @@ func TestHealthFromImage(t *testing.T) {
 	}
 }
 
-func TestDiscoveryHosts(t *testing.T) {
-	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine}}\nx-container-compose: {discovery: hosts}\n"})
-	if p, err := load(t, Options{}); err != nil || p.Err() != nil {
-		t.Errorf("discovery hosts: %v %v", err, p.Err())
+func TestDiscovery(t *testing.T) {
+	for _, mode := range []string{"", DiscoveryHosts, DiscoveryDNS} {
+		ext := ""
+		if mode != "" {
+			ext = "x-container-compose: {discovery: " + mode + "}\n"
+		}
+		writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine}}\n" + ext})
+		p, err := load(t, Options{})
+		if err != nil || p.Err() != nil {
+			t.Fatalf("discovery %q: %v %v", mode, err, p.Err())
+		}
+		if want := cmp.Or(mode, DiscoveryHosts); p.Discovery != want {
+			t.Errorf("discovery %q: got %q", mode, p.Discovery)
+		}
 	}
 }
 

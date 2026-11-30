@@ -52,6 +52,8 @@ type container struct {
 	svc      project.Service
 	deps     []string // all services that this service depends on, for the hosts file
 	obsolete []string // containers of this service with an earlier name
+	resolv   string    // dns mode: the resolv file of the first network
+	dns      *dnsState // dns mode: shared by the steps
 }
 
 func (o *Orchestrator) containerSpec(ctx context.Context, p *project.Project, s project.Service) (container, error) {
@@ -184,9 +186,9 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	if opts.WaitTimeout <= 0 {
 		opts.WaitTimeout = DefaultWaitTimeout
 	}
-	if opts.OnlyExisting && len(opts.Services) > 0 {
+	if opts.OnlyExisting && len(opts.Services) > 0 && p.Discovery != project.DiscoveryDNS {
 		// A started service can have a new address. Its running dependents then have a stale hosts
-		// file, so they are part of this start (DESIGN.md §8).
+		// file, so they are part of this start (DESIGN.md §8). The DNS container needs no restart.
 		more, err := o.runningDependents(ctx, p, opts.Services)
 		if err != nil {
 			return err
@@ -204,7 +206,9 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		if err != nil {
 			return err
 		}
-		c.deps = dependencies(p, st.Service)
+		if p.Discovery != project.DiscoveryDNS {
+			c.deps = dependencies(p, st.Service) // the DNS container resolves the other services
+		}
 		if len(c.env) > 0 && o.Env == nil {
 			return errors.New("internal error: no writer for environment values")
 		}
@@ -218,8 +222,31 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		return err
 	}
 
+	var dns *dnsState
+	netSpecs := specs
+	if p.Discovery == project.DiscoveryDNS {
+		inputs, err := hostsInputs(p)
+		if err != nil {
+			return err
+		}
+		dns = &dnsState{proj: p.Name, inputs: inputs, networks: dnsNetworks(inputs)}
+		dnsName, err := DNSContainerName(p.Name)
+		if err != nil {
+			return err
+		}
+		for _, c := range inputs {
+			if c.spec.Name == dnsName {
+				return fmt.Errorf("container name %s is the name of the DNS container", strconv.Quote(dnsName))
+			}
+		}
+		// The DNS container is on each network of the project, so up makes them all. The key "" is
+		// not a service name.
+		netSpecs = maps.Clone(specs)
+		netSpecs[""] = container{spec: runtime.ContainerSpec{Networks: dns.networks}}
+	}
+
 	// Find conflicts before the first change.
-	createNetworks, err := o.checkNetworks(ctx, p, specs)
+	createNetworks, err := o.checkNetworks(ctx, p, netSpecs)
 	if err != nil {
 		return err
 	}
@@ -289,8 +316,24 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		}
 		o.say("Volume", v.Name, "Created")
 	}
+	if dns != nil {
+		paths, err := o.ensureDNS(ctx, p, dns, containers, j)
+		if err != nil {
+			return err
+		}
+		for svc, c := range specs {
+			c.resolv, c.dns = paths[c.spec.Networks[0]], dns
+			specs[svc] = c
+		}
+	}
 	if err := o.execute(ctx, pl, specs, existing, j, opts); err != nil {
 		return err
+	}
+	if dns == nil {
+		// After a change to hosts mode, the services do not use the DNS container any more.
+		if err := o.removeDNS(ctx, p.Name, containers); err != nil {
+			return err
+		}
 	}
 	if err := o.removeUnusedFiles(ctx, p.Name); err != nil {
 		return err
@@ -632,6 +675,13 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 		spec.Labels = maps.Clone(spec.Labels)
 		spec.Labels[LabelHostsHash] = hash
 	}
+	if want.resolv != "" {
+		// The path is part of the configuration: a change of the mode makes the container again.
+		spec.Mounts = append(slices.Clone(spec.Mounts), runtime.Mount{Type: runtime.MountBind, Source: want.resolv, Target: "/etc/resolv.conf", ReadOnly: true})
+		spec.Labels = maps.Clone(spec.Labels)
+		sum := sha256.Sum256([]byte(spec.Labels[LabelConfigHash] + "\x00resolv:" + want.resolv))
+		spec.Labels[LabelConfigHash] = hex.EncodeToString(sum[:])
+	}
 	if c == nil && opts.OnlyExisting {
 		return fmt.Errorf("there is no container; use up")
 	}
@@ -666,7 +716,7 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 			}
 			j.add(&j.started, spec.Name)
 			o.say("Container", spec.Name, "Started")
-			return nil
+			return o.afterStart(ctx, want.dns)
 		}
 		// The configuration changed. The runtime cannot change a container in place.
 		if c.State == runtime.StateRunning {
@@ -696,7 +746,7 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 		return err
 	}
 	o.say("Container", spec.Name, "Started")
-	return nil
+	return o.afterStart(ctx, want.dns)
 }
 
 // waitHealthy runs the check with the Docker timing rules: the first check after one interval; in

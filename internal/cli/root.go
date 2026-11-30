@@ -402,6 +402,7 @@ func (e *env) upOrchestrator(cmd *cobra.Command, p *project.Project) (*orchestra
 	}
 	o.Env = d
 	o.Hosts = d
+	o.DNS = d
 	o.Secrets = d
 	kc := runtime.NewKeychain()
 	o.Keychain = func(ctx context.Context, name string) (string, error) {
@@ -461,7 +462,7 @@ func (e *env) downCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					err = errors.Join(d.RemoveHostsFiles(nil), d.RemoveSecretFiles(nil))
+					err = errors.Join(d.RemoveHostsFiles(nil), d.RemoveDNSFiles(), d.RemoveSecretFiles(nil))
 					d.Close()
 					if err != nil {
 						return err
@@ -477,6 +478,7 @@ func (e *env) downCmd() *cobra.Command {
 			}
 			defer d.Close()
 			o.Hosts = d
+			o.DNS = d
 			o.Secrets = d
 			return o.Down(cmd.Context(), name, do)
 		},

@@ -320,3 +320,76 @@ secrets:
 		}
 	}
 }
+
+// discovery: dns. Each service resolves each service on its networks, also with no depends_on. A new
+// address of a service or of the DNS container makes no container again.
+func TestITDNSDiscovery(t *testing.T) {
+	p := newIT(t, `
+name: PROJECT
+services:
+  db:
+    image: alpine:3.20
+    command: ["sh", "-c", "while true; do echo pong | nc -l -p 5000; done"]
+    networks: [back]
+  web:
+    image: alpine:3.20
+    command: ["sleep", "infinity"]
+    networks: [front, back]
+  proxy:
+    image: alpine:3.20
+    command: ["sleep", "infinity"]
+    networks: [front]
+networks:
+  front: {}
+  back: {}
+x-container-compose:
+  discovery: dns
+`)
+	ctx := context.Background()
+	p.mustRun("up", "-d")
+	sh := func(svc, script string) (string, int) {
+		t.Helper()
+		var got strings.Builder
+		code, err := p.rt.Exec(ctx, p.name+"-"+svc+"-1", []string{"sh", "-c", script}, &got)
+		if err != nil {
+			t.Fatalf("exec %s: %v", svc, err)
+		}
+		return got.String(), code
+	}
+	reach := func(when string) {
+		t.Helper()
+		if out, code := sh("web", "nc db 5000 </dev/null"); code != 0 || !strings.Contains(out, "pong") {
+			t.Errorf("%s: web cannot reach db: %d %q", when, code, out)
+		}
+	}
+	reach("after up")
+	if _, code := sh("db", "getent hosts web"); code != 0 {
+		t.Error("db cannot resolve web (no depends_on)")
+	}
+	if _, code := sh("proxy", "getent hosts web"); code != 0 {
+		t.Error("proxy cannot resolve web")
+	}
+
+	// A restart outside the tool gives db a new address. up updates the names and makes nothing again.
+	db := p.name + "-db-1"
+	if err := p.rt.Stop(ctx, db, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.rt.Start(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if out := p.mustRun("up", "-d"); strings.Contains(out, "Removed") {
+		t.Errorf("up made a container again:\n%s", out)
+	}
+	reach("after a restart of db")
+
+	// The DNS container gets a new address. The resolv files follow.
+	dns := p.name + "-dns"
+	if err := p.rt.Stop(ctx, dns, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if out := p.mustRun("up", "-d"); strings.Contains(out, "Removed") || !strings.Contains(out, dns+"  Started") {
+		t.Errorf("up after a stop of the DNS container:\n%s", out)
+	}
+	reach("after a restart of the DNS container")
+}

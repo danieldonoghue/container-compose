@@ -64,6 +64,10 @@ func ownsContainer(c runtime.Container, project, id string) bool {
 	if c.Labels[LabelProject] != project || !sameProjectID(c.Labels, id) {
 		return false
 	}
+	if c.Labels[LabelRole] != "" {
+		name, err := DNSContainerName(project)
+		return err == nil && c.Labels[LabelRole] == roleDNS && c.Labels[LabelService] == "" && c.ID == name
+	}
 	svc := c.Labels[LabelService]
 	if validate.ServiceName(svc) != nil {
 		return false

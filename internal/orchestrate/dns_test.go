@@ -1,0 +1,257 @@
+package orchestrate
+
+import (
+	"context"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/danieldonoghue/container-compose/internal/project"
+	"github.com/danieldonoghue/container-compose/internal/runtime"
+	"github.com/danieldonoghue/container-compose/internal/runtime/fake"
+	"github.com/danieldonoghue/container-compose/internal/state"
+)
+
+func dnsOrch(t *testing.T, rt runtime.Runtime) (*Orchestrator, string) {
+	t.Helper()
+	r, err := state.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	d, err := r.Project("/src/dp", "dp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	o, _ := newOrch(rt)
+	o.Hosts, o.DNS, o.Secrets = d, d, d
+	return o, filepath.Join(r.Path(), "projects", state.ProjectID("/src/dp", "dp"))
+}
+
+// dp: db on back, web on front and back, proxy on front.
+func dnsProject() *project.Project {
+	return &project.Project{Name: "dp", Discovery: project.DiscoveryDNS,
+		Networks: []project.Network{{Key: "back", Name: "dp_back"}, {Key: "front", Name: "dp_front"}},
+		Services: []project.Service{
+			{Name: "db", Image: "postgres", Networks: []string{"dp_back"}, Aliases: map[string][]string{"dp_back": {"database"}}},
+			{Name: "proxy", Image: "nginx", Networks: []string{"dp_front"}, DependsOn: []project.Dependency{{Service: "web", Condition: project.ConditionStarted}}},
+			{Name: "web", Image: "app", Networks: []string{"dp_front", "dp_back"}, DependsOn: []project.Dependency{{Service: "db", Condition: project.ConditionStarted}}},
+		}}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestDNSMode(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, dir := dnsOrch(t, rt)
+	p := dnsProject()
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	dns := rt.Spec("dp-dns")
+	if dns.Image != DNSImage || !slices.Equal(dns.Networks, []string{"dp_back", "dp_front"}) || dns.Labels[LabelRole] != roleDNS {
+		t.Fatalf("dns container %+v", dns)
+	}
+	if len(dns.Mounts) != 1 || dns.Mounts[0].Source != filepath.Join(dir, "dns") || !dns.Mounts[0].ReadOnly {
+		t.Errorf("dns mounts %+v", dns.Mounts)
+	}
+	// The DNS container starts first.
+	calls := mutating(rt.Calls())
+	if i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "start") }); i < 0 || calls[i] != "start dp-dns" {
+		t.Errorf("first start: %q", calls)
+	}
+
+	addr := func(id, net string) string {
+		c, _ := rt.Inspect(ctx, id)
+		for _, a := range c.Networks {
+			if a.Network == net {
+				return a.IPv4.Addr().String()
+			}
+		}
+		t.Fatalf("%s has no address on %s", id, net)
+		return ""
+	}
+	// web: its first network is front, so it reads the resolv file of front.
+	web := rt.Spec("dp-web-1")
+	i := slices.IndexFunc(web.Mounts, func(m runtime.Mount) bool { return m.Target == "/etc/resolv.conf" })
+	if i < 0 || !web.Mounts[i].ReadOnly || readFile(t, web.Mounts[i].Source) != "nameserver "+addr("dp-dns", "dp_front")+"\n" {
+		t.Fatalf("web resolv mount %+v", web.Mounts)
+	}
+	// The hosts file of a service has no other services.
+	h := slices.IndexFunc(web.Mounts, func(m runtime.Mount) bool { return m.Target == "/etc/hosts" })
+	if strings.Contains(readFile(t, web.Mounts[h].Source), "db") {
+		t.Error("the hosts file of web has db")
+	}
+	// front: proxy and web (front addresses), then db from back, because web (first network front) is
+	// also on back.
+	front := readFile(t, filepath.Join(dir, "dns", "hosts-"+fileKey("dp_front")))
+	want := addr("dp-proxy-1", "dp_front") + "\tproxy dp-proxy-1\n" + addr("dp-web-1", "dp_front") + "\tweb dp-web-1\n" +
+		addr("dp-db-1", "dp_back") + "\tdb dp-db-1 database\n"
+	if front != want {
+		t.Errorf("front hosts:\n%s\nwant:\n%s", front, want)
+	}
+	back := readFile(t, filepath.Join(dir, "dns", "hosts-"+fileKey("dp_back")))
+	if strings.Contains(back, "proxy") || !strings.Contains(back, addr("dp-web-1", "dp_back")+"\tweb") {
+		t.Errorf("back hosts:\n%s", back)
+	}
+	core := readFile(t, filepath.Join(dir, "dns", dnsCorefile))
+	if !strings.Contains(core, "incidr(client_ip(), '192.168.") || !strings.Contains(core, "/etc/ccdns/hosts-"+fileKey("dp_back")) {
+		t.Errorf("corefile:\n%s", core)
+	}
+
+	// A second up changes nothing.
+	before := len(rt.Calls())
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
+		t.Errorf("second up: %q", got)
+	}
+
+	// The DNS container gets a new address. The services stay, and the resolv file follows.
+	resolv := web.Mounts[i].Source
+	old := readFile(t, resolv)
+	_ = rt.Stop(ctx, "dp-dns", 0)
+	before = len(rt.Calls())
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); !slices.Equal(got, []string{"start dp-dns"}) {
+		t.Errorf("up after a stop of the DNS container: %q", got)
+	}
+	if now := readFile(t, resolv); now == old || now != "nameserver "+addr("dp-dns", "dp_front")+"\n" {
+		t.Errorf("resolv: %q, before %q", now, old)
+	}
+
+	// A restarted service: the hosts file changes, its dependents stay.
+	_ = rt.Stop(ctx, "dp-db-1", 0)
+	before = len(rt.Calls())
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); !slices.Equal(got, []string{"start dp-db-1"}) {
+		t.Errorf("up after a stop of db: %q", got)
+	}
+	if back := readFile(t, filepath.Join(dir, "dns", "hosts-"+fileKey("dp_back"))); !strings.HasPrefix(back, addr("dp-db-1", "dp_back")+"\tdb") {
+		t.Errorf("back hosts after the restart of db:\n%s", back)
+	}
+
+	// Back to hosts mode: the services change, and the DNS container goes.
+	p.Discovery = project.DiscoveryHosts
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Inspect(ctx, "dp-dns"); err == nil {
+		t.Error("the DNS container stays in hosts mode")
+	}
+	if web := rt.Spec("dp-web-1"); slices.ContainsFunc(web.Mounts, func(m runtime.Mount) bool { return m.Target == "/etc/resolv.conf" }) {
+		t.Error("web still mounts a resolv file")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dns")); !os.IsNotExist(err) {
+		t.Error("the dns dir stays in hosts mode")
+	}
+}
+
+func TestDNSDown(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, dir := dnsOrch(t, rt)
+	if err := o.Up(ctx, dnsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Down(ctx, "dp", DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if cs, _ := rt.ListContainers(ctx, true); len(cs) != 0 {
+		t.Errorf("down left %v", cs)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "resolv-*")); len(m) != 0 {
+		t.Errorf("down left %v", m)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dns")); !os.IsNotExist(err) {
+		t.Error("down left the dns dir")
+	}
+}
+
+func TestDNSNameConflicts(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	p := dnsProject()
+	p.Services[0].ContainerName = "dp-dns"
+	if err := o.Up(ctx, p, UpOptions{}); err == nil || !strings.Contains(err.Error(), "DNS container") {
+		t.Errorf("container_name of the DNS container: %v", err)
+	}
+	// A container with the name, but not of this project.
+	rt2 := fake.New()
+	o2, _ := dnsOrch(t, rt2)
+	_, _ = rt2.Create(ctx, runtime.ContainerSpec{Name: "dp-dns", Image: "x", Labels: map[string]string{LabelProject: "other"}})
+	if err := o2.Up(ctx, dnsProject(), UpOptions{}); err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Errorf("a foreign dp-dns: %v", err)
+	}
+}
+
+func TestOwnsDNSContainer(t *testing.T) {
+	c := runtime.Container{ID: "dp-dns", Labels: map[string]string{LabelProject: "dp", LabelRole: roleDNS}}
+	if !ownsContainer(c, "dp", "") {
+		t.Error("the DNS container is not owned")
+	}
+	for _, bad := range []runtime.Container{
+		{ID: "dp-web-1", Labels: map[string]string{LabelProject: "dp", LabelRole: roleDNS}},
+		{ID: "dp-dns", Labels: map[string]string{LabelProject: "dp", LabelRole: "other"}},
+		{ID: "dp-dns", Labels: map[string]string{LabelProject: "dp", LabelRole: roleDNS, LabelService: "web"}},
+	} {
+		if ownsContainer(bad, "dp", "") {
+			t.Errorf("owns %+v", bad)
+		}
+	}
+}
+
+func TestRenderCorefile(t *testing.T) {
+	got := string(renderCorefile([]string{"p_a"}, map[string]netip.Prefix{"p_a": netip.MustParsePrefix("192.168.65.7/24")}))
+	want := ".:53 {\n\tview n0 {\n\t\texpr incidr(client_ip(), '192.168.65.0/24')\n\t}\n" +
+		"\thosts /etc/ccdns/hosts-" + fileKey("p_a") + " {\n\t\tttl 5\n\t\treload 500ms\n\t\tfallthrough\n\t}\n" +
+		"\tforward . /etc/resolv.conf\n\terrors\n}\n.:53 {\n\tforward . /etc/resolv.conf\n\terrors\n}\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The wait after a change must be longer than the reload interval of CoreDNS.
+func TestDNSSettle(t *testing.T) {
+	if dnsSettle < 2*dnsReload {
+		t.Errorf("settle %v, reload %v", dnsSettle, dnsReload)
+	}
+}
+
+// An attached up ends when all services stop. The DNS container still runs then.
+func TestDNSNotAService(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	if err := o.Up(ctx, dnsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"dp-db-1", "dp-web-1", "dp-proxy-1"} {
+		_ = rt.Stop(ctx, id, 0)
+	}
+	if run, err := o.anyRunning(ctx, "dp", nil); err != nil || run {
+		t.Errorf("anyRunning: %v %v", run, err)
+	}
+	rows, _ := o.PS(ctx, "dp", nil, false, nil)
+	if len(rows) != 1 || rows[0].Service != "(dns)" {
+		t.Errorf("ps rows %+v", rows)
+	}
+}

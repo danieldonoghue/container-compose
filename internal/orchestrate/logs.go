@@ -47,7 +47,7 @@ func (o *Orchestrator) Logs(ctx context.Context, proj string, opts LogsOptions, 
 	sort.Slice(owned, func(i, j int) bool { return owned[i].ID < owned[j].ID })
 	width := 0
 	for _, c := range owned {
-		width = max(width, len(c.Labels[LabelService]))
+		width = max(width, len(displayService(c)))
 	}
 
 	var mu sync.Mutex // one line at a time
@@ -62,7 +62,7 @@ func (o *Orchestrator) Logs(ctx context.Context, proj string, opts LogsOptions, 
 	if !opts.Follow {
 		var errs []error
 		for i, c := range owned {
-			w := writer(i, c.Labels[LabelService])
+			w := writer(i, displayService(c))
 			errs = append(errs, o.RT.Logs(ctx, c.ID, ro, w), w.Flush())
 		}
 		return errors.Join(errs...)
@@ -73,7 +73,7 @@ func (o *Orchestrator) Logs(ctx context.Context, proj string, opts LogsOptions, 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			w := writer(i, c.Labels[LabelService])
+			w := writer(i, displayService(c))
 			errs[i] = errors.Join(o.RT.Logs(ctx, c.ID, ro, w), w.Flush())
 		}()
 	}
@@ -292,7 +292,9 @@ func (o *Orchestrator) anyRunning(ctx context.Context, proj string, services []s
 		return false, err
 	}
 	for _, c := range cs {
-		if ownsContainer(c, proj, o.ProjectID) && c.State == runtime.StateRunning && (len(services) == 0 || contains(services, c.Labels[LabelService])) {
+		// The DNS container has no service: an attached up ends when all services stop.
+		svc := c.Labels[LabelService]
+		if ownsContainer(c, proj, o.ProjectID) && svc != "" && c.State == runtime.StateRunning && (len(services) == 0 || contains(services, svc)) {
 			return true, nil
 		}
 	}
