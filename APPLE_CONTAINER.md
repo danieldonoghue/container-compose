@@ -265,6 +265,10 @@ not contain `=`.
   two times with `down` and one time with `stop`. A sort cannot help: when all containers are on the
   same two networks, one of them always stops last. An earlier fix that only stopped the DNS container
   first was not sufficient for that case.
+- **Fix in macOS** [src]: on 2026-11-16 a maintainer wrote in apple/container#2051 that the macOS 27.3
+  beta fixes the shared-bridge failure. Not tested here (this Mac has 27.2.1). The open pull request
+  apple/container#2357 fixes it in the vmnet helper. On macOS 27.3, test the trigger above again with
+  one-after-the-other stops.
 
 ### IP addresses [run]
 
