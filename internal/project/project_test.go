@@ -1508,18 +1508,23 @@ func TestPortCountSharedAndMerged(t *testing.T) {
 		}
 	}
 
+	// The count only; the full load of compose-go would substitute the huge value at each port, and
+	// in the CLI the watchdog limits that.
 	var ports []string
-	for range 2000 {
-		ports = append(ports, "'${A}'")
+	for i := range 20000 {
+		ports = append(ports, fmt.Sprintf("'${A}%d'", i))
 	}
-	writeProject(t, "big", map[string]string{
-		"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: [" + strings.Join(ports, ", ") + "]\n",
-		".env":         "A=" + strings.Repeat("7", 4<<20-16) + "\n",
-	})
+	dir := writeProject(t, "big", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: [" + strings.Join(ports, ", ") + "]\n"})
+	raw, err := rawDocument(filepath.Join(dir, "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
-	load(t, Options{})
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("a huge .env value: the load took %v", d)
+	if n := portCount(raw, map[string]string{"A": strings.Repeat("7", 4<<20)}); n != 20000 {
+		t.Errorf("count %d", n)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("a huge environment value: the count took %v", d)
 	}
 
 	writeProject(t, "warn", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['${Q:-8080}:80']\n"})
