@@ -1431,3 +1431,24 @@ func TestWideRangeGivesOneWarning(t *testing.T) {
 		t.Errorf("%d warnings", n)
 	}
 }
+
+// 0.0.0.0 and :: bind each address, and an IPv4-mapped address is the IPv4 address (review of the port
+// ranges, F6).
+func TestPortConflictsWithWildcard(t *testing.T) {
+	for name, pair := range map[string][2]string{
+		"wildcard first": {"0.0.0.0:10000:80", "127.0.0.1:10000:80"},
+		"wildcard last":  {"127.0.0.1:10000:80", "0.0.0.0:10000:80"},
+		"ipv6 wildcard":  {"[::]:10000:80", "127.0.0.1:10000:80"},
+		"mapped":         {"[::ffff:127.0.0.1]:10000:80", "10000:80"},
+		"range":          {"0.0.0.0:9990-10010:9990-10010", "127.0.0.1:10000:80"},
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['" + pair[0] + "']\n  b:\n    image: alpine\n    ports: ['" + pair[1] + "']\n"})
+		if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "both publish") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	writeProject(t, "ok", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['127.0.0.1:10000:80']\n  b:\n    image: alpine\n    ports: ['127.0.0.2:10000:80', '127.0.0.1:10000:80/udp']\n"})
+	if _, err := load(t, Options{}); err != nil {
+		t.Errorf("other address or protocol: %v", err)
+	}
+}

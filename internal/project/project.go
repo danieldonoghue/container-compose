@@ -933,18 +933,26 @@ func extraHosts(h types.HostsList, find func(Severity, string, string)) ([]HostE
 }
 
 func checkPorts(services []Service) error {
-	seen := map[string]string{}
+	type use struct {
+		addr    netip.Addr
+		service string
+	}
+	// An unspecified address (0.0.0.0 or ::) binds each address, so it conflicts with each other use of
+	// the port. IPv4-mapped IPv6 addresses are compared as IPv4.
+	seen := map[string][]use{}
 	for _, s := range services {
 		for _, p := range s.Ports {
-			ip := "127.0.0.1"
+			addr := netip.AddrFrom4([4]byte{127, 0, 0, 1})
 			if p.HostIP.IsValid() {
-				ip = p.HostIP.String()
+				addr = p.HostIP.Unmap()
 			}
-			key := fmt.Sprintf("%s:%d/%s", ip, p.HostPort, p.Protocol)
-			if other, ok := seen[key]; ok {
-				return Errorf("services %s and %s both publish %s", strconv.Quote(other), strconv.Quote(s.Name), key)
+			key := fmt.Sprintf("%d/%s", p.HostPort, p.Protocol)
+			for _, u := range seen[key] {
+				if u.addr == addr || u.addr.IsUnspecified() || addr.IsUnspecified() {
+					return Errorf("services %s and %s both publish %s:%s", strconv.Quote(u.service), strconv.Quote(s.Name), addr, key)
+				}
 			}
-			seen[key] = s.Name
+			seen[key] = append(seen[key], use{addr, s.Name})
 		}
 	}
 	return nil
