@@ -937,8 +937,12 @@ func checkPorts(services []Service) error {
 		addr    netip.Addr
 		service string
 	}
-	// An unspecified address (0.0.0.0 or ::) binds each address, so it conflicts with each other use of
-	// the port. IPv4-mapped IPv6 addresses are compared as IPv4.
+	// 0.0.0.0 binds each IPv4 address, and :: binds each address (macOS listens on the two families).
+	// IPv4-mapped IPv6 addresses are compared as IPv4.
+	overlaps := func(a, b netip.Addr) bool {
+		wide := func(w, o netip.Addr) bool { return w.IsUnspecified() && (w.Is6() || o.Is4()) }
+		return a == b || wide(a, b) || wide(b, a)
+	}
 	seen := map[string][]use{}
 	for _, s := range services {
 		for _, p := range s.Ports {
@@ -948,8 +952,11 @@ func checkPorts(services []Service) error {
 			}
 			key := fmt.Sprintf("%d/%s", p.HostPort, p.Protocol)
 			for _, u := range seen[key] {
-				if u.addr == addr || u.addr.IsUnspecified() || addr.IsUnspecified() {
-					return Errorf("services %s and %s both publish %s:%s", strconv.Quote(u.service), strconv.Quote(s.Name), addr, key)
+				if overlaps(u.addr, addr) {
+					if u.service == s.Name {
+						return Errorf("service %s publishes port %s two times (on %s and %s)", strconv.Quote(s.Name), key, u.addr, addr)
+					}
+					return Errorf("services %s and %s both publish port %s (on %s and %s)", strconv.Quote(u.service), strconv.Quote(s.Name), key, u.addr, addr)
 				}
 			}
 			seen[key] = append(seen[key], use{addr, s.Name})

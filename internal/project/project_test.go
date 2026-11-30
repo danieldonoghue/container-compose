@@ -1447,7 +1447,8 @@ func TestPortConflictsWithWildcard(t *testing.T) {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
-	writeProject(t, "ok", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['127.0.0.1:10000:80']\n  b:\n    image: alpine\n    ports: ['127.0.0.2:10000:80', '127.0.0.1:10000:80/udp']\n"})
+	// 0.0.0.0 does not bind IPv6 addresses (third review of the port ranges, F5).
+	writeProject(t, "ok", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['127.0.0.1:10000:80', '0.0.0.0:10001:80']\n  b:\n    image: alpine\n    ports: ['127.0.0.2:10000:80', '127.0.0.1:10000:80/udp', '[::1]:10001:80']\n"})
 	if _, err := load(t, Options{}); err != nil {
 		t.Errorf("other address or protocol: %v", err)
 	}
@@ -1474,5 +1475,12 @@ func TestPortCountBeforeDecode(t *testing.T) {
 		if d := time.Since(start); d > time.Second {
 			t.Errorf("%s: the refusal took %v", name, d)
 		}
+	}
+}
+
+func TestPortConflictInOneService(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['0.0.0.0:80:80', '127.0.0.1:80:81']\n"})
+	if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "two times") {
+		t.Errorf("got %v", err)
 	}
 }
