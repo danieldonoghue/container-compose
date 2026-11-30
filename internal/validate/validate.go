@@ -5,6 +5,7 @@ package validate
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"path"
 	"regexp"
@@ -233,4 +234,19 @@ func printable(s string) bool {
 		}
 	}
 	return true
+}
+
+// MAC checks a MAC address for --network <name>,mac=. It must be a unicast address: the runtime takes a
+// multicast address, but the start fails (APPLE_CONTAINER.md §4). It gives the lowercase form.
+func MAC(s string) (string, error) {
+	hw, err := net.ParseMAC(s)
+	switch {
+	case err != nil || len(hw) != 6 || strings.Count(s, ":") != 5:
+		return "", fail("MAC address", s, "must be six hexadecimal pairs with ':', for example 02:42:ac:11:00:02")
+	case hw[0]&1 != 0:
+		return "", fail("MAC address", s, "must be a unicast address (the lowest bit of the first octet is 0)")
+	case hw.String() == "00:00:00:00:00:00":
+		return "", fail("MAC address", s, "must not be all zeros")
+	}
+	return hw.String(), nil
 }

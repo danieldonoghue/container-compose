@@ -289,3 +289,23 @@ func TestCreateArgsDNS(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateArgsMAC(t *testing.T) {
+	args, err := CreateArgs(ContainerSpec{Name: "p-a-1", Image: "alpine", Networks: []string{"p_a", "p_b"}, NetworkMACs: map[string]string{"p_b": "02:42:ac:11:00:03"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "p_a") || !slices.Contains(args, "p_b,mac=02:42:ac:11:00:03") {
+		t.Errorf("args %q", args)
+	}
+	for _, bad := range []ContainerSpec{
+		{Networks: []string{"p_a"}, NetworkMACs: map[string]string{"p_a": "01:00:5e:00:00:01"}},
+		{Networks: []string{"p_a"}, NetworkMACs: map[string]string{"p_a": "02:42:ac:11:00:03,alias=x.y"}},
+		{Networks: []string{"p_a"}, NetworkMACs: map[string]string{"p_other": "02:42:ac:11:00:03"}},
+	} {
+		bad.Name, bad.Image = "p-a-1", "alpine"
+		if _, err := CreateArgs(bad); err == nil {
+			t.Errorf("accepted %+v", bad.NetworkMACs)
+		}
+	}
+}

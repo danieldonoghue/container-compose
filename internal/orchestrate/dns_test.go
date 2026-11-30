@@ -597,3 +597,30 @@ func TestResolvUpdatedWhileMounted(t *testing.T) {
 		t.Errorf("resolv of back %q, want %q", got, want)
 	}
 }
+
+// The service-level mac_address goes to the first network; the same address twice on a network is
+// refused before any change.
+func TestMACInSpecAndDuplicates(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	p := &project.Project{Name: "mp", Services: []project.Service{
+		{Name: "a", Image: "alpine", MAC: "02:42:ac:11:00:02"},
+		{Name: "b", Image: "alpine"},
+	}}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.Spec("mp-a-1").NetworkMACs; got["mp_default"] != "02:42:ac:11:00:02" {
+		t.Errorf("MACs %v", got)
+	}
+	_ = o.Down(ctx, "mp", DownOptions{})
+	p.Services[1].MAC = "02:42:ac:11:00:02"
+	before := len(rt.Calls())
+	if err := o.Up(ctx, p, UpOptions{}); err == nil || !strings.Contains(err.Error(), "same MAC address") {
+		t.Errorf("duplicate MAC: %v", err)
+	}
+	if got := mutating(rt.Calls()[before:]); len(got) != 0 {
+		t.Errorf("changes before the error: %q", got)
+	}
+}

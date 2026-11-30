@@ -101,7 +101,7 @@ var serviceFields = map[string]rule{
 	"MemReservation":    warnNever(),
 	"MemSwapLimit":      warnNever(),
 	"MemSwappiness":     warnNever(),
-	"MacAddress":        warnNever(),
+	"MacAddress":        sup(),
 	"Models":            errorNever(),
 	"NetworkMode":       errorNever(),
 	"Networks":          orch(), // Milestone 3: only the default network

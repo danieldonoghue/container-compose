@@ -66,7 +66,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `log_driver` | Not supported: warning |
 | `log_opt` | Not supported: warning |
 | `logging` | Not supported: warning |
-| `mac_address` | Not supported: warning |
+| `mac_address` | Supported. For the first network. A unicast address, unique on each network |
 | `mem_limit` | Supported. Less than 200 MiB becomes 200 MiB, with a warning. Also `deploy.resources.limits.memory` |
 | `mem_reservation` | Not supported: warning |
 | `mem_swappiness` | Not supported: warning |
@@ -75,7 +75,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `name` | Supported. The key of the service in `services`. Letters, digits, `_` and `-` only (no `.`) |
 | `net` | Not supported: error, `up` stops |
 | `network_mode` | Not supported: error, `up` stops |
-| `networks` | Supported (the tool does it). Aliases go into the generated hosts files |
+| `networks` | Supported (the tool does it). Aliases go into the generated hosts files or the DNS answers. `mac_address` of a network is supported (unicast, unique); `interface_name`, `driver_opts` and fixed addresses are not |
 | `oom_kill_disable` | Not supported: warning |
 | `oom_score_adj` | Not supported: warning |
 | `pid` | Not supported: error, `up` stops |

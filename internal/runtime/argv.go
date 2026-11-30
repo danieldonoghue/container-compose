@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -151,11 +152,24 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 		}
 		args = append(args, a...)
 	}
+	for n := range s.NetworkMACs {
+		if !slices.Contains(s.Networks, n) {
+			return nil, fmt.Errorf("MAC address for network %s, which the container is not on", strconv.Quote(n))
+		}
+	}
 	for _, n := range s.Networks {
 		if err := validate.NetworkName(n); err != nil {
 			return nil, err
 		}
-		args = append(args, "--network", n)
+		arg := n
+		if m, ok := s.NetworkMACs[n]; ok {
+			mac, err := validate.MAC(m)
+			if err != nil {
+				return nil, err
+			}
+			arg += ",mac=" + mac
+		}
+		args = append(args, "--network", arg)
 	}
 	if len(s.Ports) > MaxPublish {
 		return nil, fmt.Errorf("%d port publications; the runtime permits %d", len(s.Ports), MaxPublish)

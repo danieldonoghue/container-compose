@@ -57,8 +57,9 @@ func projectNetworks(tp *types.Project) ([]Network, []Finding, error) {
 // serviceNetworks gives the network names in the sequence for the runtime: the highest priority
 // first, then by key. The runtime publishes ports only on the first network (APPLE_CONTAINER.md §4).
 // It also gives the aliases of the service on each network, by network name.
-func serviceNetworks(s types.ServiceConfig, nets map[string]Network, find func(Severity, string, string)) ([]string, map[string][]string, error) {
+func serviceNetworks(s types.ServiceConfig, nets map[string]Network, find func(Severity, string, string)) ([]string, map[string][]string, map[string]string, error) {
 	aliases := map[string][]string{}
+	macs := map[string]string{}
 	type entry struct {
 		key      string
 		priority int
@@ -66,7 +67,7 @@ func serviceNetworks(s types.ServiceConfig, nets map[string]Network, find func(S
 	var entries []entry
 	for key, cfg := range s.Networks {
 		if _, ok := nets[key]; !ok {
-			return nil, nil, Errorf("network %s is not in the top-level networks", strconv.Quote(key))
+			return nil, nil, nil, Errorf("network %s is not in the top-level networks", strconv.Quote(key))
 		}
 		e := entry{key: key}
 		if cfg != nil {
@@ -75,12 +76,19 @@ func serviceNetworks(s types.ServiceConfig, nets map[string]Network, find func(S
 			if cfg.Ipv4Address != "" || cfg.Ipv6Address != "" || len(cfg.LinkLocalIPs) > 0 {
 				find(Failure, "networks", fmt.Sprintf("network %s: a fixed address is not supported; the runtime gives a new address at each start", q))
 			}
-			if cfg.MacAddress != "" || cfg.InterfaceName != "" || len(cfg.DriverOpts) > 0 {
-				find(Failure, "networks", fmt.Sprintf("network %s: mac_address, interface_name and driver_opts are not supported", q))
+			if cfg.InterfaceName != "" || len(cfg.DriverOpts) > 0 {
+				find(Failure, "networks", fmt.Sprintf("network %s: interface_name and driver_opts are not supported", q))
+			}
+			if cfg.MacAddress != "" {
+				mac, err := validate.MAC(cfg.MacAddress)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				macs[nets[key].Name] = mac
 			}
 			for _, a := range cfg.Aliases {
 				if err := validate.Hostname(a); err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				aliases[nets[key].Name] = append(aliases[nets[key].Name], a)
 			}
@@ -100,5 +108,5 @@ func serviceNetworks(s types.ServiceConfig, nets map[string]Network, find func(S
 	for n := range aliases {
 		sort.Strings(aliases[n])
 	}
-	return out, aliases, nil
+	return out, aliases, macs, nil
 }

@@ -1579,3 +1579,35 @@ func TestDNSSettings(t *testing.T) {
 		t.Errorf("dns with discovery dns: %v %v", err, p.Err())
 	}
 }
+
+func TestMACAddresses(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `services:
+  a:
+    image: alpine
+    mac_address: 02:42:AC:11:00:02
+    networks:
+      back: {mac_address: "02:42:ac:11:00:03"}
+      front: {priority: 10}
+networks: {front: {}, back: {}}
+`})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatalf("%v %v", err, p.Err())
+	}
+	s := p.Services[0]
+	if s.MAC != "02:42:ac:11:00:02" || s.NetworkMACs["p_back"] != "02:42:ac:11:00:03" || s.Networks[0] != "p_front" {
+		t.Errorf("service %+v", s)
+	}
+	for _, bad := range []string{
+		"mac_address: 01:00:5e:00:00:01", // multicast
+		"mac_address: 00:00:00:00:00:00",
+		"mac_address: 02:42:ac:11:00",
+		"mac_address: 02-42-ac-11-00-02",
+		"mac_address: 02:42:ac:11:00:02\n    networks: {default: {mac_address: \"02:42:ac:11:00:09\"}}", // different on the first network
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    " + bad + "\n"})
+		if _, err := load(t, Options{}); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

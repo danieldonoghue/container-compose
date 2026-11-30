@@ -92,6 +92,15 @@ func (o *Orchestrator) containerSpec(ctx context.Context, p *project.Project, s 
 		}
 		spec.Networks = []string{name}
 	}
+	if len(s.NetworkMACs) > 0 || s.MAC != "" {
+		spec.NetworkMACs = maps.Clone(s.NetworkMACs)
+		if spec.NetworkMACs == nil {
+			spec.NetworkMACs = map[string]string{}
+		}
+		if s.MAC != "" {
+			spec.NetworkMACs[spec.Networks[0]] = s.MAC
+		}
+	}
 	for _, m := range s.Mounts {
 		spec.Mounts = append(spec.Mounts, runtime.Mount{Type: runtime.MountType(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 	}
@@ -226,6 +235,16 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		return err
 	}
 
+	// The same MAC address twice on one network does not operate (APPLE_CONTAINER.md §4).
+	macs := map[string]string{}
+	for _, svc := range slices.Sorted(maps.Keys(specs)) {
+		for n, m := range specs[svc].spec.NetworkMACs {
+			if other, ok := macs[n+" "+m]; ok {
+				return fmt.Errorf("services %s and %s have the same MAC address %s on network %s", strconv.Quote(other), strconv.Quote(svc), m, strconv.Quote(n))
+			}
+			macs[n+" "+m] = svc
+		}
+	}
 	var dns *dnsState
 	netSpecs := specs
 	if p.Discovery == project.DiscoveryDNS {

@@ -99,8 +99,11 @@ type Service struct {
 	CPUs          int               `json:"cpus,omitempty"`              // 0: the runtime default
 	MemoryMiB     int               `json:"memory_mib,omitempty"`        // 0: the runtime default
 	// Aliases by network name, and ExtraHosts, go into the generated hosts files (DESIGN.md §8).
-	Aliases    map[string][]string `json:"aliases,omitempty"`
-	ExtraHosts []HostEntry         `json:"extra_hosts,omitempty"`
+	Aliases map[string][]string `json:"aliases,omitempty"`
+	// MAC is the service-level mac_address (for the first network). NetworkMACs are by network name.
+	MAC         string            `json:"mac_address,omitempty"`
+	NetworkMACs map[string]string `json:"network_mac_addresses,omitempty"`
+	ExtraHosts  []HostEntry       `json:"extra_hosts,omitempty"`
 }
 
 // HostEntry is one validated line of a hosts file (SECURITY.md T3).
@@ -802,13 +805,26 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		return Service{}, nil, Errorf("%s: %v", where("healthcheck"), err)
 	}
 	out.Health = hc
-	nets, aliases, err := serviceNetworks(s, mc.networks, find)
+	nets, aliases, macs, err := serviceNetworks(s, mc.networks, find)
 	if err != nil {
 		return Service{}, nil, Errorf("%s: %v", where("networks"), err)
 	}
 	out.Networks = nets
 	if len(aliases) > 0 {
 		out.Aliases = aliases
+	}
+	if len(macs) > 0 {
+		out.NetworkMACs = macs
+	}
+	if s.MacAddress != "" {
+		mac, err := validate.MAC(s.MacAddress)
+		if err != nil {
+			return Service{}, nil, Errorf("%s: %v", where("mac_address"), err)
+		}
+		if len(nets) > 0 && macs[nets[0]] != "" && macs[nets[0]] != mac {
+			return Service{}, nil, Errorf("%s: it is different from mac_address of network %s", where("mac_address"), strconv.Quote(nets[0]))
+		}
+		out.MAC = mac
 	}
 	extra, err := extraHosts(s.ExtraHosts, find)
 	if err != nil {
