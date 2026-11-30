@@ -466,6 +466,26 @@ Test [run]: a small HTTP server on the Mac, bound to one address at a time, and 
 - The default registry domain is `docker.io` (`[registry] domain`). Thus short names such as
   `postgres:17` operate.
 
+### Platforms, labels, tags and SSH in a build [run, 2026-11-30]
+
+| Test | Result |
+|---|---|
+| `build --platform linux/amd64`, then `run --platform linux/amd64` | The build used Rosetta in the builder (7 s). `uname -m` gave `x86_64` |
+| `build -t a -t b` | Two tags on the same image |
+| `build -l key=value` | The label is in the image |
+| `build --ssh default`, `RUN --mount=type=ssh` | The agent socket is at `/run/buildkit/ssh_agent.0` |
+| `build --ssh <other value>` | Refused: `only --ssh default is currently supported` |
+| `image save --platform linux/arm64` of an image with only amd64 | Refused: `has no content for platform linux/arm64`. With `--platform linux/amd64` it operates |
+
+### DNS options and MAC addresses [run, 2026-11-30]
+
+| Test | Result |
+|---|---|
+| `--dns a --dns b --dns-search x --dns-search y --dns-option ndots:2 --dns-option timeout:3` | `/etc/resolv.conf` has the two `nameserver` lines, `search x y` and `options ndots:2 timeout:3` |
+| `--network default,mac=02:11:22:33:44:55` | The container has this address on `eth0` |
+| `mac=zz:11` | Refused: `invalid MAC address format` |
+| `mac=01:00:5e:00:00:01` (a multicast address) | Accepted by `create`, but the start fails (`ipLinkSet`). The tool must refuse it |
+
 ---
 
 ### Build: context, Dockerfile and arguments [run]
