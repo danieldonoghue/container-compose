@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +63,7 @@ type dnsState struct {
 	proj     string
 	inputs   map[string]container // service -> name and networks
 	networks []string             // sorted
+	loaded   time.Time            // CoreDNS has the last change of a hosts file at this time
 }
 
 // dnsNetworks gives each network of each service, sorted.
@@ -155,6 +157,9 @@ func (o *Orchestrator) syncDNS(ctx context.Context, st *dnsState) (bool, error) 
 		}
 		changed = changed || ch
 	}
+	if changed {
+		st.loaded = time.Now().Add(dnsSettle)
+	}
 	return changed, nil
 }
 
@@ -164,16 +169,22 @@ func (o *Orchestrator) afterStart(ctx context.Context, st *dnsState) error {
 	if st == nil {
 		return nil
 	}
-	changed, err := o.syncDNS(ctx, st)
-	if err != nil || !changed {
+	if _, err := o.syncDNS(ctx, st); err != nil {
 		return err
 	}
-	return settle(ctx)
+	return settle(ctx, st)
 }
 
-func settle(ctx context.Context) error {
+// settle waits until CoreDNS has the last change, also a change that a parallel step wrote.
+func settle(ctx context.Context, st *dnsState) error {
+	st.mu.Lock()
+	wait := time.Until(st.loaded)
+	st.mu.Unlock()
+	if wait <= 0 {
+		return nil
+	}
 	select {
-	case <-time.After(dnsSettle):
+	case <-time.After(wait):
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -208,8 +219,7 @@ func (o *Orchestrator) ensureDNS(ctx context.Context, p *project.Project, st *dn
 		return nil, err
 	}
 	// A service that started outside the tool can have a new address.
-	changedHosts, err := o.syncDNS(ctx, st)
-	if err != nil {
+	if _, err := o.syncDNS(ctx, st); err != nil {
 		return nil, err
 	}
 	keep := []string{dnsCorefile}
@@ -246,10 +256,8 @@ func (o *Orchestrator) ensureDNS(ctx context.Context, p *project.Project, st *dn
 	if err != nil {
 		return nil, err
 	}
-	if changedHosts {
-		if err := settle(ctx); err != nil {
-			return nil, err
-		}
+	if err := settle(ctx, st); err != nil {
+		return nil, err
 	}
 	paths := map[string]string{}
 	for _, n := range st.networks {
@@ -299,7 +307,12 @@ func (o *Orchestrator) bringUpDNS(ctx context.Context, spec runtime.ContainerSpe
 	if err := o.create(ctx, spec, nil); err != nil {
 		return err
 	}
-	j.add(&j.created, spec.Name)
+	// A new DNS container that replaced one stays after a rollback: running services can use its
+	// address already.
+	if i < 0 {
+		j.add(&j.created, spec.Name)
+		j.dns = spec.Name
+	}
 	o.say("Container", spec.Name, "Created")
 	if err := o.RT.Start(ctx, spec.Name); err != nil {
 		return err
@@ -308,16 +321,34 @@ func (o *Orchestrator) bringUpDNS(ctx context.Context, spec runtime.ContainerSpe
 	return nil
 }
 
-// removeDNS removes the DNS container of the project and its files, if they exist.
-func (o *Orchestrator) removeDNS(ctx context.Context, proj string, cs []runtime.Container) error {
+// removeDNS removes the DNS container of the project and its files, if no service uses them. A
+// service that this up did not make again (up <service>) can still mount a resolv file.
+func (o *Orchestrator) removeDNS(ctx context.Context, proj string) error {
 	name, err := DNSContainerName(proj)
 	if err != nil {
 		return err
 	}
+	cs, err := o.RT.ListContainers(ctx, true)
+	if err != nil {
+		return err
+	}
+	exists, inUse := false, false
 	for _, c := range cs {
-		if c.ID != name || !ownsContainer(c, proj, o.ProjectID) {
-			continue
+		switch {
+		case !ownsContainer(c, proj, o.ProjectID):
+		case c.Labels[LabelRole] == roleDNS:
+			exists = c.ID == name
+		case c.Mounts == nil || slices.ContainsFunc(c.Mounts, func(m string) bool { return strings.HasPrefix(filepath.Base(m), "resolv-") }):
+			inUse = true
 		}
+	}
+	if inUse {
+		if exists {
+			o.say("Container", name, "Kept (a service still uses it; run up for all services)")
+		}
+		return nil
+	}
+	if exists {
 		if err := o.RT.Delete(ctx, name, true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}

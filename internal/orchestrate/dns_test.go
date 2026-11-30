@@ -2,12 +2,14 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
@@ -265,5 +267,76 @@ func TestDNSStopsFirst(t *testing.T) {
 	sortForStop(cs, []string{"web", "db"})
 	if cs[0].ID != "dp-dns" {
 		t.Errorf("order %v", cs)
+	}
+}
+
+// Review finding: in hosts mode, a service with container_name <project>-dns is not the DNS container.
+func TestHostsModeKeepsServiceNamedDNS(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	p := &project.Project{Name: "dp", Discovery: project.DiscoveryHosts,
+		Services: []project.Service{{Name: "a", Image: "alpine", ContainerName: "dp-dns"}}}
+	for range 2 {
+		if err := o.Up(ctx, p, UpOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c, err := rt.Inspect(ctx, "dp-dns"); err != nil || c.State != runtime.StateRunning {
+		t.Errorf("the service container is gone: %v %v", c, err)
+	}
+}
+
+// Review finding: a change to hosts mode with up <service> keeps the DNS container while another
+// service still mounts a resolv file.
+func TestHostsModeKeepsDNSInUse(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	p := dnsProject()
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p.Discovery = project.DiscoveryHosts
+	if err := o.Up(ctx, p, UpOptions{Services: []string{"db"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Inspect(ctx, "dp-dns"); err != nil {
+		t.Error("the DNS container was removed while web and proxy use it")
+	}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Inspect(ctx, "dp-dns"); err == nil {
+		t.Error("the DNS container stays after up for all services")
+	}
+}
+
+// Review finding: the rollback removes a new DNS container first.
+func TestDNSRollbackOrder(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	rt.FailOn("start", "dp-proxy-1", errors.New("boom"))
+	if err := o.Up(ctx, dnsProject(), UpOptions{}); err == nil {
+		t.Fatal("up did not fail")
+	}
+	var deletes []string
+	for _, c := range mutating(rt.Calls()) {
+		if strings.HasPrefix(c, "delete") {
+			deletes = append(deletes, c)
+		}
+	}
+	if len(deletes) == 0 || !strings.Contains(deletes[0], "dp-dns") {
+		t.Errorf("deletes %q", deletes)
+	}
+}
+
+// Review finding: a step waits also for a change that a parallel step wrote.
+func TestSettleSharedChange(t *testing.T) {
+	st := &dnsState{loaded: time.Now().Add(200 * time.Millisecond)}
+	start := time.Now()
+	if err := settle(context.Background(), st); err != nil || time.Since(start) < 150*time.Millisecond {
+		t.Errorf("settle returned after %v: %v", time.Since(start), err)
 	}
 }

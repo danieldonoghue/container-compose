@@ -169,6 +169,7 @@ type journal struct {
 	created  []string // containers made by this up
 	started  []string // existing containers that this up only started
 	replaced []string // containers that this up deleted to make again; they cannot come back
+	dns      string   // a new DNS container that the rollback removes first (APPLE_CONTAINER.md §4)
 }
 
 func (j *journal) add(list *[]string, id string) {
@@ -281,8 +282,10 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	}
 
 	j := &journal{}
+	// After execute, the services run. A later error (cleanup) must not remove them.
+	committed := false
 	defer func() {
-		if err != nil {
+		if err != nil && !committed {
 			if rbErr := o.rollback(ctx, j); rbErr != nil {
 				err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
 			}
@@ -329,9 +332,10 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 	if err := o.execute(ctx, pl, specs, existing, j, opts); err != nil {
 		return err
 	}
+	committed = true
 	if dns == nil {
 		// After a change to hosts mode, the services do not use the DNS container any more.
-		if err := o.removeDNS(ctx, p.Name, containers); err != nil {
+		if err := o.removeDNS(ctx, p.Name); err != nil {
 			return err
 		}
 	}
@@ -854,12 +858,16 @@ func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 	defer cancel()
 	var errs []error
-	for i := len(j.created) - 1; i >= 0; i-- {
-		if err := o.RT.Delete(ctx, j.created[i], true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+	created := j.created
+	if j.dns != "" {
+		created = append(slices.DeleteFunc(slices.Clone(created), func(id string) bool { return id == j.dns }), j.dns)
+	}
+	for i := len(created) - 1; i >= 0; i-- {
+		if err := o.RT.Delete(ctx, created[i], true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			errs = append(errs, err)
 			continue
 		}
-		o.say("Container", j.created[i], "Removed (rollback)")
+		o.say("Container", created[i], "Removed (rollback)")
 	}
 	for i := len(j.started) - 1; i >= 0; i-- {
 		if err := o.RT.Stop(ctx, j.started[i], o.stopTimeout()); err != nil {
