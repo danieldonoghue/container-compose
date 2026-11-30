@@ -273,7 +273,9 @@ The design uses these two facts.
 3. **The hosts file of a network N** has a line `<ip> <service> <container> <aliases on that network>`
    for each running container of the project on N. Then it has the containers on the other networks of
    the services whose first network is N, with the address on that network. The first network of a
-   client chooses its DNS address (item 4), so this gives a client the names on all its networks. A name
+   client chooses its DNS address (item 4), so this gives a client the names on all its networks. The
+   first network is the one with the highest `priority`, then the first key in alphabetical sequence
+   (the loader sorts them so). A name
    that is already in the file is not added again. Thus a client on N can also resolve a service that
    is only on another network M, if another client with first network N is on M. The address is then
    not reachable. Docker Compose gives no address in that case.

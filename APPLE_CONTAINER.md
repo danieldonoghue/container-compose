@@ -120,7 +120,7 @@ must know how the user started it only to show the correct name in the help text
 | `kill` | `-s` (default KILL) |
 | `delete` / `rm` | `-f/--force`, `--all` |
 | `exec` | `-i -t -d -e -u -w`. **It gives the exit code of the process** [run]. If the executable does not exist, it gives exit code **1** and `failed to find target executable` [run; an earlier note said 127, which is not correct] |
-| `logs` | `-f`, `-n N`, `--boot` (boot log of the VM). [run] stdout and stderr both come on stdout, but not in time sequence: the stdout lines first, then the stderr lines. No timestamps. [run] `logs -f` does **not** end when the container exits: it still waited 20 s after the exit |
+| `logs` | `-f`, `-n N`, `--boot` (boot log of the VM). [run, 2026-11-30] No timestamps. The runtime reads stdout and stderr separately, so the sequence of fast output is lost: lines written at the same time came as all stdout lines, then all stderr lines. With 10 ms between lines the sequence was almost correct, and with 1 s it was correct, also with `-f`. The tool cannot correct it later (apple/container#1592 and #1752 ask for timestamps). [run] `logs -f` does **not** end when the container exits: it still waited 20 s after the exit |
 | `list` / `ls` | `-a`, `-q`, `--format json\|yaml\|toml\|table`. **No filters** |
 | `inspect` | A JSON array. Each object is the same as in `list --format json` |
 | `stats`, `export`, `commit`, `cp`, `prune` | This project does not use them now |
@@ -260,8 +260,9 @@ not contain `=`.
   (12 variants). A probable cause is apple/container#2051: the NAT bridge of a network goes away with
   its last attachment, and two networks can share one bridge.
 - **What the tool does:** `down`, `stop`, Ctrl-C after an attached `up`, and the rollback start all
-  stops at the same time, so each stop begins while the other containers still run. `down` deletes
-  only after all stops. With this, the failing scenario (four containers, all on two networks) passed
+  stops at the same time, so each stop begins while the other containers still run. `down` and the
+  rollback delete only after all stops. The rollback stops each running container that it started or
+  made. With this, the failing scenario (four containers, all on two networks) passed
   two times with `down` and one time with `stop`. A sort cannot help: when all containers are on the
   same two networks, one of them always stops last. An earlier fix that only stopped the DNS container
   first was not sufficient for that case.

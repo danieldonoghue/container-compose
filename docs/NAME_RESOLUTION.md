@@ -14,7 +14,7 @@ DESIGN.md §8 tells how the two modes operate inside.
 |---|---|---|
 | Names that a service can resolve | Only the services in its `depends_on` (also their dependencies) | Each running service on its networks |
 | A service gets a new address (restart) | `up` makes its dependents again | The names change in about 1 s. No container is made again |
-| Extra cost | None | One more VM: about 200 MB of memory and 1 s at each start |
+| Extra cost | None | One more VM: about 200 MB of memory. `up` waits about 1 s after each service start that changes the names |
 | Image | None | `docker.io/coredns/coredns:1.15.0`, pinned by its digest. `up` pulls it one time |
 | Names of external hosts (for example `github.com`) | The DNS of the runtime | Forwarded to the DNS of the runtime |
 
@@ -87,10 +87,23 @@ x-container-compose:
 ```
 
 - `web` resolves `db` and `proxy`.
-- `db` resolves `web`. It does not resolve `proxy`, because they share no network.
-- `proxy` resolves `web`. Limit: `proxy` can also resolve `db` here, because `web`, which has the
-  same first network as `proxy`, is also on `back`. The address of `db` is not reachable from `proxy`.
-  Docker Compose gives no address in this case.
+- `proxy` resolves `web`. It does not resolve `db`, because they share no network.
+- `db` resolves `web`. Limit: `db` can also resolve `proxy` here. The address of `proxy` is not
+  reachable from `db`. Docker Compose gives no address in this case.
+
+The reason for the limit: each service asks the DNS server through its **first network**. The first
+network is the network with the highest `priority`, then the first network name in alphabetical
+sequence (not the sequence in the file). Thus the first network of `web` is `back`, the same as for
+`db`. The answers on `back` include the other networks of the services whose first network is `back`,
+so that `web` can resolve `proxy` on `front`. `db` gets the same answers. To prevent this, give `web`
+`front` as its first network:
+
+```yaml
+  web:
+    networks:
+      front: {priority: 10}
+      back: {}
+```
 
 ## When the names change
 

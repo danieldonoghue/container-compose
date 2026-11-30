@@ -160,9 +160,10 @@ At the end of this milestone, the supported service settings were: `image`, `com
   those). When a dependency gets a new address, `up` makes the dependent containers again. Between two
   `up` runs, a dependent of a restarted service has a stale hosts file. `ps` shows it as
   `running (stale hosts)`. The `dns` mode does not have this limit.
-- vmnet: the parallel stops avoid the failure in APPLE_CONTAINER.md §4 in the tested cases. A
-  container that ignores SIGTERM stops only after the time limit, at about the same time as the others,
-  and this case is not tested. On an external network, a `down` of another project can stop the last
+- vmnet: the parallel stops avoid the failure in APPLE_CONTAINER.md §4 in the tested cases (three runs).
+  The fix relies on the time when each stop begins. A container that stops much later than the others
+  (a longer `stop_grace_period`, or a process that ignores SIGTERM while the others stop at once) can
+  still be the last one, and this case is not tested. On an external network, a `down` of another project can stop the last
   other container on it. Manual `container stop` and `container delete` commands can also cause the
   failure. The repair is in docs/TROUBLESHOOTING.md.
 - `dns` mode: names change only at `up`, `start` or `restart`, not after a `container start` outside the
@@ -186,8 +187,8 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - `down` with only `-p` (no Compose file) removes the containers in reverse name sequence.
 - Build secrets (`build.secrets`), `ssh`, `additional_contexts` and cache settings are not supported.
   Build argument values are visible in the process list during a build.
-- `logs` shows the stderr lines of a container after its stdout lines, without timestamps (a limit of
-  the runtime).
+- `logs` has no timestamps, and lines that a program writes to stdout and stderr at the same time can
+  come in the wrong sequence (a limit of the runtime, APPLE_CONTAINER.md §2).
 - The global options (`-f`, `-p`, `--profile` and others) go before the command, as in Docker Compose.
 - `include` and `extends` cannot use interpolation in their paths, and their files must be in the
   project directory (SECURITY.md §4a).
