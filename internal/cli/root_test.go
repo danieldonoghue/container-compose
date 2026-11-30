@@ -416,7 +416,7 @@ func TestLoadWatchdog(t *testing.T) {
 		got := make(chan string, 1)
 		deps.OnLoadLimit = func(msg string) { got <- msg }
 		e := &env{deps: deps}
-		stop := e.guardLoad()
+		stop := e.guardLoad(context.Background())
 		select {
 		case msg := <-got:
 			if !strings.Contains(msg, "the tool stops") {
@@ -429,12 +429,31 @@ func TestLoadWatchdog(t *testing.T) {
 	}
 	got := make(chan string, 1)
 	e := &env{deps: Deps{OnLoadLimit: func(msg string) { got <- msg }}}
-	stop := e.guardLoad()
+	stop := e.guardLoad(context.Background())
 	time.Sleep(200 * time.Millisecond)
 	stop()
 	select {
 	case msg := <-got:
 		t.Errorf("the default limits stopped a normal load: %q", msg)
 	default:
+	}
+}
+
+// compose-go does not look at the context, so the watchdog stops a load at Ctrl-C (third review of
+// the port ranges, F1).
+func TestLoadWatchdogCtrlC(t *testing.T) {
+	got := make(chan string, 1)
+	e := &env{deps: Deps{OnLoadLimit: func(msg string) { got <- msg }}}
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := e.guardLoad(ctx)
+	defer stop()
+	cancel()
+	select {
+	case msg := <-got:
+		if !strings.Contains(msg, "stopped") {
+			t.Errorf("message %q", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("Ctrl-C did not stop the load")
 	}
 }

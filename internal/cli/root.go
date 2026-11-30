@@ -76,12 +76,12 @@ const (
 // loadProject loads the Compose files under a watchdog. compose-go makes an entry for each port of a
 // range, and extends can repeat a range, so a count before the load cannot see each case.
 func (e *env) loadProject(ctx context.Context) (*project.Project, error) {
-	stop := e.guardLoad()
+	stop := e.guardLoad(ctx)
 	defer stop()
 	return project.Load(ctx, e.projectOptions())
 }
 
-func (e *env) guardLoad() (stop func()) {
+func (e *env) guardLoad(ctx context.Context) (stop func()) {
 	mem, limit, onLimit := e.deps.LoadMemory, e.deps.LoadTime, e.deps.OnLoadLimit
 	if mem == 0 {
 		mem = DefaultLoadMemory
@@ -104,6 +104,10 @@ func (e *env) guardLoad() (stop func()) {
 		for {
 			select {
 			case <-done:
+				return
+			case <-ctx.Done():
+				// compose-go does not look at the context, so Ctrl-C must stop the load here.
+				onLimit("the load of the Compose files was stopped")
 				return
 			case <-tick.C:
 			}
