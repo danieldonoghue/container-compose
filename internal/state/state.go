@@ -401,14 +401,22 @@ func (d *Dir) openDNS(create bool) (*os.Root, error) {
 			return nil, err
 		}
 	}
-	fi, err := d.root.Lstat(dnsDir)
+	before, err := d.root.Lstat(dnsDir)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkDir(filepath.Join(d.path, dnsDir), fi); err != nil {
+	if err := checkDir(filepath.Join(d.path, dnsDir), before); err != nil {
 		return nil, err
 	}
-	return d.root.OpenRoot(dnsDir)
+	r, err := d.root.OpenRoot(dnsDir)
+	if err != nil {
+		return nil, err
+	}
+	if after, err := r.Stat("."); err != nil || !os.SameFile(before, after) {
+		r.Close()
+		return nil, fmt.Errorf("state directory %s changed while it was opened", strconv.Quote(dnsDir))
+	}
+	return r, nil
 }
 
 // WriteDNSFile writes a file in the DNS directory with an atomic rename, which the directory mount
@@ -443,6 +451,18 @@ func (d *Dir) PruneDNSFiles(keep []string) error {
 	k := map[string]bool{}
 	for _, n := range keep {
 		k[n] = true
+	}
+	// A temporary file of a write that did not complete would keep the directory from removal.
+	f, err := r.Open(".")
+	if err != nil {
+		return err
+	}
+	names, _ := f.Readdirnames(-1)
+	f.Close()
+	for _, n := range names {
+		if strings.HasPrefix(n, ".tmp-") {
+			r.Remove(n)
+		}
 	}
 	return removeUnused(r, "", k)
 }

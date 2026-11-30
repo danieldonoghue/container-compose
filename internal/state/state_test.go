@@ -392,6 +392,7 @@ func TestDNSFiles(t *testing.T) {
 		t.Error("WriteResolvFile followed a symlink")
 	}
 
+	os.WriteFile(filepath.Join(dir, ".tmp-0123"), nil, 0o600) // a write that did not complete
 	if err := d.RemoveDNSFiles(); err != nil {
 		t.Fatal(err)
 	}
