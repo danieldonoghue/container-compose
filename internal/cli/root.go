@@ -440,7 +440,11 @@ func (e *env) downCmd() *cobra.Command {
 			defer sr.Close()
 			// With a Compose file, down knows the state directory. With only -p, the project-id labels
 			// of the resources give the directories, so down removes the hosts and secret files too.
-			p, err := e.loadProject(cmd.Context())
+			// projectName already loaded the file if the name came from it. A second load costs time.
+			p, err := e.loaded, error(nil)
+			if p == nil {
+				p, err = e.loadProject(cmd.Context())
+			}
 			if err != nil || p.Name != name {
 				ids, err := o.ProjectIDs(cmd.Context(), name)
 				if err != nil {

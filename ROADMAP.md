@@ -182,6 +182,9 @@ At the end of this milestone, the supported service settings were: `image`, `com
   profiles, ranges that a later file removes, and a file that occurs in more than one context. Thus a
   project with many large port ranges can be refused by mistake. The watchdog of the load stops it at
   1 GiB of heap or 60 s.
+- With `-p NAME`, `down` and other commands still load a Compose file in the current directory. If that
+  file is hostile, the watchdog stops the tool, also for `down -p`. Do the command from another
+  directory.
 - If the home directory is a symlink to another volume, the directories above its target are not
   sensitive. `--allow-outside-mounts` is necessary to mount them.
 - The release binary has no Developer ID signature. Build from source.
