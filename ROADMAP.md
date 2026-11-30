@@ -141,15 +141,14 @@ At the end of this milestone, the supported service settings were: `image`, `com
 
 - [x] After each `up`, the tool removes each secret file that no container mounts, so an old value does
   not stay until `down`
+- [x] `discovery: dns`: a CoreDNS container for each project (pinned by digest), one view and one
+  hosts file for each network, and a `resolv.conf` that changes in place. A new address of a service or
+  of the DNS container makes no container again (DESIGN.md §8)
 
 ## ⬜ Later
 
 - When the repository is public: Developer ID signature and notarization, provenance attestations, a
   Homebrew tap.
-- A DNS container for each project (CoreDNS with the `hosts` plugin and `reload`, or similar). The tool
-  updates its hosts file through a mounted directory, so a restarted service does not make its
-  dependents again, and each service can resolve each other service. The runtime tests are complete
-  (APPLE_CONTAINER.md §4, "A DNS server in a container"). The design needs a decision.
 
 ## Known limits (now)
 
@@ -157,7 +156,10 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - Name resolution: a container resolves only the services in its `depends_on` (also the dependencies of
   those). When a dependency gets a new address, `up` makes the dependent containers again. Between two
   `up` runs, a dependent of a restarted service has a stale hosts file. `ps` shows it as
-  `running (stale hosts)`.
+  `running (stale hosts)`. The `dns` mode does not have this limit.
+- `dns` mode: names change only at `up`, `start` or `restart`, not after a `container start` outside the
+  tool. The DNS container uses about 200 MB. A client on network N can resolve a service that is only
+  on another network, if another service with first network N is on that network (DESIGN.md §8).
 - The root of a runtime volume has `lost+found`. Programs that need an empty directory fail, for
   example PostgreSQL at its default data path. Use a subdirectory, for example
   `PGDATA=/var/lib/postgresql/data/pgdata` (APPLE_CONTAINER.md §5).

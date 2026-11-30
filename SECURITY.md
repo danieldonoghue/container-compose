@@ -42,6 +42,7 @@ rule in this document weaker, write the reason here.
 | T12 | **Denial of service** from a dangerous file (very large files, deep YAML, millions of services, cycles) | Size limit of 4 MiB for each Compose file and `.env` file. Limit of 256 services, networks and volumes, and of 256 files from `include` and `extends`. compose-go makes an entry for each port of a range, and `extends` can repeat a range. Thus the tool counts the ports on the raw YAML of each file before compose-go reads it (a maximum of 131,072), and a watchdog stops each load that uses more than 1 GiB of heap, takes more than 60 s, or gets Ctrl-C. The count adds a shared YAML node at each use. The heap measure includes objects that the garbage collector did not free yet, so the peak memory of the process is about 1.1 to 1.4 GiB, and a stop can occur from about 500 MiB of live data. A normal project uses less than 100 MiB, also with 256 services. Cycle detection. Each short runtime call has a deadline of 5 minutes. Calls that stream (`logs -f`, attached `up`, `exec`, `build`) and the keychain prompt have no deadline: they run until they end or until the user stops them with Ctrl-C |
 | T13 | **Terminal escape injection** (names or log lines with ANSI sequences) | We validate names. Our messages escape characters that cannot be printed in values from the file or the runtime. We do not change the log output of containers (Docker does the same), because it is the output of the user's own program |
 | T14 | **Supply chain** | Few dependencies, pinned in `go.sum`. `govulncheck` in CI. Reproducible builds (`-trimpath`, fixed `-ldflags`, `CGO_ENABLED=0`). `SHA256SUMS` for each release. Build provenance (attestations) comes when the repository is public. No self-update. No download and execution of scripts |
+| T15 | **The DNS container** (`discovery: dns`, DESIGN.md §8) runs an image from a third party, and a dangerous value could change its configuration | The tool runs it only with `discovery: dns`. The image is CoreDNS 1.15.0, pinned by its digest (D8), so a changed tag cannot give another image. It publishes no port, gets no environment and no secret, and mounts only the `dns/` directory of the project read-only. That directory holds only generated files: the Corefile (subnets are parsed prefixes from the runtime, file names are hashes of network names) and hosts files (validated names and addresses, the same rules as T3). A Compose file cannot set the image, the command or the mounts of the DNS container. Limit: on an external network, a container of another project can ask the DNS container for the names and addresses of this project |
 
 ## 3. Rules for files
 
@@ -62,6 +63,11 @@ rule in this document weaker, write the reason here.
    2. Write the content.
    3. Do `fsync`.
    4. Do `Rename` in the root.
+
+   Exception: the `resolv-<hash>` files of the `dns` mode change **in place**, because a rename breaks
+   the one-file mount of a running container (APPLE_CONTAINER.md §4). The tool opens them through
+   `os.Root` with `O_NOFOLLOW`, accepts only a regular file, writes the new content, then truncates.
+   They hold only a `nameserver` line.
 5. **Cleanup** deletes only files with our own name pattern. It also uses `os.Root`.
 6. **Defence in depth:** names never get into paths. But `validate` also rejects `/`, `\`, `..`, NUL and
    control characters in all identifiers. A test makes sure that each path that we make is in the state

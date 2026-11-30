@@ -17,7 +17,8 @@ container-compose up -d      # standalone
 >   volumes, bind mounts, networks, health checks (also from the image) and `depends_on`.
 > - Services can also use secrets and configs (external secrets come from the macOS keychain),
 >   resource limits, `hostname`, `user` and more.
-> - Services find each other through generated hosts files, with `host.docker.internal`.
+> - Services find each other through generated hosts files, with `host.docker.internal`. Optional: a
+>   DNS container for each project (`x-container-compose: {discovery: dns}`).
 > - Each other Compose setting gives a finding ([docs/SETTINGS.md](docs/SETTINGS.md)).
 >
 > See [ROADMAP.md](ROADMAP.md).

@@ -94,6 +94,14 @@ aliases.
 **Repair:** add the service to `depends_on`. If `ps` shows `running (stale hosts)`, a dependency got a
 new address. Do `up` again, or restart the service.
 
+In the `dns` mode (`x-container-compose: {discovery: dns}`), each service resolves each running service
+on its networks. If a name does not resolve:
+
+1. Make sure that `ps` shows the container `<project>-dns` with the service `(dns)` as `running`.
+2. Make sure that the two services have a network in common.
+3. If you started a container with `container start`, do `up` again. Only `up`, `start` and `restart`
+   update the names.
+
 ## `bind source ... is outside the project directory`
 
 The tool refuses host paths outside the project directory, because a cloned Compose file must not read
