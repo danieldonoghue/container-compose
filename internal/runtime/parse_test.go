@@ -162,4 +162,8 @@ func TestParsePortRange(t *testing.T) {
 	if _, err := ParseContainers([]byte(bad)); err == nil {
 		t.Error("accepted a range past port 65535")
 	}
+	bad = strings.Replace(one, `"proto":"udp"`, `"proto":"udp\u001b[2J"`, 1)
+	if _, err := ParseContainers([]byte(bad)); err == nil {
+		t.Error("accepted a protocol with an escape")
+	}
 }

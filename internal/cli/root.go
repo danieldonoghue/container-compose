@@ -824,12 +824,16 @@ func writeTable(w io.Writer, rows []orchestrate.Row) error {
 	for _, r := range rows {
 		var ports []string
 		for _, p := range r.Ports {
+			host := "0.0.0.0" // the default of the runtime when no host address is set
+			if p.HostIP.IsValid() {
+				host = p.HostIP.String()
+			}
 			if p.Count > 1 {
-				ports = append(ports, fmt.Sprintf("%s:%d-%d->%d-%d/%s", p.HostIP, p.HostPort, p.HostPort+p.Count-1,
+				ports = append(ports, fmt.Sprintf("%s:%d-%d->%d-%d/%s", host, p.HostPort, p.HostPort+p.Count-1,
 					p.ContainerPort, p.ContainerPort+p.Count-1, p.Protocol))
 				continue
 			}
-			ports = append(ports, fmt.Sprintf("%s:%d->%d/%s", p.HostIP, p.HostPort, p.ContainerPort, p.Protocol))
+			ports = append(ports, fmt.Sprintf("%s:%d->%d/%s", host, p.HostPort, p.ContainerPort, p.Protocol))
 		}
 		state := safe(string(r.State))
 		if r.HostsStale {

@@ -507,6 +507,9 @@ func portArg(p Port) (string, error) {
 	if ip.Is6() {
 		host = "[" + host + "]"
 	}
+	if p.Count < 0 {
+		return "", fmt.Errorf("invalid port count %d", p.Count)
+	}
 	if p.Count <= 1 {
 		return fmt.Sprintf("%s:%d:%d/%s", host, p.HostPort, p.ContainerPort, proto), nil
 	}

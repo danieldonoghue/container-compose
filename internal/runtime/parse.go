@@ -84,6 +84,12 @@ func (r jsonContainer) convert() (Container, error) {
 		if p.Count < 0 || validate.Port(p.HostPort+max(p.Count, 1)-1) != nil || validate.Port(p.ContainerPort+max(p.Count, 1)-1) != nil {
 			return Container{}, fmt.Errorf("invalid published port range %d:%d, count %d", p.HostPort, p.ContainerPort, p.Count)
 		}
+		if p.Proto == "" {
+			p.Proto = "tcp"
+		}
+		if err := validate.Protocol(p.Proto); err != nil {
+			return Container{}, err
+		}
 		port := Port{HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Proto}
 		if p.Count > 1 {
 			port.Count = p.Count
