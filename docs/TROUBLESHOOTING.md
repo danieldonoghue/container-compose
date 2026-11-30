@@ -9,6 +9,10 @@ Find your problem below. For the facts about the runtime, refer to
 **Cause:** the macOS daemon `InternetSharing` does not answer. The vmnet helper of the runtime needs it
 to make a network. Your Wi-Fi and internet can still operate.
 
+A known trigger: a container on two networks was restarted, got traffic, and then stopped after the
+other containers on its networks were deleted (APPLE_CONTAINER.md §4). `down` and `stop` of this tool
+avoid this sequence. Manual `container stop` and `container delete` commands can still cause it.
+
 **Repair:**
 
 1. Stop the daemon. launchd starts it again when it is necessary:

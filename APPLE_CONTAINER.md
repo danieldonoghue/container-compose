@@ -250,16 +250,17 @@ not contain `=`.
   does not show and `network delete` cannot delete. To remove it, create the network again with the
   same name, then delete it. Every runtime call of the tool has a time limit for this reason
   (SECURITY.md T12).
-- **A trigger of this failure** [run, 2026-11-30, three times]: a running container on two networks
-  (the DNS container) is stopped after all other containers on those networks were deleted. Its
-  `stop` fails after about 8 s with `VZErrorDomain Code=1 "The virtual machine stopped unexpectedly"`,
-  and the next `network create` does not complete. When the same container is stopped first, while the
-  other containers still exist, nothing fails (two runs). Six smaller tests did not show the failure: a
-  container on one or two networks, stopped and started again, with clients that only stopped, and
-  `delete --force` at once. A probable cause is apple/container#2051: the NAT bridge of a network goes
-  away with its last attachment, and two networks can share one bridge. The tool stops the DNS
-  container first. A service on two networks that is the last container on them can probably cause
-  the same failure in hosts mode.
+- **The trigger of this failure** [run, 2026-11-30, reproduced five times]: a running container on two
+  networks is restarted (`stop`, then `start`), then other containers send traffic to it (in the
+  tests, DNS queries to CoreDNS), and at last it is stopped after all other containers on its networks
+  were deleted. Its `stop` fails after about 8 s with `VZErrorDomain Code=1 "The virtual machine
+  stopped unexpectedly"`, and the next `network create` does not complete. It occurred in the dns mode
+  and in hosts mode (a CoreDNS service with clients). Each step is necessary: without the restart, or
+  without the traffic after it, or when the container is stopped while the other containers still
+  exist, nothing fails (12 variants). A probable cause is apple/container#2051: the NAT bridge of a
+  network goes away with its last attachment, and two networks can share one bridge. Thus `down` and
+  `stop` stop each running container on two or more networks first (two runs of the failing scenario
+  then passed).
 
 ### IP addresses [run]
 

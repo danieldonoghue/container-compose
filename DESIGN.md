@@ -293,7 +293,8 @@ The design uses these two facts.
    starts.
 7. `down` removes the DNS container and the DNS directory. `stop` without services stops it too. Both
    take the DNS container **first**: stopped last, after the other containers on its networks, it
-   broke vmnet (APPLE_CONTAINER.md §4). For the same reason, a rollback removes a new DNS container
+   broke vmnet (APPLE_CONTAINER.md §4). In the two modes, each other running container on two or more
+   networks also stops before the containers on one network. For the same reason, a rollback removes a new DNS container
    first. A new DNS container that replaced an earlier one stays after a rollback, because running
    services can use its address already.
 8. In hosts mode, `up` removes the DNS container and its files only when no container of the project

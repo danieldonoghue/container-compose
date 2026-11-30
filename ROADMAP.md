@@ -144,6 +144,8 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] `discovery: dns`: a CoreDNS container for each project (pinned by digest), one view and one
   hosts file for each network, and a `resolv.conf` that changes in place. A new address of a service or
   of the DNS container makes no container again (DESIGN.md §8)
+- [x] `down` and `stop` stop the containers on two or more networks first. A restarted container on two
+  networks that was stopped last broke vmnet until a `sudo` repair (APPLE_CONTAINER.md §4)
 
 ## ⬜ Later
 
