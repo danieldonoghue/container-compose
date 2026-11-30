@@ -253,7 +253,10 @@ not contain `=`.
 
 - The runtime gives the address **when the container starts**. A created container has no address.
 - **The address changes at each restart.** We saw `.3` change to `.4` after `stop` and `start`.
-- You cannot request a fixed address.
+- You cannot request a fixed address. `--network <name>,mac=<mac>` gives a fixed MAC address, but the
+  IP address still changes at a restart.
+- The runtime does not use a free address again soon. On a new network, `.2` and `.3` became `.5` and
+  `.6` after `stop` and `start`.
 
 ### Name resolution between containers [both]
 
@@ -317,10 +320,27 @@ not an option for the tool (the test below, D8).
 | Change the file on the host after the start, in the same file | The container does **not** see the change. The content stays as it was at the start |
 | Replace the file on the host with an atomic rename | The mount **breaks** (`/etc/hosts: No such file or directory`) |
 | `--mount type=bind,source=<dir>,…,readonly`, then an atomic rename of a file in the directory | The container **sees** the new content |
+| The same directory mount, then a change of the file in the same file | The container sees the new content |
+| `inotifyd` on the mounted directory in the container, during the two changes above | It gets **no** events. The inode number, the size and the mtime change, so a program must poll |
 
 Note: the source says that `--mount type=bind` must have a directory as its source
 (`Parser.swift:454-583`). One file operates with `-v`. Our integration tests must examine this
 behavior, because an update of the runtime can change it.
+
+### A DNS server in a container [run]
+
+We tested a DNS server for each project on a custom network (for the plan in ROADMAP.md "Later").
+
+| Test | Result |
+|---|---|
+| `create --dns <ip> --dns-search <domain>` | `/etc/resolv.conf` has only `nameserver <ip>` and `search <domain>` |
+| CoreDNS 1.12.1 with the `hosts` plugin (`reload 2s`, a file in a mounted directory) | Other containers resolve `name` and `name.<domain>`. External names go through `forward . /etc/resolv.conf` |
+| A change of the hosts file on the host (atomic rename) | The containers resolve the new address after the reload, with no restart |
+| `--memory 64M` | Refused: `minimum memory amount allowed is 200 MiB` |
+| Cost of CoreDNS with `--cpus 1 --memory 200M` | Start in 0.9 s. In the VM: 57 MiB and 0.1 % CPU when idle. On the host: 197 MB footprint of the VM process. An idle Alpine VM with 1 GiB used 166 MB |
+
+The `--dns` address is fixed when the container is made. The DNS container gets a new address at each
+restart (above). Thus, if the DNS container starts again, each container that uses it must be made again.
 
 ### Port publishing [src]
 
