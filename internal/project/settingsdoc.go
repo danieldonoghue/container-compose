@@ -30,7 +30,7 @@ var settingNotes = map[string]string{
 	"MemLimit":        "Less than 200 MiB becomes 200 MiB, with a warning. Also `deploy.resources.limits.memory`",
 	"Networks":        "Aliases go into the generated hosts files",
 	"Platform":        "`linux/arm64`, or `linux/amd64` through Rosetta",
-	"Ports":           "The host IP is 127.0.0.1 if the file does not give one. A host port is necessary",
+	"Ports":           "The host IP is 127.0.0.1 if the file does not give one. A host port is necessary. The tool combines a range into one value; the runtime permits 64 for each container",
 	"Restart":         "Only `no`. Other values give a warning: the runtime has no restart policies",
 	"Scale":           "Only 1",
 	"Secrets":         "Read-only file mounts. `file:` must be in the project directory; `external: true` uses the keychain",

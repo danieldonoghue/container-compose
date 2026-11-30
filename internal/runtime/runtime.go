@@ -42,6 +42,8 @@ type Port struct {
 	HostPort      int
 	ContainerPort int
 	Protocol      string // "tcp" or "udp"; empty means tcp
+	// Count is the number of ports in a range; 0 means 1. The runtime takes a range as one --publish.
+	Count int `json:",omitempty"`
 }
 
 type Network struct {

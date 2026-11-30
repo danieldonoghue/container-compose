@@ -333,6 +333,12 @@ behavior, because an update of the runtime can change it.
 - [run] With `-p 127.0.0.1:18081:80`, `lsof` showed the listener of the `container` process only on
   `127.0.0.1:18081`. A connection to the LAN address of the Mac failed. A connection to 127.0.0.1
   reached the process in the container.
+- [run] **A container can have a maximum of 64 `--publish` values.** More gives
+  `cannot exceed more than 64 port publish descriptors` at `create`. A range is **one** value:
+  `-p 127.0.0.1:10000-10099:10000-10099/udp` gave one entry with `"count": 100` in `inspect`. An offset
+  is permitted (`10000-10099:20000-20099`). Ranges of different lengths give
+  `publish host and container port counts are not equal`. compose-go gives each port of a range
+  separately, so the tool combines them into ranges again.
 
 ### Connection from a container to the host [src, run]
 

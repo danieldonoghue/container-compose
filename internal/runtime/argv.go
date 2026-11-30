@@ -138,6 +138,9 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 		}
 		args = append(args, "--network", n)
 	}
+	if len(s.Ports) > MaxPublish {
+		return nil, fmt.Errorf("%d port publications; the runtime permits %d", len(s.Ports), MaxPublish)
+	}
 	for _, p := range s.Ports {
 		v, err := portArg(p)
 		if err != nil {
@@ -479,6 +482,9 @@ func labelArgs(labels map[string]string) ([]string, error) {
 	return args, nil
 }
 
+// MaxPublish is the limit of the runtime for --publish values in one container (APPLE_CONTAINER.md §4).
+const MaxPublish = 64
+
 func portArg(p Port) (string, error) {
 	if err := validate.Port(p.HostPort); err != nil {
 		return "", err
@@ -501,5 +507,12 @@ func portArg(p Port) (string, error) {
 	if ip.Is6() {
 		host = "[" + host + "]"
 	}
-	return fmt.Sprintf("%s:%d:%d/%s", host, p.HostPort, p.ContainerPort, proto), nil
+	if p.Count <= 1 {
+		return fmt.Sprintf("%s:%d:%d/%s", host, p.HostPort, p.ContainerPort, proto), nil
+	}
+	hostEnd, containerEnd := p.HostPort+p.Count-1, p.ContainerPort+p.Count-1
+	if validate.Port(hostEnd) != nil || validate.Port(containerEnd) != nil {
+		return "", fmt.Errorf("invalid port range: %d ports from %d and %d", p.Count, p.HostPort, p.ContainerPort)
+	}
+	return fmt.Sprintf("%s:%d-%d:%d-%d/%s", host, p.HostPort, hostEnd, p.ContainerPort, containerEnd, proto), nil
 }

@@ -81,7 +81,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `pid` | Not supported: error, `up` stops |
 | `pids_limit` | Not supported: warning |
 | `platform` | Supported. `linux/arm64`, or `linux/amd64` through Rosetta |
-| `ports` | Supported. The host IP is 127.0.0.1 if the file does not give one. A host port is necessary |
+| `ports` | Supported. The host IP is 127.0.0.1 if the file does not give one. A host port is necessary. The tool combines a range into one value; the runtime permits 64 for each container |
 | `post_start` | Not supported: error, `up` stops |
 | `pre_start` | Not supported: error, `up` stops |
 | `pre_stop` | Not supported: error, `up` stops |

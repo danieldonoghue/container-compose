@@ -25,6 +25,7 @@ type jsonContainer struct {
 			HostPort      int    `json:"hostPort"`
 			ContainerPort int    `json:"containerPort"`
 			Proto         string `json:"proto"`
+			Count         int    `json:"count"`
 		} `json:"publishedPorts"`
 	} `json:"configuration"`
 	Status struct {
@@ -80,7 +81,13 @@ func (r jsonContainer) convert() (Container, error) {
 		if validate.Port(p.HostPort) != nil || validate.Port(p.ContainerPort) != nil {
 			return Container{}, fmt.Errorf("invalid published port %d:%d", p.HostPort, p.ContainerPort)
 		}
+		if p.Count < 0 || validate.Port(p.HostPort+max(p.Count, 1)-1) != nil || validate.Port(p.ContainerPort+max(p.Count, 1)-1) != nil {
+			return Container{}, fmt.Errorf("invalid published port range %d:%d, count %d", p.HostPort, p.ContainerPort, p.Count)
+		}
 		port := Port{HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Proto}
+		if p.Count > 1 {
+			port.Count = p.Count
+		}
 		if p.HostAddress != "" {
 			ip, err := validate.IP(p.HostAddress)
 			if err != nil {

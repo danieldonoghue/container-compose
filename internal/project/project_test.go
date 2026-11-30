@@ -483,11 +483,11 @@ services:
 		t.Fatal(err)
 	}
 	a, _ := p.Service("a")
+	// Sorted by host IP, protocol and port; a range is one entry.
 	want := []Port{
 		{HostPort: 8080, ContainerPort: 80, Protocol: "tcp"},
+		{HostPort: 9000, ContainerPort: 9000, Protocol: "udp", Count: 2},
 		{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: 5432, ContainerPort: 5432, Protocol: "tcp"},
-		{HostPort: 9000, ContainerPort: 9000, Protocol: "udp"},
-		{HostPort: 9001, ContainerPort: 9001, Protocol: "udp"},
 		{HostIP: netip.MustParseAddr("::1"), HostPort: 6000, ContainerPort: 6000, Protocol: "tcp"},
 	}
 	if !reflect.DeepEqual(a.Ports, want) {
@@ -1341,5 +1341,47 @@ func TestPreStartFilesMustBeInTheProject(t *testing.T) {
 		if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "outside the project") {
 			t.Errorf("%s: got %v", key, err)
 		}
+	}
+}
+
+// The runtime permits 64 --publish values, and a range is one (APPLE_CONTAINER.md §4).
+func TestPortRanges(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  pbx:
+    image: alpine
+    ports: ["127.0.0.1:5060:5060/udp", "127.0.0.1:8088:8088/tcp", "127.0.0.1:10000-10099:10000-10099/udp",
+      "11000-11009:21000-21009", "12000:12000", "12002:12002", "12001:12001/udp"]
+`})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	s, _ := p.Service("pbx")
+	lo := netip.MustParseAddr("127.0.0.1")
+	want := []Port{
+		{HostPort: 11000, ContainerPort: 21000, Protocol: "tcp", Count: 10},
+		{HostPort: 12000, ContainerPort: 12000, Protocol: "tcp"},
+		{HostPort: 12002, ContainerPort: 12002, Protocol: "tcp"},
+		{HostPort: 12001, ContainerPort: 12001, Protocol: "udp"},
+		{HostIP: lo, HostPort: 8088, ContainerPort: 8088, Protocol: "tcp"},
+		{HostIP: lo, HostPort: 5060, ContainerPort: 5060, Protocol: "udp"},
+		{HostIP: lo, HostPort: 10000, ContainerPort: 10000, Protocol: "udp", Count: 100},
+	}
+	if !reflect.DeepEqual(s.Ports, want) {
+		t.Errorf("ports\n got  %+v\n want %+v", s.Ports, want)
+	}
+
+	var ports []string
+	for i := range MaxPortDescriptors + 1 {
+		ports = append(ports, fmt.Sprintf("'%d:%d'", 20000+2*i, 20000+2*i))
+	}
+	writeProject(t, "q", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: [" + strings.Join(ports, ", ") + "]\n"})
+	p, err = load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := p.Err(); e == nil || !strings.Contains(e.Error(), "65 port publications") {
+		t.Errorf("limit: %v", e)
 	}
 }

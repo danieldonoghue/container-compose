@@ -147,3 +147,19 @@ func TestParseImageDigests(t *testing.T) {
 		t.Errorf("got %q, %v", ds, err)
 	}
 }
+
+// A range is one published port with a count ([run] 1.7.1: -p 127.0.0.1:10000-10099:10000-10099/udp).
+func TestParsePortRange(t *testing.T) {
+	one := `[{"configuration":{"id":"ccprobe-range","image":{"reference":"alpine"},"labels":{},"publishedPorts":[{"containerPort":10000,"count":100,"hostAddress":"127.0.0.1","hostPort":10000,"proto":"udp"},{"containerPort":8088,"count":1,"hostAddress":"127.0.0.1","hostPort":8088,"proto":"tcp"}]},"status":{"state":"stopped","networks":[]}}]`
+	cs, err := ParseContainers([]byte(one))
+	if err != nil || len(cs) != 1 || len(cs[0].Ports) != 2 {
+		t.Fatalf("got %+v, %v", cs, err)
+	}
+	if p := cs[0].Ports; p[0].Count != 100 || p[1].Count != 0 {
+		t.Errorf("counts %+v", p)
+	}
+	bad := strings.Replace(one, `"count":100`, `"count":60000`, 1)
+	if _, err := ParseContainers([]byte(bad)); err == nil {
+		t.Error("accepted a range past port 65535")
+	}
+}

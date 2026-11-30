@@ -110,6 +110,8 @@ type Port struct {
 	HostPort      int        `json:"host_port"`
 	ContainerPort int        `json:"container_port"`
 	Protocol      string     `json:"protocol"`
+	// Count is the number of ports in a range (host and container ports go up together); 0 means 1.
+	Count int `json:"count,omitempty"`
 }
 
 type Dependency struct {
@@ -503,7 +505,57 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if err := checkPorts(p.Services); err != nil {
 		return nil, err
 	}
+	for i, s := range p.Services {
+		p.Services[i].Ports = combinePorts(s.Ports)
+		if n := len(p.Services[i].Ports); n > MaxPortDescriptors {
+			p.Findings = append(p.Findings, Finding{Severity: Failure, Service: s.Name, Field: "ports",
+				Message: fmt.Sprintf("%d port publications after ranges are combined; the runtime permits %d for each container", n, MaxPortDescriptors)})
+		}
+	}
 	return p, nil
+}
+
+// MaxPortDescriptors is the limit of the runtime for --publish values in one container
+// (APPLE_CONTAINER.md §4). A range is one value.
+const MaxPortDescriptors = 64
+
+// combinePorts makes one range from ports with the same host IP and protocol whose host and container
+// ports go up by one together. compose-go gives each port of "10000-10099" separately.
+func combinePorts(ports []Port) []Port {
+	if len(ports) == 0 {
+		return ports
+	}
+	sorted := slices.Clone(ports)
+	slices.SortStableFunc(sorted, func(a, b Port) int {
+		if c := a.HostIP.Compare(b.HostIP); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Protocol, b.Protocol); c != 0 {
+			return c
+		}
+		return a.HostPort - b.HostPort
+	})
+	out := []Port{}
+	for _, p := range sorted {
+		if p.Count < 1 {
+			p.Count = 1
+		}
+		if n := len(out); n > 0 {
+			last := &out[n-1]
+			if last.HostIP == p.HostIP && last.Protocol == p.Protocol &&
+				p.HostPort == last.HostPort+last.Count && p.ContainerPort == last.ContainerPort+last.Count {
+				last.Count += p.Count
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	for i := range out {
+		if out[i].Count == 1 {
+			out[i].Count = 0 // one port: keep the JSON of config as before
+		}
+	}
+	return out
 }
 
 func projectFindings(tp *types.Project, strict *bool) []Finding {

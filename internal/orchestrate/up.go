@@ -98,7 +98,7 @@ func (o *Orchestrator) containerSpec(ctx context.Context, p *project.Project, s 
 		spec.Mounts = append(spec.Mounts, runtime.Mount{Type: runtime.MountBind, Source: src, Target: f.Target, ReadOnly: true})
 	}
 	for _, p := range s.Ports {
-		spec.Ports = append(spec.Ports, runtime.Port{HostIP: p.HostIP, HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Protocol})
+		spec.Ports = append(spec.Ports, runtime.Port{HostIP: p.HostIP, HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Protocol, Count: p.Count})
 	}
 	// The runtime takes one executable. The other entrypoint words go before the command.
 	if len(s.Entrypoint) > 0 {

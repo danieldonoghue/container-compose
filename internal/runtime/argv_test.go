@@ -135,6 +135,8 @@ func TestArgvRejects(t *testing.T) {
 		"network option":     func(s *ContainerSpec) { s.Networks = []string{"--x"} },
 		"port zero":          func(s *ContainerSpec) { s.Ports = []Port{{HostPort: 0, ContainerPort: 80}} },
 		"port proto":         func(s *ContainerSpec) { s.Ports = []Port{{HostPort: 1, ContainerPort: 1, Protocol: "sctp"}} },
+		"port range end":     func(s *ContainerSpec) { s.Ports = []Port{{HostPort: 65530, ContainerPort: 1, Count: 10}} },
+		"port limit":         func(s *ContainerSpec) { s.Ports = make([]Port, MaxPublish+1) },
 		"command NUL":        func(s *ContainerSpec) { s.Command = []string{"a\x00b"} },
 		"entrypoint NUL":     func(s *ContainerSpec) { s.Entrypoint = "a\x00" },
 		"workdir relative":   func(s *ContainerSpec) { s.WorkingDir = "tmp" },
@@ -251,5 +253,19 @@ func TestStopTimeoutRoundsUp(t *testing.T) {
 		if args[2] != want {
 			t.Errorf("timeout %v: got %q, want %q", d, args[2], want)
 		}
+	}
+}
+
+func TestPortRangeArg(t *testing.T) {
+	args, err := CreateArgs(ContainerSpec{Name: "p-s-1", Image: "alpine", Ports: []Port{
+		{HostPort: 10000, ContainerPort: 20000, Protocol: "udp", Count: 100},
+		{HostPort: 8088, ContainerPort: 8088, Count: 1},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := strings.Join(args, " ")
+	if !strings.Contains(j, "--publish 127.0.0.1:10000-10099:20000-20099/udp") || !strings.Contains(j, "--publish 127.0.0.1:8088:8088/tcp") {
+		t.Errorf("argv %q", j)
 	}
 }
