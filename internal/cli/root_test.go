@@ -95,6 +95,8 @@ func testDeps(t *testing.T, rt runtime.Runtime, wd string, env map[string]string
 			return kv
 		},
 		StateDir: filepath.Join(t.TempDir(), "state"),
+		// A test must not reach os.Exit, the default of the load watchdog.
+		OnLoadLimit: func(msg string) { t.Errorf("load watchdog: %s", msg) },
 	}
 }
 
@@ -367,9 +369,16 @@ func TestUpAttachedEndsWhenAllExit(t *testing.T) {
 	deps := testDeps(t, rt, dir, nil)
 	deps.Poll = 10 * time.Millisecond
 	go func() {
-		// The container exits after a short time.
-		time.Sleep(50 * time.Millisecond)
-		rt.Stop(context.Background(), "att-a-1", 0)
+		// The container exits after it ran. A fixed delay was a race on a slow CI runner: the stop
+		// came before up made the container, and the container then ran until the test timed out.
+		for range 1000 {
+			if c, err := rt.Inspect(context.Background(), "att-a-1"); err == nil && c.State == runtime.StateRunning {
+				time.Sleep(20 * time.Millisecond)
+				rt.Stop(context.Background(), "att-a-1", 0)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 	}()
 	out, _, err := run(t, deps, "up")
 	if err != nil || !strings.Contains(out, "a | hello from a") {
@@ -388,7 +397,14 @@ func TestUpAttachedCtrlC(t *testing.T) {
 	deps.Poll = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		time.Sleep(80 * time.Millisecond)
+		// Ctrl-C after the two services run. A fixed delay could come during the load on a slow runner.
+		for range 1000 {
+			if c, err := rt.Inspect(context.Background(), "att-b-1"); err == nil && c.State == runtime.StateRunning {
+				time.Sleep(20 * time.Millisecond)
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 		cancel()
 	}()
 	var out, errOut bytes.Buffer
