@@ -293,7 +293,10 @@ The design uses these two facts.
    the usual sequence. After each start, the tool writes the hosts files again. If a file changed, the
    tool waits 1 s before it continues, so the reload of CoreDNS (500 ms) is complete before a dependent
    starts.
-7. `down` removes the DNS container and the DNS directory. `stop` without services stops it too. Both
+7. `down` removes the DNS container and the DNS directory. `stop` without services stops it too, and
+   so does Ctrl-C after an attached `up` of all services. After `up <service>`, Ctrl-C leaves it for
+   the other services. `up` writes a `resolv-<h>` file only for a first network of a service, and
+   removes each one that no container mounts. Both
    start all stops **at the same time** (`stopAll`), and `down` deletes only after all stops. A
    restarted container on two networks that stopped after the other containers on its networks broke
    vmnet (APPLE_CONTAINER.md §4). The DNS container is first in the sequence of the starts and the
