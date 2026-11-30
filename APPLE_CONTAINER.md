@@ -250,19 +250,21 @@ not contain `=`.
   does not show and `network delete` cannot delete. To remove it, create the network again with the
   same name, then delete it. Every runtime call of the tool has a time limit for this reason
   (SECURITY.md T12).
-- **The trigger of this failure** [run, 2026-11-30, reproduced five times]: a running container on two
-  networks is restarted (`stop`, then `start`), then other containers send traffic to it (in the
+- **The trigger of this failure** [run, 2026-11-30, reproduced seven times]: a running container on
+  two networks is restarted (`stop`, then `start`), then other containers send traffic to it (in the
   tests, DNS queries to CoreDNS), and at last it is stopped after all other containers on its networks
-  were deleted. Its `stop` fails after about 8 s with `VZErrorDomain Code=1 "The virtual machine
-  stopped unexpectedly"`, and the next `network create` does not complete. It occurred in the dns mode
-  and in hosts mode (a CoreDNS service with clients). Each step is necessary: without the restart, or
-  without the traffic after it, or when the container is stopped while the other containers still
-  exist, nothing fails (12 variants). A probable cause is apple/container#2051: the NAT bridge of a
-  network goes away with its last attachment, and two networks can share one bridge. Thus `down`
-  stops all containers before it deletes the first one, and stops the DNS container and the other
-  containers on two or more networks first. Two runs of the failing scenario, and one run with two
-  containers that are both on two networks, then passed. A rollback stops the containers that it only started before it deletes the containers that it
-  made.
+  have **stopped** (they need not be deleted). Its `stop` fails after 8 to 11 s with
+  `VZErrorDomain Code=1 "The virtual machine stopped unexpectedly"`, and the next `network create` does
+  not complete. It occurred in the dns mode and in hosts mode (a CoreDNS service with clients). Without
+  the restart, or without the traffic after it, or when the other containers still run, nothing failed
+  (12 variants). A probable cause is apple/container#2051: the NAT bridge of a network goes away with
+  its last attachment, and two networks can share one bridge.
+- **What the tool does:** `down`, `stop`, Ctrl-C after an attached `up`, and the rollback start all
+  stops at the same time, so each stop begins while the other containers still run. `down` deletes
+  only after all stops. With this, the failing scenario (four containers, all on two networks) passed
+  two times with `down` and one time with `stop`. A sort cannot help: when all containers are on the
+  same two networks, one of them always stops last. An earlier fix that only stopped the DNS container
+  first was not sufficient for that case.
 
 ### IP addresses [run]
 

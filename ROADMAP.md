@@ -77,7 +77,7 @@ At the end of this milestone, the supported service settings were: `image`, `com
   image digest in the config hash. Build argument values are in argv (SECURITY.md T6)
 - [x] Attached `up`: logs until Ctrl-C or until all containers exit; Ctrl-C stops the services
 - [x] `start`, `stop` and `restart` in dependency sequence; `start` makes stale dependents again. `down`
-  removes dependents first
+  removes dependents first (since the vmnet fix, the stops run at the same time)
 - [x] Diagnostics: the last log lines after a failure, `--debug` with secrets hidden, a warning for an
   untested runtime version
 
@@ -144,9 +144,9 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] `discovery: dns`: a CoreDNS container for each project (pinned by digest), one view and one
   hosts file for each network, and a `resolv.conf` that changes in place. A new address of a service or
   of the DNS container makes no container again (DESIGN.md §8)
-- [x] `down` stops all containers before it deletes them, and stops the containers on two or more
-  networks first. A restarted container on two networks that stopped after the other containers on its
-  networks were deleted broke vmnet until a `sudo` repair (APPLE_CONTAINER.md §4)
+- [x] `down`, `stop` and the rollback stop the containers at the same time, and `down` deletes only
+  after all stops. A restarted container on two networks that stopped after the other containers on
+  its networks broke vmnet until a `sudo` repair (APPLE_CONTAINER.md §4)
 
 ## ⬜ Later
 
@@ -160,10 +160,11 @@ At the end of this milestone, the supported service settings were: `image`, `com
   those). When a dependency gets a new address, `up` makes the dependent containers again. Between two
   `up` runs, a dependent of a restarted service has a stale hosts file. `ps` shows it as
   `running (stale hosts)`. The `dns` mode does not have this limit.
-- vmnet: `down` decreases the risk of the failure in APPLE_CONTAINER.md §4, but cannot remove it. A
-  rollback deletes the containers that it made one after the other. On an external network, a `down` of
-  another project can leave a container of this project as the last one. Manual `container stop` and
-  `container delete` commands can also cause it. The repair is in docs/TROUBLESHOOTING.md.
+- vmnet: the parallel stops avoid the failure in APPLE_CONTAINER.md §4 in the tested cases. A
+  container that ignores SIGTERM stops only after the time limit, at about the same time as the others,
+  and this case is not tested. On an external network, a `down` of another project can stop the last
+  other container on it. Manual `container stop` and `container delete` commands can also cause the
+  failure. The repair is in docs/TROUBLESHOOTING.md.
 - `dns` mode: names change only at `up`, `start` or `restart`, not after a `container start` outside the
   tool. The DNS container uses about 200 MB. A client on network N can resolve a service that is only
   on another network, if another service with first network N is on that network (DESIGN.md §8).

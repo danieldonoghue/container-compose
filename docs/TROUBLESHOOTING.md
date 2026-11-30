@@ -10,9 +10,9 @@ Find your problem below. For the facts about the runtime, refer to
 to make a network. Your Wi-Fi and internet can still operate.
 
 A known trigger: a container on two networks was restarted, got traffic, and then stopped after the
-other containers on its networks were deleted (APPLE_CONTAINER.md §4). `down` of this tool stops all
-containers before it deletes them, which decreases the risk. Manual `container stop` and `container
-delete` commands, and a `down` of another project on a shared external network, can still cause it.
+other containers on its networks had stopped (APPLE_CONTAINER.md §4). `down` and `stop` of this tool
+stop all containers at the same time to avoid this. Manual `container stop` and `container delete`
+commands, and a `down` of another project on a shared external network, can still cause it.
 
 **Repair:**
 

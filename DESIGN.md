@@ -292,13 +292,12 @@ The design uses these two facts.
    tool waits 1 s before it continues, so the reload of CoreDNS (500 ms) is complete before a dependent
    starts.
 7. `down` removes the DNS container and the DNS directory. `stop` without services stops it too. Both
-   take the DNS container **first**: stopped last, after the other containers on its networks, it
-   broke vmnet (APPLE_CONTAINER.md §4). In the two modes, `down` stops all containers before it
-   deletes the first one, and it stops each other running container on two or more networks before
-   the containers on one network. Thus a dependency on two networks can stop before its dependents in
-   `down`. `stop` deletes nothing, so it keeps the dependency order. For the same reason, a rollback removes a new DNS container
-   first. A new DNS container that replaced an earlier one stays after a rollback, because running
-   services can use its address already.
+   start all stops **at the same time** (`stopAll`), and `down` deletes only after all stops. A
+   restarted container on two networks that stopped after the other containers on its networks broke
+   vmnet (APPLE_CONTAINER.md §4). The DNS container is first in the sequence of the starts and the
+   messages. A rollback also stops at the same time, then removes a new DNS container first. A new
+   DNS container that replaced an earlier one stays after a rollback, because running services can use
+   its address already.
 8. In hosts mode, `up` removes the DNS container and its files only when no container of the project
    mounts a `resolv-<h>` file. After `up <service>`, the other services can still use it.
 
@@ -335,7 +334,7 @@ networks and volumes (list, create, delete), and images (digest, pull, save, bui
 |---|---|
 | `up [-d] [svc…]` | See §7. Without `-d`, it shows the logs of the started services until Ctrl-C. Then it stops them |
 | `down [-v]` | It stops and deletes the project containers. It deletes the project networks. With `-v`, it also deletes the project volumes (never `external` volumes) |
-| `start` / `stop` / `restart [svc…]` | In dependency sequence (reverse sequence for `stop`). It processes stale name resolution (§8) |
+| `start` / `stop` / `restart [svc…]` | `start` in dependency sequence. `stop` stops the containers at the same time (§8, item 7). It processes stale name resolution (§8) |
 | `ps [-a] [--format json]` | Project containers from labels, with state, ports and a stale mark |
 | `logs [-f] [-n N] [svc…]` | Each line has a service prefix. It uses colors on a TTY. One goroutine for each container |
 | `exec [-T] svc cmd…` | `container exec -i [-t]` on the first container of the service. It gives the exit code of the command |
