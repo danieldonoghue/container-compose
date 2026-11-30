@@ -17,6 +17,7 @@ var settingNotes = map[string]string{
 	"ContainerName":   "Letters, digits, `_` and `-` only (no `.`)",
 	"CPUS":            "The runtime gives whole CPUs: a fraction is rounded up, with a warning. Also `deploy.resources.limits.cpus`",
 	"Deploy":          "Only `resources.limits` (CPUs and memory)",
+	"Dockerfile":      "The Compose schema does not permit it for a service, so the load stops. Use `build.dockerfile`",
 	"DependsOn":       "`service_started`, `service_healthy` and `service_completed_successfully`",
 	"Name":            "The key of the service in `services`. Letters, digits, `_` and `-` only (no `.`)",
 	"EnvFiles":        "Each file must be in the project directory",

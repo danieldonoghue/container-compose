@@ -43,7 +43,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `dns_opt` | Not supported: error, `up` stops |
 | `dns_search` | Not supported: error, `up` stops |
 | `dns` | Not supported: error, `up` stops |
-| `dockerfile` | Not supported: error, `up` stops (a later version) |
+| `dockerfile` | Not supported: error, `up` stops. The Compose schema does not permit it for a service, so the load stops. Use `build.dockerfile` |
 | `domainname` | Not supported: warning |
 | `entrypoint` | Supported |
 | `env_file` | Supported. Each file must be in the project directory |

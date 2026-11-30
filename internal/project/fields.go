@@ -137,9 +137,9 @@ var serviceFields = map[string]rule{
 	// WorkloadSpec
 	"Build":       sup(), // the build table in build.go
 	"DependsOn":   orch(),
-	"Dockerfile":  errorUntil("a later version"),
-	"Expose":      harmless(), // containers on one network can connect to all ports
-	"HealthCheck": orch(),     // runs through container exec (D10)
+	"Dockerfile":  errorNever(), // the schema refuses it for a service (only build.dockerfile)
+	"Expose":      harmless(),   // containers on one network can connect to all ports
+	"HealthCheck": orch(),       // runs through container exec (D10)
 	"Ports":       sup(),
 	"StdinOpen":   warnNever(),
 	"Tty":         warnNever(),
