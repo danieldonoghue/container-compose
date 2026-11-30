@@ -509,3 +509,15 @@ func (d *Dir) RemoveDNSFiles() error {
 	}
 	return errors.Join(err, d.removeUnused("resolv-", nil))
 }
+
+// PruneResolvFiles removes each resolv file whose name is not the last element of a path in inUse
+// (the mount sources of containers). A mounted file must stay: the container reads it.
+func (d *Dir) PruneResolvFiles(inUse []string) error {
+	keep := map[string]bool{}
+	for _, p := range inUse {
+		if k, ok := strings.CutPrefix(filepath.Base(p), "resolv-"); ok {
+			keep[k] = true
+		}
+	}
+	return d.removeUnused("resolv-", keep)
+}

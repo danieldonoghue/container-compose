@@ -376,6 +376,9 @@ func (o *Orchestrator) removeUnusedFiles(ctx context.Context, proj string) error
 	if o.Secrets != nil && mountsKnown {
 		errs = append(errs, o.Secrets.RemoveSecretFiles(mounted))
 	}
+	if o.DNS != nil && mountsKnown {
+		errs = append(errs, o.DNS.PruneResolvFiles(mounted))
+	}
 	return errors.Join(errs...)
 }
 

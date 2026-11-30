@@ -41,6 +41,8 @@ type DNSWriter interface {
 	WriteDNSFile(name string, content []byte) (changed bool, err error)
 	PruneDNSFiles(keep []string) error
 	WriteResolvFile(name string, content []byte) (path string, err error)
+	// PruneResolvFiles keeps each resolv file that is in inUse (mount sources).
+	PruneResolvFiles(inUse []string) error
 	RemoveDNSFiles() error
 }
 
@@ -259,8 +261,18 @@ func (o *Orchestrator) ensureDNS(ctx context.Context, p *project.Project, st *dn
 	if err := settle(ctx, st); err != nil {
 		return nil, err
 	}
+	// Only the first network of a service needs a resolv file (item 4 of DESIGN.md §8).
+	first := map[string]bool{}
+	for _, c := range st.inputs {
+		if len(c.spec.Networks) > 0 {
+			first[c.spec.Networks[0]] = true
+		}
+	}
 	paths := map[string]string{}
 	for _, n := range st.networks {
+		if !first[n] {
+			continue
+		}
 		i := slices.IndexFunc(c.Networks, func(a runtime.Attachment) bool { return a.Network == n && a.IPv4.IsValid() })
 		if i < 0 {
 			return nil, fmt.Errorf("the DNS container has no address on network %s", strconv.Quote(n))

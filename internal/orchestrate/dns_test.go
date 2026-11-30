@@ -467,3 +467,29 @@ func TestRollbackStopsBeforeDelete(t *testing.T) {
 		t.Errorf("calls %q", calls)
 	}
 }
+
+// A resolv file exists only for a first network, and up removes one that no container mounts.
+func TestResolvFilesFollowFirstNetworks(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, dir := dnsOrch(t, rt)
+	p := dnsProject()
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	back := filepath.Join(dir, "resolv-"+fileKey("dp_back"))
+	if _, err := os.Stat(back); err != nil {
+		t.Fatalf("no resolv file for back (the first network of db): %v", err)
+	}
+	// db moves to front. Then back is no first network, and up removes its resolv file.
+	p.Services[0].Networks = []string{"dp_front", "dp_back"}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(back); !os.IsNotExist(err) {
+		t.Errorf("the resolv file of back stays: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "resolv-"+fileKey("dp_front"))); err != nil {
+		t.Errorf("the resolv file of front is gone: %v", err)
+	}
+}

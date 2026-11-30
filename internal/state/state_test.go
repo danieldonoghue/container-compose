@@ -418,3 +418,20 @@ func TestDNSDirSymlink(t *testing.T) {
 		t.Error("wrote through a symlinked dns dir")
 	}
 }
+
+func TestPruneResolvFiles(t *testing.T) {
+	r, _ := newRoot(t)
+	d, _ := r.Project("/src/app", "app")
+	defer d.Close()
+	a, _ := d.WriteResolvFile("resolv-a", []byte("nameserver 192.168.64.2\n"))
+	b, _ := d.WriteResolvFile("resolv-b", []byte("nameserver 192.168.65.2\n"))
+	if err := d.PruneResolvFiles([]string{"/other/form/" + filepath.Base(a)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(a); err != nil {
+		t.Error("a mounted resolv file was removed")
+	}
+	if _, err := os.Stat(b); !os.IsNotExist(err) {
+		t.Error("an unused resolv file stays")
+	}
+}
