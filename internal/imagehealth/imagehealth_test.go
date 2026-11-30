@@ -139,7 +139,7 @@ func TestLookupPullsAndCaches(t *testing.T) {
 	}
 	defer d.Close()
 
-	hc, err := Lookup(ctx, rt, d, "db:1")
+	hc, err := Lookup(ctx, rt, d, "db:1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestLookupPullsAndCaches(t *testing.T) {
 		t.Error("the image was not pulled")
 	}
 	before := len(rt.Calls())
-	if _, err := Lookup(ctx, rt, d, "db:1"); err != nil {
+	if _, err := Lookup(ctx, rt, d, "db:1", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range rt.Calls()[before:] {
@@ -175,7 +175,7 @@ func TestLookupRejectsBadImageCheck(t *testing.T) {
 	defer r.Close()
 	d, _ := r.Project("/src/x", "x")
 	defer d.Close()
-	if _, err := Lookup(context.Background(), rt, d, "evil:1"); err == nil {
+	if _, err := Lookup(context.Background(), rt, d, "evil:1", ""); err == nil {
 		t.Error("accepted a check that starts with '-'")
 	}
 }
@@ -191,7 +191,7 @@ func TestPrune(t *testing.T) {
 	d, _ := r.Project("/src/x", "x")
 	defer d.Close()
 	for _, img := range []string{"a:1", "b:1"} {
-		if _, err := Lookup(ctx, rt, d, img); err != nil {
+		if _, err := Lookup(ctx, rt, d, img, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -205,5 +205,51 @@ func TestPrune(t *testing.T) {
 	}
 	if glob("a") != 1 || glob("b") != 0 {
 		t.Errorf("after prune: a %d, b %d; want 1, 0", glob("a"), glob("b"))
+	}
+}
+
+// One digest can name the image of two platforms, so the cache name has the platform; Prune keeps both.
+func TestCachePerPlatform(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	a := "sha256:" + strings.Repeat("a", 64)
+	rt.SetImage("a:1", a, imageTar(t, nil), false)
+	r, _ := state.Open(filepath.Join(t.TempDir(), "state"))
+	defer r.Close()
+	d, _ := r.Project("/src/x", "x")
+	defer d.Close()
+	for _, p := range []string{"", "linux/amd64"} {
+		if _, err := Lookup(ctx, rt, d, "a:1", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Prune(ctx, rt, d); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"imagehc-" + strings.Repeat("a", 64), "imagehc-" + strings.Repeat("a", 64) + "-amd64"} {
+		if m, _ := filepath.Glob(filepath.Join(r.Path(), "projects", "*", name)); len(m) != 1 {
+			t.Errorf("%s: %v", name, m)
+		}
+	}
+	saves := 0
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "image save") {
+			saves++
+		}
+	}
+	if saves != 2 {
+		t.Errorf("image save %d times, want 2 (one for each platform)", saves)
+	}
+}
+
+// ParseFor takes the image of the asked platform from an index with several platforms.
+func TestParseForAmd64(t *testing.T) {
+	got, err := ParseFor(bytes.NewReader(imageTar(t, &Config{Test: []string{"CMD", "true"}})), "linux/amd64")
+	if err != nil || got == nil || !slices.Equal(got.Test, []string{"CMD", "wrong-platform"}) {
+		t.Errorf("amd64: %+v %v", got, err)
+	}
+	got, err = ParseFor(bytes.NewReader(imageTar(t, &Config{Test: []string{"CMD", "true"}})), "")
+	if err != nil || got == nil || !slices.Equal(got.Test, []string{"CMD", "true"}) {
+		t.Errorf("arm64: %+v %v", got, err)
 	}
 }

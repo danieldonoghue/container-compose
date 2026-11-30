@@ -624,3 +624,22 @@ func TestMACInSpecAndDuplicates(t *testing.T) {
 		t.Errorf("changes before the error: %q", got)
 	}
 }
+
+// pull uses the platform of the service.
+func TestPullPlatform(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetImage("x86:1", "sha256:"+strings.Repeat("c", 64), nil, true)
+	rt.SetImage("arm:1", "sha256:"+strings.Repeat("d", 64), nil, true)
+	o, _ := newOrch(rt)
+	p := &project.Project{Name: "pp", Services: []project.Service{
+		{Name: "a", Image: "x86:1", Process: project.Process{Platform: "linux/amd64"}},
+		{Name: "b", Image: "arm:1"},
+	}}
+	if err := o.Pull(ctx, p, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rt.PullPlatform("x86:1") != "linux/amd64" || rt.PullPlatform("arm:1") != "" {
+		t.Errorf("platforms %q %q", rt.PullPlatform("x86:1"), rt.PullPlatform("arm:1"))
+	}
+}

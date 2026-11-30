@@ -111,6 +111,7 @@ type BuildSpec struct {
 	Labels     map[string]string
 	Tags       []string // more tags
 	SSH        bool     // --ssh default
+	Platform   string   // "": linux/arm64
 }
 
 type LogOptions struct {
@@ -181,13 +182,13 @@ type Runtime interface {
 	DeleteNetwork(ctx context.Context, name string) error
 	// ImageDigest gives the digest of a local image (sha256:<hex>), or ErrNotFound.
 	ImageDigest(ctx context.Context, ref string) (string, error)
-	ImagePull(ctx context.Context, ref string) error
+	ImagePull(ctx context.Context, ref, platform string) error // platform "": linux/arm64
 	// Build builds an image for linux/arm64. The build output goes to out.
 	Build(ctx context.Context, spec BuildSpec, out io.Writer) error
 	// ImageDigests gives the digests of all local images.
 	ImageDigests(ctx context.Context) ([]string, error)
 	// ImageSave writes the image for linux/arm64 as an OCI tar to the absolute path.
-	ImageSave(ctx context.Context, ref, path string) error
+	ImageSave(ctx context.Context, ref, path, platform string) error
 	ListVolumes(ctx context.Context) ([]Volume, error)
 	CreateVolume(ctx context.Context, spec VolumeSpec) error
 	DeleteVolume(ctx context.Context, name string) error

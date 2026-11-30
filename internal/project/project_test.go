@@ -945,7 +945,8 @@ func TestBuildRejects(t *testing.T) {
 		"ssh agent":     "{context: ., ssh: [default]}",
 		"no dockerfile": "{context: ., dockerfile: nothere}",
 		"privileged":    "{context: ., privileged: true}",
-		"platform":      "{context: ., platforms: [linux/amd64]}",
+		"platform":      "{context: ., platforms: [linux/amd64, linux/arm64]}",
+		"platform-s390": "{context: ., platforms: [linux/s390x]}",
 		"bad target":    "{context: ., target: 'a b'}",
 		"bad arg":       "{context: ., args: {'A B': x}}",
 	} {
@@ -1650,5 +1651,39 @@ func TestBuildLabelsTagsSSH(t *testing.T) {
 	writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    build:\n      context: .\n      ssh: [\"mykey=/tmp/key\"]\n", "Dockerfile": "FROM alpine\n"})
 	if p, err := load(t, Options{AllowSSHAgent: true}); err != nil || p.Err() == nil {
 		t.Errorf("ssh with a key path: %v %v", err, p.Err())
+	}
+}
+
+func TestBuildPlatform(t *testing.T) {
+	for _, tc := range []struct{ service, build, wantBuild, wantService string }{
+		{"", "", "", ""},
+		{"linux/amd64", "", "linux/amd64", "linux/amd64"},
+		{"", "linux/amd64", "linux/amd64", "linux/amd64"},
+		{"linux/amd64", "linux/amd64", "linux/amd64", "linux/amd64"},
+	} {
+		c := "services:\n  a:\n    build:\n      context: .\n"
+		if tc.build != "" {
+			c += "      platforms: [" + tc.build + "]\n"
+		}
+		if tc.service != "" {
+			c += "    platform: " + tc.service + "\n"
+		}
+		writeProject(t, "p", map[string]string{"compose.yaml": c, "Dockerfile": "FROM alpine\n"})
+		p, err := load(t, Options{})
+		if err != nil {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if p.Err() != nil {
+			t.Fatalf("%+v: %v", tc, p.Err())
+		}
+		s := p.Services[0]
+		if s.Build.Platform != tc.wantBuild || s.Process.Platform != tc.wantService {
+			t.Errorf("%+v: build %q, service %q", tc, s.Build.Platform, s.Process.Platform)
+		}
+	}
+	writeProject(t, "p", map[string]string{"compose.yaml": "services:\n  a:\n    platform: linux/arm64\n    build:\n      context: .\n      platforms: [linux/amd64]\n", "Dockerfile": "FROM alpine\n"})
+	// compose-go refuses it too (the service platform must be in build.platforms).
+	if p, err := load(t, Options{}); err == nil && p.Err() == nil {
+		t.Error("different platforms were accepted")
 	}
 }

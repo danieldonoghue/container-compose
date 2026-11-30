@@ -421,8 +421,8 @@ func (e *env) upOrchestrator(cmd *cobra.Command, p *project.Project) (*orchestra
 		}
 		return v, err
 	}
-	o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
-		return imagehealth.Lookup(ctx, o.RT, d, image)
+	o.ImageHealth = func(ctx context.Context, image, platform string) (*project.HealthCheck, error) {
+		return imagehealth.Lookup(ctx, o.RT, d, image, platform)
 	}
 	o.PruneImageChecks = func(ctx context.Context) error { return imagehealth.Prune(ctx, o.RT, d) }
 	return o, d, closeAll, nil

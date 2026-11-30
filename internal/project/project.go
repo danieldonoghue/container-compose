@@ -787,6 +787,17 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 		return Service{}, nil, Errorf("%s: %v", where("process settings"), err)
 	}
 	out.Process = proc
+	if b := out.Build; b != nil {
+		// The built image must be for the platform that the container runs with.
+		switch {
+		case b.Platform == "":
+			b.Platform = proc.Platform
+		case proc.Platform == "":
+			out.Process.Platform = b.Platform
+		case strings.TrimSuffix(b.Platform, "/v8") != strings.TrimSuffix(proc.Platform, "/v8"):
+			find(Failure, "build.platforms", fmt.Sprintf("platform %s is different from the platform %s of the service", strconv.Quote(b.Platform), strconv.Quote(proc.Platform)))
+		}
+	}
 	if s.Hostname != "" {
 		if err := validate.Hostname(s.Hostname); err != nil {
 			return Service{}, nil, Errorf("%s: %v", where("hostname"), err)

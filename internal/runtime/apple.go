@@ -371,8 +371,8 @@ func (a *Apple) Build(ctx context.Context, spec BuildSpec, out io.Writer) error 
 	return nil
 }
 
-func (a *Apple) ImagePull(ctx context.Context, ref string) error {
-	args, err := ImagePullArgs(ref)
+func (a *Apple) ImagePull(ctx context.Context, ref, platform string) error {
+	args, err := ImagePullArgs(ref, platform)
 	if err != nil {
 		return err
 	}
@@ -380,8 +380,8 @@ func (a *Apple) ImagePull(ctx context.Context, ref string) error {
 	return err
 }
 
-func (a *Apple) ImageSave(ctx context.Context, ref, path string) error {
-	args, err := ImageSaveArgs(ref, path)
+func (a *Apple) ImageSave(ctx context.Context, ref, path, platform string) error {
+	args, err := ImageSaveArgs(ref, path, platform)
 	if err != nil {
 		return err
 	}

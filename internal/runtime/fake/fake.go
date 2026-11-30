@@ -20,6 +20,7 @@ import (
 
 type Runtime struct {
 	mu         sync.Mutex
+	pulled     map[string]string // ref -> platform of the last ImagePull
 	containers map[string]*entry
 	networks   map[string]runtime.Network
 	volumes    map[string]runtime.Volume
@@ -522,9 +523,13 @@ func (f *Runtime) Build(ctx context.Context, spec runtime.BuildSpec, out io.Writ
 	return nil
 }
 
-func (f *Runtime) ImagePull(ctx context.Context, ref string) error {
+func (f *Runtime) ImagePull(ctx context.Context, ref, platform string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.pulled == nil {
+		f.pulled = map[string]string{}
+	}
+	f.pulled[ref] = platform
 	if err := f.record("image pull", ref); err != nil {
 		return err
 	}
@@ -537,13 +542,13 @@ func (f *Runtime) ImagePull(ctx context.Context, ref string) error {
 	return nil
 }
 
-func (f *Runtime) ImageSave(ctx context.Context, ref, path string) error {
+func (f *Runtime) ImageSave(ctx context.Context, ref, path, platform string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.record("image save", ref); err != nil {
 		return err
 	}
-	if _, err := runtime.ImageSaveArgs(ref, path); err != nil {
+	if _, err := runtime.ImageSaveArgs(ref, path, platform); err != nil {
 		return err
 	}
 	img, ok := f.images[ref]
@@ -633,4 +638,11 @@ func (e *entry) view() runtime.Container {
 
 func notFound(kind, id string) error {
 	return fmt.Errorf("%s %s: %w", kind, id, runtime.ErrNotFound)
+}
+
+// PullPlatform gives the platform of the last ImagePull of ref ("" is the default).
+func (f *Runtime) PullPlatform(ref string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pulled[ref]
 }

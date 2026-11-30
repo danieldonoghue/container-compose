@@ -24,6 +24,8 @@ type Build struct {
 	Labels     map[string]string `json:"labels,omitempty"`
 	Tags       []string          `json:"tags,omitempty"` // more tags, after the image name
 	SSH        bool              `json:"ssh,omitempty"`  // forward the SSH agent (only "default")
+	// Platform is build.platforms (one entry) or the platform of the service; "" is linux/arm64.
+	Platform string `json:"platform,omitempty"`
 }
 
 // buildFields has one entry for each field of types.BuildConfig (rule 5). A test makes sure of it.
@@ -51,7 +53,7 @@ var buildFields = map[string]rule{
 	"ShmSize":            warnNever(),
 	"Tags":               sup(),
 	"Ulimits":            warnNever(),
-	"Platforms":          orch(), // only linux/arm64
+	"Platforms":          sup(), // one entry: linux/arm64 or linux/amd64 (Rosetta)
 	"Privileged":         errorNever(),
 	"Extensions":         harmless(),
 }
@@ -76,10 +78,14 @@ func normaliseBuild(b *types.BuildConfig, mc mountContext, find func(Severity, s
 			find(sev, "build."+f.yamlName, msg)
 		}
 	}
-	for _, p := range b.Platforms {
-		if p != "linux/arm64" {
-			find(Failure, "build.platforms", fmt.Sprintf("platform %s is not supported; only linux/arm64", strconv.Quote(p)))
-		}
+	var platform string
+	switch {
+	case len(b.Platforms) > 1:
+		find(Failure, "build.platforms", "only one platform; an image for more than one platform is not supported")
+	case len(b.Platforms) == 1 && !platforms[b.Platforms[0]]:
+		find(Failure, "build.platforms", fmt.Sprintf("platform %s is not supported; linux/arm64 and linux/amd64 (Rosetta) are", strconv.Quote(b.Platforms[0])))
+	case len(b.Platforms) == 1:
+		platform = b.Platforms[0]
 	}
 	if !filepath.IsAbs(b.Context) {
 		return nil, Errorf("build context %s: only a local directory is supported", strconv.Quote(b.Context))
@@ -99,7 +105,7 @@ func normaliseBuild(b *types.BuildConfig, mc mountContext, find func(Severity, s
 	if err != nil || dfPath == "" {
 		return nil, err
 	}
-	out := &Build{Context: ctxDir, Dockerfile: dfPath, NoCache: b.NoCache, Pull: b.Pull}
+	out := &Build{Context: ctxDir, Dockerfile: dfPath, NoCache: b.NoCache, Pull: b.Pull, Platform: platform}
 	if b.Target != "" {
 		if !reTarget.MatchString(b.Target) {
 			return nil, Errorf("build target %s: letters, digits, '_', '.' and '-'", strconv.Quote(b.Target))

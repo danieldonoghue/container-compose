@@ -673,7 +673,7 @@ func TestHealthCheckFromImage(t *testing.T) {
 		t.Fatalf("without ImageHealth: %v", err)
 	}
 	var asked []string
-	o.ImageHealth = func(ctx context.Context, image string) (*project.HealthCheck, error) {
+	o.ImageHealth = func(ctx context.Context, image, _ string) (*project.HealthCheck, error) {
 		asked = append(asked, image)
 		return fastCheck(), nil
 	}
@@ -684,7 +684,7 @@ func TestHealthCheckFromImage(t *testing.T) {
 	if !slices.Equal(asked, []string{"postgres:17"}) || !strings.Contains(out.String(), "hp-db-1  Health check from the image") {
 		t.Errorf("asked %q, output %q", asked, out.String())
 	}
-	o.ImageHealth = func(context.Context, string) (*project.HealthCheck, error) { return nil, nil }
+	o.ImageHealth = func(context.Context, string, string) (*project.HealthCheck, error) { return nil, nil }
 	if err := o.Up(context.Background(), healthProject(nil), UpOptions{}); err == nil {
 		t.Error("an image without a check was accepted")
 	}

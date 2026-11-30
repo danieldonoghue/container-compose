@@ -57,7 +57,14 @@ type index struct {
 }
 
 // Parse reads an OCI image tar and gives the Healthcheck of the linux/arm64 image, or nil.
-func Parse(r io.Reader) (*Config, error) {
+func Parse(r io.Reader) (*Config, error) { return ParseFor(r, "") }
+
+// ParseFor is Parse for a platform: "linux/amd64", or "" (and the other values) for linux/arm64.
+func ParseFor(r io.Reader, platform string) (*Config, error) {
+	arch := "arm64"
+	if platform == "linux/amd64" {
+		arch = "amd64"
+	}
 	blobs := map[string][]byte{}
 	var top []byte
 	kept := 0
@@ -101,7 +108,7 @@ func Parse(r io.Reader) (*Config, error) {
 	if top == nil {
 		return nil, errors.New("image tar: no index.json")
 	}
-	cfg, err := resolve(top, blobs, 0)
+	cfg, err := resolve(top, blobs, arch, 0)
 	if err != nil {
 		return nil, fmt.Errorf("image tar: %w", err)
 	}
@@ -116,8 +123,8 @@ func Parse(r io.Reader) (*Config, error) {
 	return config.Config.Healthcheck, nil
 }
 
-// resolve goes from an index (or a manifest) to the config blob of linux/arm64.
-func resolve(data []byte, blobs map[string][]byte, depth int) ([]byte, error) {
+// resolve goes from an index (or a manifest) to the config blob of linux/<arch>.
+func resolve(data []byte, blobs map[string][]byte, arch string, depth int) ([]byte, error) {
 	if depth > maxDepth {
 		return nil, errors.New("indexes are nested too deep")
 	}
@@ -131,19 +138,19 @@ func resolve(data []byte, blobs map[string][]byte, depth int) ([]byte, error) {
 	var match []descriptor
 	for _, d := range idx.Manifests {
 		p := d.Platform
-		if p == nil || (p.OS == "linux" && p.Architecture == "arm64") {
+		if p == nil || (p.OS == "linux" && p.Architecture == arch) {
 			match = append(match, d)
 		}
 	}
 	// A saved index has one entry without a platform. An image index has one entry for each platform.
 	if len(match) == 0 {
-		return nil, errors.New("no image for linux/arm64")
+		return nil, errors.New("no image for linux/" + arch)
 	}
 	next, err := blob(blobs, match[0].Digest)
 	if err != nil {
 		return nil, err
 	}
-	return resolve(next, blobs, depth+1)
+	return resolve(next, blobs, arch, depth+1)
 }
 
 func blob(blobs map[string][]byte, digest string) ([]byte, error) {
@@ -164,10 +171,10 @@ type Store interface {
 // Lookup gives the check of the image, or nil if it has none. It pulls the image if it is not
 // local; `container create` would pull it anyway. The result is in a cache for each image digest, so
 // each image is saved one time only.
-func Lookup(ctx context.Context, rt runtime.Runtime, store Store, image string) (*project.HealthCheck, error) {
+func Lookup(ctx context.Context, rt runtime.Runtime, store Store, image, platform string) (*project.HealthCheck, error) {
 	digest, err := rt.ImageDigest(ctx, image)
 	if errors.Is(err, runtime.ErrNotFound) {
-		if err := rt.ImagePull(ctx, image); err != nil {
+		if err := rt.ImagePull(ctx, image, platform); err != nil {
 			return nil, err
 		}
 		digest, err = rt.ImageDigest(ctx, image)
@@ -175,7 +182,9 @@ func Lookup(ctx context.Context, rt runtime.Runtime, store Store, image string) 
 	if err != nil {
 		return nil, err
 	}
-	cacheName := "imagehc-" + strings.TrimPrefix(digest, "sha256:")
+	// One digest can name an image for more than one platform, so the name has the platform. The arm64
+	// name has no suffix, as in the versions before.
+	cacheName := "imagehc-" + strings.TrimPrefix(digest, "sha256:") + platformSuffix(platform)
 	var cached struct {
 		Health *Config `json:"health"`
 	}
@@ -188,14 +197,14 @@ func Lookup(ctx context.Context, rt runtime.Runtime, store Store, image string) 
 		return nil, err
 	}
 	defer remove()
-	if err := rt.ImageSave(ctx, image, path); err != nil {
+	if err := rt.ImageSave(ctx, image, path, platform); err != nil {
 		return nil, err
 	}
 	f, err := open()
 	if err != nil {
 		return nil, err
 	}
-	hc, err := Parse(f)
+	hc, err := ParseFor(f, platform)
 	f.Close()
 	if err != nil {
 		return nil, fmt.Errorf("image %s: %w", strconv.Quote(image), err)
@@ -223,6 +232,7 @@ func Prune(ctx context.Context, rt runtime.Runtime, p Pruner) error {
 	keep := map[string]bool{}
 	for _, d := range digests {
 		keep[strings.TrimPrefix(d, "sha256:")] = true
+		keep[strings.TrimPrefix(d, "sha256:")+platformSuffix("linux/amd64")] = true
 	}
 	return p.RemoveImageChecks(keep)
 }
@@ -237,4 +247,11 @@ func convert(image string, c *Config) (*project.HealthCheck, error) {
 		return nil, fmt.Errorf("image %s: %w", strconv.Quote(image), err)
 	}
 	return hc, nil
+}
+
+func platformSuffix(platform string) string {
+	if platform == "linux/amd64" {
+		return "-amd64"
+	}
+	return ""
 }

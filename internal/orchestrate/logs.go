@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -190,10 +191,11 @@ func (o *Orchestrator) Exec(ctx context.Context, proj, service string, opts Exec
 // Pull pulls the image of each selected service, each image one time, sorted. A service with a build
 // section has a local image, so pull skips it.
 func (o *Orchestrator) Pull(ctx context.Context, p *project.Project, services []string) error {
+	// The key is "<platform> <image>": a service with platform linux/amd64 needs that variant.
 	images := map[string]bool{}
 	for _, s := range p.Services {
 		if (len(services) == 0 || contains(services, s.Name)) && s.Image != "" && s.Build == nil {
-			images[s.Image] = true
+			images[s.Process.Platform+" "+s.Image] = true
 		}
 	}
 	for _, n := range services {
@@ -202,9 +204,10 @@ func (o *Orchestrator) Pull(ctx context.Context, p *project.Project, services []
 		}
 	}
 	var errs []error
-	for _, img := range slices.Sorted(maps.Keys(images)) {
+	for _, key := range slices.Sorted(maps.Keys(images)) {
+		platform, img, _ := strings.Cut(key, " ")
 		o.say("Image", strconv.Quote(img), "Pulling")
-		if err := o.RT.ImagePull(ctx, img); err != nil {
+		if err := o.RT.ImagePull(ctx, img, platform); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -238,7 +241,7 @@ func (o *Orchestrator) build(ctx context.Context, s project.Service, noCache, pu
 	w := &prefixWriter{out: o.progressWriter(), mu: &mu, prefix: []byte(s.Name + " | ")}
 	spec := runtime.BuildSpec{Tag: s.Image, Context: s.Build.Context, Dockerfile: s.Build.Dockerfile,
 		Args: s.Build.Args, Target: s.Build.Target, NoCache: s.Build.NoCache || noCache, Pull: s.Build.Pull || pull,
-		Labels: s.Build.Labels, Tags: s.Build.Tags, SSH: s.Build.SSH}
+		Labels: s.Build.Labels, Tags: s.Build.Tags, SSH: s.Build.SSH, Platform: s.Build.Platform}
 	err := errors.Join(o.RT.Build(ctx, spec, w), w.Flush())
 	if err != nil {
 		return err

@@ -471,7 +471,7 @@ func (o *Orchestrator) imageChecks(ctx context.Context, pl *plan.Plan, specs map
 		var hc *project.HealthCheck
 		if o.ImageHealth != nil {
 			var err error
-			if hc, err = o.ImageHealth(ctx, c.spec.Image); err != nil {
+			if hc, err = o.ImageHealth(ctx, c.spec.Image, c.spec.Platform); err != nil {
 				return fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err)
 			}
 		}

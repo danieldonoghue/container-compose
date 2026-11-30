@@ -356,21 +356,41 @@ func ImageInspectArgs(ref string) ([]string, error) {
 
 func ImageListArgs() []string { return []string{"image", "list", "--format", "json"} }
 
-func ImagePullArgs(ref string) ([]string, error) {
+// imagePlatform gives the platform for pull, save and build: "" is the default (linux/arm64). The runtime
+// runs linux/amd64 with Rosetta (APPLE_CONTAINER.md §6).
+func imagePlatform(p string) (string, error) {
+	switch p {
+	case "":
+		return Platform, nil
+	case "linux/arm64", "linux/arm64/v8", "linux/amd64":
+		return p, nil
+	}
+	return "", fmt.Errorf("invalid platform %s", strconv.Quote(p))
+}
+
+func ImagePullArgs(ref, platform string) ([]string, error) {
 	if err := validate.ImageRef(ref); err != nil {
 		return nil, err
 	}
-	return []string{"image", "pull", "--progress", "none", "--platform", Platform, ref}, nil
+	p, err := imagePlatform(platform)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"image", "pull", "--progress", "none", "--platform", p, ref}, nil
 }
 
-func ImageSaveArgs(ref, path string) ([]string, error) {
+func ImageSaveArgs(ref, path, platform string) ([]string, error) {
 	if err := validate.ImageRef(ref); err != nil {
+		return nil, err
+	}
+	p, err := imagePlatform(platform)
+	if err != nil {
 		return nil, err
 	}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsFunc(path, unicode.IsControl) {
 		return nil, fmt.Errorf("invalid output path %s", strconv.Quote(path))
 	}
-	return []string{"image", "save", "--platform", Platform, "--output=" + path, ref}, nil
+	return []string{"image", "save", "--platform", p, "--output=" + path, ref}, nil
 }
 
 var reTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -384,7 +404,11 @@ func BuildArgs(s BuildSpec) ([]string, error) {
 			return nil, fmt.Errorf("invalid build path %s", strconv.Quote(p))
 		}
 	}
-	args := []string{"build", "--progress", "plain", "--platform", Platform, "--tag=" + s.Tag, "--file=" + s.Dockerfile}
+	platform, err := imagePlatform(s.Platform)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"build", "--progress", "plain", "--platform", platform, "--tag=" + s.Tag, "--file=" + s.Dockerfile}
 	keys := make([]string, 0, len(s.Args))
 	for k := range s.Args {
 		keys = append(keys, k)

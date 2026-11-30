@@ -16,6 +16,7 @@ var settingNotes = map[string]string{
 	"build.Labels":    "The same rules as the labels of a service",
 	"build.SSH":       "Only `default` (your SSH agent), and only with `--allow-ssh-agent`: it gives the build access to your keys",
 	"build.Tags":      "More tags for the built image",
+	"build.Platforms": "One platform: `linux/arm64`, or `linux/amd64` through Rosetta. It must agree with `platform` of the service. Without it, the build uses `platform` of the service",
 	"Configs":         "Read-only file mounts. `file:` must be in the project directory",
 	"ContainerName":   "Letters, digits, `_` and `-` only (no `.`)",
 	"CPUS":            "The runtime gives whole CPUs: a fraction is rounded up, with a warning. Also `deploy.resources.limits.cpus`",
@@ -37,7 +38,7 @@ var settingNotes = map[string]string{
 	"MemLimit":        "Less than 200 MiB becomes 200 MiB, with a warning. Also `deploy.resources.limits.memory`",
 	"MacAddress":      "For the first network. A unicast address, unique on each network",
 	"Networks":        "Aliases go into the generated hosts files or the DNS answers. `mac_address` of a network is supported (unicast, unique); `interface_name`, `driver_opts` and fixed addresses are not",
-	"Platform":        "`linux/arm64`, or `linux/amd64` through Rosetta",
+	"Platform":        "`linux/arm64`, or `linux/amd64` through Rosetta. `pull`, the build and the image check use it too",
 	"Ports":           "The host IP is 127.0.0.1 if the file does not give one. A host port is necessary. The tool combines a range into one value; the runtime permits 64 for each container",
 	"Restart":         "Only `no`. Other values give a warning: the runtime has no restart policies",
 	"Scale":           "Only 1",
@@ -48,7 +49,6 @@ var settingNotes = map[string]string{
 	"Volumes":         "Bind sources must be in the project directory, unless you use `--allow-outside-mounts`",
 	"build.Args":      "The values are in the process list while the build runs (SECURITY.md T6)",
 	"build.Context":   "Must be in the project directory, unless you use `--allow-outside-mounts`",
-	"build.Platforms": "Only `linux/arm64`",
 }
 
 func groupText(r rule) string {

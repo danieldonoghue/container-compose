@@ -80,7 +80,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `oom_score_adj` | Not supported: warning |
 | `pid` | Not supported: error, `up` stops |
 | `pids_limit` | Not supported: warning |
-| `platform` | Supported. `linux/arm64`, or `linux/amd64` through Rosetta |
+| `platform` | Supported. `linux/arm64`, or `linux/amd64` through Rosetta. `pull`, the build and the image check use it too |
 | `ports` | Supported. The host IP is 127.0.0.1 if the file does not give one. A host port is necessary. The tool combines a range into one value; the runtime permits 64 for each container |
 | `post_start` | Not supported: error, `up` stops |
 | `pre_start` | Not supported: error, `up` stops |
@@ -134,7 +134,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `network` | Not supported: warning |
 | `no_cache_filter` | Not supported: warning |
 | `no_cache` | Supported |
-| `platforms` | Supported (the tool does it). Only `linux/arm64` |
+| `platforms` | Supported. One platform: `linux/arm64`, or `linux/amd64` through Rosetta. It must agree with `platform` of the service. Without it, the build uses `platform` of the service |
 | `privileged` | Not supported: error, `up` stops |
 | `provenance` | Not supported: warning |
 | `pull` | Supported |

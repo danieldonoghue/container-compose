@@ -115,8 +115,8 @@ func TestArgvGolden(t *testing.T) {
 	checkGolden(t, "build", must(BuildArgs(BuildSpec{Tag: "shop-api", Context: "/src/shop/api", Dockerfile: "/src/shop/api/Dockerfile",
 		Args: map[string]string{"VERSION": "1.2", "EQ": "a=b"}, Target: "dev", NoCache: true, Pull: true})))
 	checkGolden(t, "image-inspect", must(ImageInspectArgs("postgres:17")))
-	checkGolden(t, "image-pull", must(ImagePullArgs("postgres:17")))
-	checkGolden(t, "image-save", must(ImageSaveArgs("postgres:17", "/Users/x/state/projects/0123/image-abc")))
+	checkGolden(t, "image-pull", must(ImagePullArgs("postgres:17", "")))
+	checkGolden(t, "image-save", must(ImageSaveArgs("postgres:17", "/Users/x/state/projects/0123/image-abc", "")))
 	checkGolden(t, "volume-create", must(VolumeCreateArgs(VolumeSpec{Name: "web_data",
 		Labels: map[string]string{"dev.container-compose.project": "web", "dev.container-compose.volume": "data"}})))
 	checkGolden(t, "volume-delete", must(VolumeDeleteArgs("web_data")))
@@ -237,14 +237,20 @@ func TestBuildArgsReject(t *testing.T) {
 }
 
 func TestImageArgsReject(t *testing.T) {
-	if _, err := ImageSaveArgs("--all", "/tmp/x"); err == nil {
+	if _, err := ImageSaveArgs("--all", "/tmp/x", ""); err == nil {
 		t.Error("accepted an image that starts with '-'")
 	}
-	if _, err := ImageSaveArgs("alpine", "rel/x"); err == nil {
+	if _, err := ImageSaveArgs("alpine", "rel/x", ""); err == nil {
 		t.Error("accepted a relative output path")
 	}
-	if _, err := ImagePullArgs("alpine;id"); err == nil {
+	if _, err := ImagePullArgs("alpine;id", ""); err == nil {
 		t.Error("accepted a shell character")
+	}
+	if _, err := ImagePullArgs("alpine", "linux/s390x"); err == nil {
+		t.Error("accepted a platform that the runtime cannot run")
+	}
+	if args, _ := ImagePullArgs("alpine", "linux/amd64"); !slices.Contains(args, "linux/amd64") {
+		t.Errorf("platform not used: %q", args)
 	}
 }
 
