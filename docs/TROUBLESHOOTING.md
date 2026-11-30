@@ -46,6 +46,38 @@ volumes:
   db: {}
 ```
 
+## A pull from a private registry fails
+
+Example: `refusing insecure credential exchange: authorization server https://ghcr.io/token issued its
+own authentication challenge`.
+
+**Cause:** the runtime has no login for the registry. It does not use the credentials of
+`docker login`. Without a login, the registry refuses the anonymous token request for a private
+image, and the runtime gives this message.
+
+**Repair:** log in one time with the command of the runtime. container-compose then uses the login for
+each pull. For GitHub (`ghcr.io`), use a token with the `read:packages` scope. If your organization
+uses SAML SSO, authorize the token for the organization.
+
+```bash
+container registry login ghcr.io --username YOUR_GITHUB_USER --password-stdin
+```
+
+Type the token, then push Enter and Ctrl-D. With the GitHub CLI, you can give its token. First add the
+scope with `gh auth refresh -s read:packages`:
+
+```bash
+gh auth token | container registry login ghcr.io --username YOUR_GITHUB_USER --password-stdin
+```
+
+`container registry list` shows the logins.
+
+## `cannot exceed more than 64 port publish descriptors`
+
+The runtime permits 64 published ports or port ranges for each container. container-compose combines
+a range such as `10000-10099:10000-10099` into one value. If a service still has more than 64, `up`
+stops with a finding. **Repair:** use ranges for ports that follow each other, or publish fewer ports.
+
 ## A container cannot connect to a service on my Mac
 
 The tool adds `host.docker.internal` to each hosts file. It is the gateway address of the network of
