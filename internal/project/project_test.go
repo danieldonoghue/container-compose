@@ -1484,3 +1484,52 @@ func TestPortConflictInOneService(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// compose-go expands a shared node at each use, and alias keys and merge keys can hide ports from a
+// simple walk (third review of the port ranges, F2). A huge .env value must not make the count slow
+// (F3), and the count must add no "variable is not set" finding (F5).
+func TestPortCountSharedAndMerged(t *testing.T) {
+	full := "['127.0.0.1:1-65535:1-65535']"
+	for name, compose := range map[string]string{
+		"shared alias":   "x-a: &a " + full + "\nservices:\n  a: {image: alpine, ports: *a}\n  b: {image: alpine, ports: *a}\n  c: {image: alpine, ports: *a}\n",
+		"shared service": "x-s: &s {image: alpine, ports: " + full + "}\nservices:\n  a: *s\n  b: *s\n  c: *s\n",
+		"alias key":      "x-k: &k ports\nservices:\n  a: {image: alpine, *k : " + full + "}\n  b: {image: alpine, *k : " + full + "}\n  c: {image: alpine, *k : " + full + "}\n",
+		"root merge":     "x-r: &r {services: {a: {image: alpine, ports: " + full + "}, b: {image: alpine, ports: " + full + "}, c: {image: alpine, ports: " + full + "}}}\n<<: *r\n",
+		"services merge": "x-m: &m {a: {image: alpine, ports: " + full + "}, b: {image: alpine, ports: " + full + "}, c: {image: alpine, ports: " + full + "}}\nservices:\n  <<: *m\n",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": compose})
+		start := time.Now()
+		_, err := load(t, Options{})
+		if err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Errorf("%s: got %v", name, err)
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("%s: the refusal took %v", name, d)
+		}
+	}
+
+	var ports []string
+	for range 2000 {
+		ports = append(ports, "'${A}'")
+	}
+	writeProject(t, "big", map[string]string{
+		"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: [" + strings.Join(ports, ", ") + "]\n",
+		".env":         "A=" + strings.Repeat("7", 4<<20-16) + "\n",
+	})
+	start := time.Now()
+	load(t, Options{})
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("a huge .env value: the load took %v", d)
+	}
+
+	writeProject(t, "warn", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['${Q:-8080}:80']\n"})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range p.Findings {
+		if strings.Contains(f.Message, "variable is not set") {
+			t.Errorf("finding from the count: %v", f)
+		}
+	}
+}

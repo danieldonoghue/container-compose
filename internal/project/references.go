@@ -35,7 +35,6 @@ type refFile struct {
 // gets the size limit. compose-go decodes each file (!reset, !override, merge keys), so the check sees
 // the values that compose-go uses. Values must not use interpolation (SECURITY.md §4a).
 func checkReferences(ctx context.Context, dir string, files []string, env map[string]string) error {
-	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	ports := 0
 	queue := make([]refFile, 0, len(files))
 	for _, f := range files {
@@ -73,7 +72,7 @@ func checkReferences(ctx context.Context, dir string, files []string, env map[st
 			return Errorf("%s: %s", strconv.Quote(f.path), quoteMsg(err.Error()))
 		}
 		// Count before compose-go decodes the file: its decode already makes an entry for each port.
-		if ports += portCount(raw, lookup); ports > MaxPublishedPorts {
+		if ports += portCount(raw, env); ports > MaxPublishedPorts {
 			return Errorf("the Compose files publish more than %d ports; compose-go would make an entry for each one", MaxPublishedPorts)
 		}
 		model, err := fileModel(ctx, f.path)
@@ -297,96 +296,166 @@ func rawDocument(path string) (*yaml.Node, error) {
 	return first, nil
 }
 
-// portCount counts the ports of the port ranges of the services of one file, on the raw YAML. It
-// follows anchors and merge keys, each node one time. A value with ${...} is substituted from the
-// project environment. It cannot see each case (extends, the .env of an include), so the CLI also
-// limits the memory and time of the load.
-func portCount(doc *yaml.Node, lookup template.Mapping) int {
+// portCount counts the ports of the port ranges of the services of one file, on the raw YAML. compose-go
+// expands a shared node (an alias) at each use, so the count adds the count of a node at each use; a
+// cache keeps the walk linear. A value with ${...} is substituted from the project environment. It
+// cannot see each case (extends, the .env of an include), so the CLI also limits the load.
+func portCount(doc *yaml.Node, env map[string]string) int {
 	if doc == nil {
 		return 0
 	}
-	width := func(s string) int {
-		if v, err := template.Substitute(s, lookup); err == nil {
-			s = v
+	// A value longer than maxPortSpec cannot be a valid port, so it counts as one and its slow
+	// substitution is not necessary. The lookup always answers, so compose-go writes no warning.
+	const maxPortSpec = 128
+	lookup := func(k string) (string, bool) {
+		if v := env[k]; len(v) <= maxPortSpec {
+			return v, true
 		}
-		n := 1
-		for _, m := range rePortRange.FindAllStringSubmatch(s, -1) {
-			a, err1 := strconv.Atoi(m[1])
-			b, err2 := strconv.Atoi(m[2])
-			if err1 == nil && err2 == nil && b >= a && b-a < 1<<20 {
-				n = max(n, b-a+1)
+		return "x", true
+	}
+	widths := map[string]int{}
+	width := func(s string) int {
+		if n, ok := widths[s]; ok {
+			return n
+		}
+		v := s
+		if len(v) <= 4*maxPortSpec {
+			if r, err := template.Substitute(v, lookup); err == nil {
+				v = r
 			}
 		}
+		n := 1
+		if len(v) <= maxPortSpec {
+			for _, m := range rePortRange.FindAllStringSubmatch(v, -1) {
+				a, err1 := strconv.Atoi(m[1])
+				b, err2 := strconv.Atoi(m[2])
+				if err1 == nil && err2 == nil && b >= a && b-a < 1<<20 {
+					n = max(n, b-a+1)
+				}
+			}
+		}
+		widths[s] = n
 		return n
 	}
-	visited := map[*yaml.Node]bool{}
 	deref := func(n *yaml.Node) *yaml.Node {
-		for n != nil && n.Kind == yaml.AliasNode {
+		for i := 0; n != nil && n.Kind == yaml.AliasNode && i < 100; i++ {
 			n = n.Alias
 		}
 		return n
 	}
-	value := func(m *yaml.Node, key string) *yaml.Node {
-		for i := 0; i+1 < len(m.Content); i += 2 {
-			if m.Content[i].Value == key {
-				return deref(m.Content[i+1])
-			}
+	key := func(n *yaml.Node) string {
+		if n = deref(n); n != nil && n.Kind == yaml.ScalarNode {
+			return n.Value
 		}
-		return nil
+		return ""
 	}
-	total := 0
-	var service func(n *yaml.Node)
-	service = func(n *yaml.Node) {
+	isMerge := func(n *yaml.Node) bool { return n != nil && (n.Tag == "!!merge" || key(n) == "<<") }
+	// memo gives each node its count one time; -1 marks a node in progress (a loop counts 0).
+	memo := map[*yaml.Node]int{}
+	cached := func(n *yaml.Node, f func(*yaml.Node) int) int {
 		n = deref(n)
-		if n == nil || visited[n] {
-			return
+		if n == nil {
+			return 0
 		}
-		visited[n] = true
-		switch n.Kind {
-		case yaml.SequenceNode: // the value of a merge key can be a list of mappings
-			for _, c := range n.Content {
-				service(c)
+		if c, ok := memo[n]; ok {
+			return max(c, 0)
+		}
+		memo[n] = -1
+		c := f(n)
+		memo[n] = c
+		return c
+	}
+	// eachMerged calls f on each mapping of a merge value (one mapping or a list of them).
+	eachMerged := func(v *yaml.Node, f func(*yaml.Node) int) int {
+		v = deref(v)
+		if v == nil {
+			return 0
+		}
+		if v.Kind == yaml.SequenceNode {
+			total := 0
+			for _, c := range v.Content {
+				total += f(c)
 			}
-			return
-		case yaml.MappingNode:
-		default:
-			return
+			return total
 		}
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			key, val := n.Content[i], deref(n.Content[i+1])
-			switch {
-			case key.Value == "<<" || key.Tag == "!!merge":
-				service(val)
-			case key.Value == "ports" && val != nil && !visited[val]:
-				visited[val] = true
-				for _, e := range val.Content {
-					e = deref(e)
-					switch {
-					case e == nil:
-					case e.Kind == yaml.ScalarNode:
-						total += width(e.Value)
-					case e.Kind == yaml.MappingNode:
-						if pub := value(e, "published"); pub != nil && pub.Kind == yaml.ScalarNode {
-							total += width(pub.Value)
-						} else {
-							total++
+		return f(v)
+	}
+	var portList, service, services, root func(*yaml.Node) int
+	portList = func(n *yaml.Node) int {
+		return cached(n, func(n *yaml.Node) int {
+			total := 0
+			for _, e := range n.Content {
+				e = deref(e)
+				switch {
+				case e == nil:
+				case e.Kind == yaml.ScalarNode:
+					total += width(e.Value)
+				case e.Kind == yaml.MappingNode:
+					total += cached(e, func(m *yaml.Node) int {
+						for i := 0; i+1 < len(m.Content); i += 2 {
+							if v := deref(m.Content[i+1]); key(m.Content[i]) == "published" && v != nil && v.Kind == yaml.ScalarNode {
+								return width(v.Value)
+							}
 						}
-					}
+						return 1
+					})
 				}
 			}
-		}
+			return total
+		})
 	}
-	root := deref(doc)
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = deref(root.Content[0])
+	service = func(n *yaml.Node) int {
+		return cached(n, func(n *yaml.Node) int {
+			if n.Kind != yaml.MappingNode {
+				return 0
+			}
+			total := 0
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				switch k, v := n.Content[i], n.Content[i+1]; {
+				case isMerge(k):
+					total += eachMerged(v, service)
+				case key(k) == "ports":
+					total += portList(v)
+				}
+			}
+			return total
+		})
 	}
-	if root == nil || root.Kind != yaml.MappingNode {
-		return 0
+	services = func(n *yaml.Node) int {
+		return cached(n, func(n *yaml.Node) int {
+			if n.Kind != yaml.MappingNode {
+				return 0
+			}
+			total := 0
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				if k, v := n.Content[i], n.Content[i+1]; isMerge(k) {
+					total += eachMerged(v, services)
+				} else {
+					total += service(v)
+				}
+			}
+			return total
+		})
 	}
-	if services := value(root, "services"); services != nil && services.Kind == yaml.MappingNode {
-		for i := 1; i < len(services.Content); i += 2 {
-			service(services.Content[i])
-		}
+	root = func(n *yaml.Node) int {
+		return cached(n, func(n *yaml.Node) int {
+			if n.Kind == yaml.DocumentNode && len(n.Content) > 0 {
+				return root(n.Content[0])
+			}
+			if n.Kind != yaml.MappingNode {
+				return 0
+			}
+			total := 0
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				switch k, v := n.Content[i], n.Content[i+1]; {
+				case isMerge(k):
+					total += eachMerged(v, root)
+				case key(k) == "services":
+					total += services(v)
+				}
+			}
+			return total
+		})
 	}
-	return total
+	return root(doc)
 }
