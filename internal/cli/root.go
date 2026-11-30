@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"runtime/metrics"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,6 +61,64 @@ type Deps struct {
 	Environ    func() []string // for interpolation in the Compose file
 	StateDir   string          // empty: state.DefaultDir()
 	Poll       time.Duration   // attached up checks the containers at this interval; 0: one second
+	// The load of a hostile Compose file can use much memory and time (SECURITY.md T12). Zero values
+	// mean the defaults; OnLoadLimit nil means: write the error and exit.
+	LoadMemory  uint64
+	LoadTime    time.Duration
+	OnLoadLimit func(msg string)
+}
+
+const (
+	DefaultLoadMemory = 1 << 30
+	DefaultLoadTime   = time.Minute
+)
+
+// loadProject loads the Compose files under a watchdog. compose-go makes an entry for each port of a
+// range, and extends can repeat a range, so a count before the load cannot see each case.
+func (e *env) loadProject(ctx context.Context) (*project.Project, error) {
+	stop := e.guardLoad()
+	defer stop()
+	return project.Load(ctx, e.projectOptions())
+}
+
+func (e *env) guardLoad() (stop func()) {
+	mem, limit, onLimit := e.deps.LoadMemory, e.deps.LoadTime, e.deps.OnLoadLimit
+	if mem == 0 {
+		mem = DefaultLoadMemory
+	}
+	if limit == 0 {
+		limit = DefaultLoadTime
+	}
+	if onLimit == nil {
+		onLimit = func(msg string) {
+			fmt.Fprintln(os.Stderr, "Error: "+msg)
+			os.Exit(2)
+		}
+	}
+	done := make(chan struct{})
+	start := time.Now()
+	go func() {
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
+		sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+			}
+			metrics.Read(sample)
+			switch {
+			case sample[0].Value.Kind() == metrics.KindUint64 && sample[0].Value.Uint64() > mem:
+				onLimit(fmt.Sprintf("the Compose files need more than %d MiB of memory to load; the tool stops (large port ranges?)", mem>>20))
+				return
+			case time.Since(start) > limit:
+				onLimit(fmt.Sprintf("the load of the Compose files takes more than %v; the tool stops (large port ranges?)", limit))
+				return
+			}
+		}
+	}()
+	return func() { close(done) }
 }
 
 func defaultDeps() Deps {
@@ -191,7 +250,7 @@ func (e *env) projectOptions() project.Options {
 
 // load loads the project and writes the warnings. It gives an error if a finding stops the command.
 func (e *env) load(ctx context.Context, w io.Writer) (*project.Project, error) {
-	p, err := project.Load(ctx, e.projectOptions())
+	p, err := e.loadProject(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +273,7 @@ func (e *env) projectName(ctx context.Context) (string, error) {
 	if name, ok, err := project.ResolveName(po); ok || err != nil {
 		return name, err
 	}
-	p, err := project.Load(ctx, po)
+	p, err := e.loadProject(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -377,7 +436,7 @@ func (e *env) downCmd() *cobra.Command {
 			defer sr.Close()
 			// With a Compose file, down knows the state directory. With only -p, the project-id labels
 			// of the resources give the directories, so down removes the hosts and secret files too.
-			p, err := project.Load(cmd.Context(), e.projectOptions())
+			p, err := e.loadProject(cmd.Context())
 			if err != nil || p.Name != name {
 				ids, err := o.ProjectIDs(cmd.Context(), name)
 				if err != nil {
@@ -512,7 +571,7 @@ func (e *env) projectAndName(ctx context.Context) (*project.Project, string, err
 	if e.loaded != nil {
 		return e.loaded, name, nil
 	}
-	if p, err := project.Load(ctx, e.projectOptions()); err == nil && p.Name == name {
+	if p, err := e.loadProject(ctx); err == nil && p.Name == name {
 		e.loaded = p
 		return p, name, nil
 	}
@@ -638,7 +697,7 @@ func (e *env) secretCmd() *cobra.Command {
 		Short: "Manage the external secrets of the project in the macOS keychain",
 	}
 	project := func(cmd *cobra.Command) (string, error) {
-		p, err := project.Load(cmd.Context(), e.projectOptions())
+		p, err := e.loadProject(cmd.Context())
 		if err != nil {
 			return "", err
 		}
@@ -763,7 +822,7 @@ func (e *env) configCmd() *cobra.Command {
 		Short: "Show the normalised project and the unsupported settings",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			p, err := project.Load(cmd.Context(), e.projectOptions())
+			p, err := e.loadProject(cmd.Context())
 			if err != nil {
 				return err
 			}

@@ -406,3 +406,35 @@ func TestUpAttachedCtrlC(t *testing.T) {
 		t.Errorf("stderr %q", errOut.String())
 	}
 }
+
+// The watchdog stops a load that uses too much memory or time (review of the port ranges, F2 to F4).
+func TestLoadWatchdog(t *testing.T) {
+	for name, deps := range map[string]Deps{
+		"memory": {LoadMemory: 1, LoadTime: time.Hour},
+		"time":   {LoadMemory: 1 << 40, LoadTime: time.Millisecond},
+	} {
+		got := make(chan string, 1)
+		deps.OnLoadLimit = func(msg string) { got <- msg }
+		e := &env{deps: deps}
+		stop := e.guardLoad()
+		select {
+		case msg := <-got:
+			if !strings.Contains(msg, "the tool stops") {
+				t.Errorf("%s: message %q", name, msg)
+			}
+		case <-time.After(2 * time.Second):
+			t.Errorf("%s: the watchdog did not stop the load", name)
+		}
+		stop()
+	}
+	got := make(chan string, 1)
+	e := &env{deps: Deps{OnLoadLimit: func(msg string) { got <- msg }}}
+	stop := e.guardLoad()
+	time.Sleep(200 * time.Millisecond)
+	stop()
+	select {
+	case msg := <-got:
+		t.Errorf("the default limits stopped a normal load: %q", msg)
+	default:
+	}
+}
