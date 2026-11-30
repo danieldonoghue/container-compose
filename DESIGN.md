@@ -291,7 +291,9 @@ The design uses these two facts.
    the usual sequence. After each start, the tool writes the hosts files again. If a file changed, the
    tool waits 1 s before it continues, so the reload of CoreDNS (500 ms) is complete before a dependent
    starts.
-7. `down` removes the DNS container and the DNS directory. `stop` without services stops it too.
+7. `down` removes the DNS container and the DNS directory. `stop` without services stops it too. Both
+   take the DNS container **first**: stopped last, after the other containers on its networks, it
+   broke vmnet (APPLE_CONTAINER.md §4).
 
 Properties and limits:
 
