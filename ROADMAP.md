@@ -144,8 +144,9 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] `discovery: dns`: a CoreDNS container for each project (pinned by digest), one view and one
   hosts file for each network, and a `resolv.conf` that changes in place. A new address of a service or
   of the DNS container makes no container again (DESIGN.md §8)
-- [x] `down` and `stop` stop the containers on two or more networks first. A restarted container on two
-  networks that was stopped last broke vmnet until a `sudo` repair (APPLE_CONTAINER.md §4)
+- [x] `down` stops all containers before it deletes them, and stops the containers on two or more
+  networks first. A restarted container on two networks that stopped after the other containers on its
+  networks were deleted broke vmnet until a `sudo` repair (APPLE_CONTAINER.md §4)
 
 ## ⬜ Later
 
@@ -159,6 +160,10 @@ At the end of this milestone, the supported service settings were: `image`, `com
   those). When a dependency gets a new address, `up` makes the dependent containers again. Between two
   `up` runs, a dependent of a restarted service has a stale hosts file. `ps` shows it as
   `running (stale hosts)`. The `dns` mode does not have this limit.
+- vmnet: `down` decreases the risk of the failure in APPLE_CONTAINER.md §4, but cannot remove it. A
+  rollback deletes the containers that it made one after the other. On an external network, a `down` of
+  another project can leave a container of this project as the last one. Manual `container stop` and
+  `container delete` commands can also cause it. The repair is in docs/TROUBLESHOOTING.md.
 - `dns` mode: names change only at `up`, `start` or `restart`, not after a `container start` outside the
   tool. The DNS container uses about 200 MB. A client on network N can resolve a service that is only
   on another network, if another service with first network N is on that network (DESIGN.md §8).

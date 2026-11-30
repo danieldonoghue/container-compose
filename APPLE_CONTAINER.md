@@ -258,9 +258,10 @@ not contain `=`.
   and in hosts mode (a CoreDNS service with clients). Each step is necessary: without the restart, or
   without the traffic after it, or when the container is stopped while the other containers still
   exist, nothing fails (12 variants). A probable cause is apple/container#2051: the NAT bridge of a
-  network goes away with its last attachment, and two networks can share one bridge. Thus `down` and
-  `stop` stop each running container on two or more networks first (two runs of the failing scenario
-  then passed).
+  network goes away with its last attachment, and two networks can share one bridge. Thus `down`
+  stops all containers before it deletes the first one, and stops the DNS container and the other
+  containers on two or more networks first. Two runs of the failing scenario, and one run with two
+  containers that are both on two networks, then passed. A rollback also stops before it deletes.
 
 ### IP addresses [run]
 
