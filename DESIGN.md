@@ -40,7 +40,7 @@ runtime has and does not have. [SECURITY.md](SECURITY.md) gives the security mod
 | D5 | Logs with `log/slog` from the standard library | No dependency |
 | D6 | Find resources by **labels**, not by name patterns | The runtime has no project concept and no label filter. Labels are reliable |
 | D7 | Name resolution with a **generated `/etc/hosts`** for each container (default) | By default, the runtime has no DNS for containers. This method needs no change to the host (see §8) |
-| D8 | (Not possible now.) An optional `dns` mode that uses the DNS of the runtime | A test showed that the built-in DNS resolves container names only after `sudo container system dns create <domain>`, which changes macOS networking (rule 8). Thus the tool has only the `hosts` mode. `x-container-compose: {discovery: ...}` gives an error finding (APPLE_CONTAINER.md §4) |
+| D8 | An optional `dns` mode (`x-container-compose: {discovery: dns}`): a CoreDNS container for each project, image `docker.io/coredns/coredns:1.15.0` pinned by its digest `sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26` (released 2026-10-21) | The built-in DNS of the runtime needs `sudo container system dns create <domain>`, which changes macOS networking (rule 8). A DNS server in a container needs no change to the host. CoreDNS is mature, needs no image build, and has the `hosts` (with reload) and `view` plugins. The VM costs about 200 MB (APPLE_CONTAINER.md §4). The digest makes sure that the image is the tested one. See §8 |
 | D9 | Published ports bind to **127.0.0.1** if the file gives no host IP | This is safer than the 0.0.0.0 default of the runtime. It is different from Docker, so we document it (docs/DIFFERENCES.md). A host IP that is not a loopback address gives a warning |
 | D10 | The orchestrator does health checks with `container exec` | The runtime has no health checks |
 | D11 | One-shot services (for `service_completed_successfully`) start **attached** | `inspect` does not give exit codes |
@@ -212,8 +212,8 @@ label is from an earlier version; both agree (SECURITY.md T9).
 ## 8. Name resolution between services
 
 The runtime gives each container an IP address when it starts, and a new IP address at each restart.
-By default, it has no name resolution (APPLE_CONTAINER.md §4). Thus the tool has one mode: generated
-hosts files. A DNS mode is not possible now (D8).
+By default, it has no name resolution (APPLE_CONTAINER.md §4). Thus the tool has two modes: generated
+hosts files (the default), and a DNS container for each project (`discovery: dns`, D8).
 
 ### `hosts` mode (default)
 
@@ -243,8 +243,8 @@ Properties and limits:
   **not** resolve other services, also when they run. The documentation tells the user: "Put each
   service that you connect to in `depends_on`." This rule keeps the content stable, so a changed hash
   always means a stale file.
-- The tool cannot change the mounted file while the container runs (see the test in
-  APPLE_CONTAINER.md §4). If a dependency gets a new IP address (after a restart or after the tool makes
+- The tool does not change a mounted hosts file. A rename breaks the mount, and an in-place change is
+  not atomic (APPLE_CONTAINER.md §4). If a dependency gets a new IP address (after a restart or after the tool makes
   it again), the hash of the dependent changes. `up` then makes the dependent container again, in
   dependency sequence ("Removed (name resolution changed)").
 - `up` removes the hosts files that no container of the project uses. `down` removes all hosts files of
@@ -253,13 +253,55 @@ Properties and limits:
 - The runtime has no `--hostname`. It uses the first label of the container name as the hostname.
   Thus a service with `hostname:` gets the container name `<hostname>.<project>-<service>-1` (§6).
 
-### `dns` mode (not possible now)
+### `dns` mode (`x-container-compose: {discovery: dns}`)
 
-A test answered open question 2: the built-in DNS of the runtime resolves container names only after
-an administrator runs `sudo container system dns create <domain>`. That command writes
-`/etc/resolver/<domain>`, which is a change to macOS networking. CLAUDE.md rule 8 forbids it for normal
-use. Thus the tool has only the `hosts` mode (D8). If a later runtime version serves names without
-this step, examine this decision again.
+The tool runs one CoreDNS container for the project. A running container sees an in-place change of a
+file that is mounted with `-v`, and a directory mount shows an atomic rename (APPLE_CONTAINER.md §4).
+The design uses these two facts.
+
+1. **The DNS container** has the name `<project>-dns` and the labels `project`, `project-id`, `role=dns`,
+   `version` and `config-hash`. It has no service label. It uses the image of D8, 1 CPU and 256 MiB.
+   It is on each network of each service of the project, so `up` makes all these networks, also for
+   `up <service>`. It publishes no port. Its command is `-conf /etc/ccdns/Corefile`.
+2. **The DNS directory** `<state>/…/dns/` is mounted read-only at `/etc/ccdns`. It holds:
+   - `Corefile`: for each network (sorted by name), one server block with a `view` for the subnet of
+     the network (`incidr(client_ip(), '<subnet>')`), the `hosts` plugin for the file of that network
+     (`ttl 5`, `reload 500ms`, `fallthrough`) and `forward . /etc/resolv.conf`. A last block without a
+     view only forwards. The subnets come from `network list` and are parsed as prefixes;
+   - `hosts-<h>` for each network (`<h>` is from the sha256 of the network name). The tool writes it
+     with an atomic rename. CoreDNS reloads it.
+3. **The hosts file of a network N** has a line `<ip> <service> <container> <aliases on that network>`
+   for each running container of the project on N. Then it has the containers on the other networks of
+   the services whose first network is N, with the address on that network. The first network of a
+   client chooses its DNS address (item 4), so this gives a client the names on all its networks. A name
+   that is already in the file is not added again. Thus a client on N can also resolve a service that
+   is only on another network M, if another client with first network N is on M. The address is then
+   not reachable. Docker Compose gives no address in that case.
+4. **Each service container** mounts `<state>/…/resolv-<h>` (for its first network) read-only at
+   `/etc/resolv.conf`. The file has one line: `nameserver <address of the DNS container on N>`. The tool
+   changes the file **in place** (it must not rename it, which breaks a one-file mount). The mount
+   path never changes, so a new DNS address does not make a container again. The change is not atomic,
+   but the tool changes it only after a restart of the DNS container.
+5. **The generated `/etc/hosts`** of each service stays, without the lines of other services. It has
+   `localhost`, the names of the container itself, `extra_hosts` and `host.docker.internal`. Its content
+   does not depend on addresses, so it never becomes stale.
+6. **Sequence of `up`** (also `start` and `restart`): make the networks; make or start the DNS
+   container (make it again if its `config-hash` changed: the image, the networks or the `Corefile`);
+   read its addresses; write the `resolv-<h>` files; write the hosts files. Then the services start in
+   the usual sequence. After each start, the tool writes the hosts files again. If a file changed, the
+   tool waits 1 s before it continues, so the reload of CoreDNS (500 ms) is complete before a dependent
+   starts.
+7. `down` removes the DNS container and the DNS directory. `stop` without services stops it too.
+
+Properties and limits:
+
+- Each service resolves each running service on its networks, not only its `depends_on` services.
+- A restarted service gets a new address, and the other services see it after the next `up`, `start` or
+  `restart`, with no new container. A `container start` outside the tool does not update the files.
+- A name resolves only while the DNS container runs. A query to an unknown name goes to the DNS of the
+  runtime (the gateway).
+- The DNS container is also on external networks of the project. A container of another project on such
+  a network can ask it for the names of this project.
 
 ## 9. Runtime adapter
 
@@ -298,7 +340,7 @@ exit code of the command.
 ## 11. Configuration for this tool only
 
 The only configuration is the top-level extension `x-container-compose` (other tools ignore it) and the
-flags. The settings are `discovery: hosts` (the only mode; `dns` gives an error) and `strict: true|false`. There are no other configuration
+flags. The settings are `discovery: hosts|dns` (§8) and `strict: true|false`. There are no other configuration
 files.
 
 ## 12. Tests
