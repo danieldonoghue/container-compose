@@ -66,7 +66,7 @@ internal/validate/          checks for identifiers, hostnames, IPs, ports, paths
 internal/plan/              dependency graph and execution plans (pure; no runtime calls)
 internal/runtime/           Runtime interface and Apple CLI adapter (the ONLY package that runs commands)
 internal/runtime/fake/      Runtime in memory, for unit tests
-internal/orchestrate/       up, down, start, stop and others: runs plans with a Runtime; hosts files (hosts.go)
+internal/orchestrate/       up, down, start, stop and others: runs plans with a Runtime; hosts files (hosts.go), the DNS container (dns.go)
 internal/imagehealth/       reads the HEALTHCHECK of an image from its OCI tar
 internal/state/             the state directory of the user; safe file writes (os.Root)
 internal/version/           the version and commit, set by the linker
@@ -124,6 +124,7 @@ compose files + .env + environment
 | Container | `<project>-<service>-<n>`, or `<hostname>.<project>-<service>-<n>` with `hostname:` | It must obey the runtime rule and be 63 characters or less. A dot only separates the hostname: the runtime uses the first label of the name as the hostname. `container_name` from the file has no dots. If it is too long, the tool gives an error |
 | Network | `<project>_<network>` (lowercase) | It must obey the runtime rule for networks |
 | Volume | `<project>_<volume>`, or the `name:` of an `external` or named volume | It must obey the runtime rule for volumes |
+| DNS container (`discovery: dns`) | `<project>-dns` | It has no service label. A `container_name` with this name is refused in dns mode |
 | Image that we build | `<project>-<service>` (tag `latest`), if `image:` is not set | `up` builds it if it does not exist, or with `--build`. Builds run one at a time. The context and the Dockerfile get the T8 checks |
 
 The tool accepts `container_name:` only if it passes the same validation. With `container_name:`, `n`
@@ -140,13 +141,15 @@ Labels. The keys obey the stricter rule for network labels. The values never con
 | `dev.container-compose.hosts-hash` | sha256 of the hosts file of the container. The tool uses it to find stale name resolution |
 | `dev.container-compose.version` | tool version |
 | `dev.container-compose.project-id` | `state.ProjectID`: a hash of the canonical project directory and the project name |
-| `dev.container-compose.container-name` | the `container_name` from the file (only if it is set) |
+| `dev.container-compose.container-name` | the container name, if `container_name` or `hostname` is set in the file |
+| `dev.container-compose.role` | `dns` for the DNS container (the only value) |
 | `dev.container-compose.stop-signal` / `.stop-timeout` | `stop_signal` and `stop_grace_period` (seconds), so `stop` and `down` use them also without the file |
 | `dev.container-compose.network-name` | the `name:` of a network from the file (only if it is set and the network is not external) |
 | `dev.container-compose.volume-name` | the `name:` of a volume from the file (only if it is set and the volume is not external) |
 
 Ownership: a project owns a resource only if **both** the name and the project label agree. For a
-container, the name must be `<project>-<service>-1`, or the value of the `container-name` label. For a
+container, the name must be `<project>-<service>-1`, or the value of the `container-name` label. The
+DNS container must have the `role` label `dns`, no service label, and the name `<project>-dns`. For a
 network or a volume, the name must be `<project>_<key>`, or the value of the `network-name` or
 `volume-name` label. An external network or volume has no labels, so the project never owns it. `down` never
 deletes a resource that has a correct name but no label. The `project-id` label must agree with the
@@ -194,7 +197,8 @@ label is from an earlier version; both agree (SECURITY.md T9).
   more. `down` keeps the cache. The image is
   untrusted input: its check gets the same validation as a check from the file. If neither has a
   check, `up` gives an error.
-- **Wait:** no fixed delays. Each wait polls at a short fixed interval and stops at a time limit
+- **Wait:** no fixed delays, except one: in dns mode, after a start that changes the names, the tool
+  waits 1 s for the reload of CoreDNS (§8, item 6). Each other wait polls at a short fixed interval and stops at a time limit
   (`--wait-timeout`, default 120 s). Health checks use their own `interval`, `timeout`, `retries`,
   `start_period` and `start_interval`. Each wait stops when the context is cancelled (Ctrl-C).
 - **Failure and rollback:** the executor keeps a journal of the resources that it made. If a step fails,
@@ -202,9 +206,10 @@ label is from an earlier version; both agree (SECURITY.md T9).
   1. It does not start new work.
   2. It waits until the steps in progress complete.
   3. It shows which service failed and why, with the last lines of the log.
-  4. It reverses the journal, from the last item to the first item. It stops and deletes the containers
-     that it made. It deletes the networks that it made. It never deletes volumes. It stops the existing
-     containers that it only started.
+  4. It reverses the journal. First it stops, at the same time, each running container that it made or
+     only started (§8, item 7). Then it deletes the containers that it made (a new DNS container first),
+     then the networks that it made. It never deletes volumes. The containers that it only started stay,
+     stopped.
 - **`up` more than one time:** if a container runs and its `config-hash` and `hosts-hash` agree, the tool
   does not change it. If the container is stopped, the tool starts it. If a hash is different, the tool
   makes the container again.
@@ -297,7 +302,7 @@ The design uses these two facts.
    so does Ctrl-C after an attached `up` of all services: that Ctrl-C stops each container of the
    project, the same as `stop` (also a service of another profile and an orphan). After `up <service>`, Ctrl-C leaves it for
    the other services. `up` writes a `resolv-<h>` file only for a first network of a service, and
-   removes each one that no container mounts. Both
+   removes each one that no container mounts. `down` and `stop`
    start all stops **at the same time** (`stopAll`), and `down` deletes only after all stops. A
    restarted container on two networks that stopped after the other containers on its networks broke
    vmnet (APPLE_CONTAINER.md §4). The DNS container is first in the sequence of the starts and the
@@ -321,7 +326,8 @@ Properties and limits:
 
 `internal/runtime/runtime.go` has the `Runtime` interface. It has methods for containers (list,
 inspect, create, start, attached start, stop, stop with a signal, exec, interactive exec, logs, delete),
-networks and volumes (list, create, delete), and images (digest, pull, save, build).
+networks and volumes (list, create, delete), and images (digest, the digests of all local images, pull,
+save, build; pull, save and build take a platform).
 
 - `ContainerSpec` is a typed struct (image, entrypoint, command, env file, mounts, ports, networks,
   labels, resources and others). It is never a list of raw flags. Pure functions such as
@@ -344,7 +350,8 @@ networks and volumes (list, create, delete), and images (digest, pull, save, bui
 | `ps [-a] [--format json]` | Project containers from labels, with state, ports and a stale mark |
 | `logs [-f] [-n N] [svc…]` | Each line has a service prefix. It uses colors on a TTY. One goroutine for each container |
 | `exec [-T] svc cmd…` | `container exec -i [-t]` on the first container of the service. It gives the exit code of the command |
-| `build [svc…]` / `pull [svc…]` | Images only |
+| `build [svc…]` / `pull [svc…]` | Images only. They use the platform of the service |
+| `secret set NAME` / `secret rm NAME` | An external secret in the macOS login keychain (D20). `/usr/bin/security` asks for the value |
 | `config` | Shows the normalised model and the findings. Use it to examine a file |
 | `version` | Tool version, commit and Go version |
 

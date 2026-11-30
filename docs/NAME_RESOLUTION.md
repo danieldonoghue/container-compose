@@ -14,7 +14,7 @@ DESIGN.md §8 tells how the two modes operate inside.
 |---|---|---|
 | Names that a service can resolve | Only the services in its `depends_on` (also their dependencies) | Each running service on its networks |
 | A service gets a new address (restart) | `up` makes its dependents again | The names change in about 1 s. No container is made again |
-| Extra cost | None | One more VM: about 200 MB of memory. `up` waits about 1 s after each service start that changes the names |
+| Extra cost | None | One more VM with 256 MiB (a test with 200 MiB used about 200 MB on the Mac). `up` waits about 1 s after each service start that changes the names |
 | Image | None | `docker.io/coredns/coredns:1.15.0`, pinned by its digest. `up` pulls it one time |
 | Names of external hosts (for example `github.com`) | The DNS of the runtime | Forwarded to the DNS of the runtime |
 
@@ -111,7 +111,8 @@ so that `web` can resolve `proxy` on `front`. `db` gets the same answers. To pre
   names of the services that started before it.
 - If you start or restart a container with the `container` command, the names change at the next `up`,
   `start` or `restart` of this tool.
-- If the DNS container stops, no name of the project resolves. `up` starts it again, and each service
+- If the DNS container stops, no name resolves in the services, also no external name such as
+  `github.com`. `up` starts it again, and each service
   then uses its new address. No service is made again.
 
 ## Check the names

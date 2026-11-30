@@ -59,8 +59,8 @@ rule in this document weaker, write the reason here.
    relation between a service and its file is only in memory and in labels.
 4. **All file operations below the state root use `os.Root`** (Go 1.24 or later). `os.Root` rejects `..`,
    absolute paths and symlinks that go out of the root. To write a file:
-   1. Make a temporary file with `O_EXCL|O_NOFOLLOW` and mode `0600`. Hosts files use mode `0644`, because
-      the container reads them.
+   1. Make a temporary file with `O_EXCL|O_NOFOLLOW` and mode `0600`. Hosts files, the files in `dns/`
+      and the `resolv-…` files use mode `0644`, because a container reads them. They hold no secret.
    2. Write the content.
    3. Do `fsync`.
    4. Do `Rename` in the root.
@@ -89,6 +89,11 @@ Validation occurs after interpolation and before the plan. All rules are allow-l
 | IP address | `net/netip.ParseAddr`, no zone. We write the parsed value to the output, not the input string |
 | Environment variable name | `^[A-Za-z_][A-Za-z0-9_]*$`. Values: all bytes except NUL, CR and LF (the env file has one line for each variable, D15) |
 | Label key and value (our labels) | Key: the rule for network labels. Value: printable characters, no `=`, 1024 characters or less |
+| `dns` | IP addresses (`netip`), 8 or less. The parsed value goes to argv as `--dns=<ip>` |
+| `dns_search` | Host names (the hostname rule), 6 or less, as `--dns-search=<name>` |
+| `dns_opt` | `^[a-z][a-z0-9-]{0,31}(:[0-9]{1,4})?$` (for example `ndots:2`), 16 or less, as `--dns-option=<opt>` |
+| MAC address (`mac_address`) | Six hexadecimal pairs with `:`, unicast, not all zeros. The lowercase form goes into `--network <name>,mac=<mac>`, so no `,` can add an option. Unique on each network |
+| Build tags and labels | Tags: the image reference rule, 16 or less. Labels: the rule of service labels |
 | Port | 1 to 65535. Protocol `tcp` or `udp`. Host IP through `netip`. Ranges must have the same length |
 | Image reference | Letters, digits and `._-/:@` only. It must not start with `-`. 255 characters or less. The runtime parses the full grammar of distribution references; this check only makes the value safe in argv |
 | Bind source | Absolute after resolution relative to the project directory. It must exist. The T8 checks apply |

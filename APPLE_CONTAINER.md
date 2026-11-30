@@ -8,7 +8,7 @@ uses.
 | Runtime | `container` CLI **1.7.1**, commit `a15b460` (release build) |
 | Host | macOS 27.2.1 (26B131), arm64 |
 | Source | <https://github.com/apple/container> at `a15b460`. The paths in this document are relative to that tree |
-| Date | 2026-11-29 |
+| Date | 2026-11-29, with tests added on 2026-11-30 |
 
 Each finding has one of these marks:
 
@@ -248,7 +248,7 @@ not contain `=`.
   InternetSharing` (launchd starts it again on demand), then `container system stop` and `container
   system start`, repaired it. A network that did not complete stays as a record that `network list`
   does not show and `network delete` cannot delete. To remove it, create the network again with the
-  same name, then delete it. Every runtime call of the tool has a time limit for this reason
+  same name, then delete it. Each short runtime call of the tool has a time limit for this reason
   (SECURITY.md T12).
 - **The trigger of this failure** [run, 2026-11-30, reproduced seven times]: a running container on
   two networks is restarted (`stop`, then `start`), then other containers send traffic to it (in the
@@ -306,7 +306,8 @@ gives `NXDOMAIN` [run].
   queries through the gateway. It resolves `<container-id>.<domain>` **only if** a default domain is set.
   To set it, write `[dns] domain = "test"` in `~/.config/container/config.toml`. Then do
   `container system stop` and `container system start` (`docs/networking.md:11-49`,
-  `Utility.swift:283-324`). This is a **user** setting.
+  `Utility.swift:283-324`). This is a **user** setting. But the domain alone is not sufficient (see
+  the test below).
 - For the *Mac* to resolve these names too, an administrator must do
   `sudo container system dns create <domain>`. This command writes `/etc/resolver/<domain>`. That is a
   change to macOS networking, and we must not do it.
@@ -340,7 +341,7 @@ gives `NXDOMAIN` [run].
 
 **Conclusion:** By default, the runtime does **not** resolve Compose service names. `container-compose`
 must supply this function (see DESIGN.md §8). The built-in DNS needs an administrator step, so it is
-not an option for the tool (the test below, D8).
+not an option for the tool (the test above). The tool uses a DNS container instead (D8).
 
 ### Mount of a generated `/etc/hosts` [run]
 
@@ -361,7 +362,7 @@ behavior, because an update of the runtime can change it.
 
 ### A DNS server in a container [run]
 
-We tested a DNS server for each project on a custom network (for the plan in ROADMAP.md "Later").
+We tested a DNS server for each project on a custom network, for the `dns` mode (DESIGN.md §8).
 
 | Test | Result |
 |---|---|
@@ -370,7 +371,6 @@ We tested a DNS server for each project on a custom network (for the plan in ROA
 | A change of the hosts file on the host (atomic rename) | The containers resolve the new address after the reload, with no restart |
 | `--memory 64M` | Refused: `minimum memory amount allowed is 200 MiB` |
 | Cost of CoreDNS with `--cpus 1 --memory 200M` | Start in 0.9 s. In the VM: 57 MiB and 0.1 % CPU when idle. On the host: 197 MB footprint of the VM process. An idle Alpine VM with 1 GiB used 166 MB |
-
 | CoreDNS 1.15.0 by digest (`coredns/coredns:1.15.0@sha256:…`) | It operates. `list` shows the reference without the tag |
 | One `view` with `incidr(client_ip(), '<subnet>')` for each network, the DNS container on two networks | A client on each network gets the address of its own network for the same name. An unknown name gives NXDOMAIN. External names resolve |
 | A hosts file with the same size, changed with an atomic rename, `reload 500ms` | The new address after 0.3 s |
@@ -379,6 +379,16 @@ We tested a DNS server for each project on a custom network (for the plan in ROA
 The `--dns` address is fixed when the container is made. The DNS container gets a new address at each
 restart (above). A mounted `/etc/resolv.conf` that the tool changes in place avoids this (see "Mount of a
 generated `/etc/hosts`").
+
+### DNS options and MAC addresses [run, 2026-11-30]
+
+| Test | Result |
+|---|---|
+| `--dns a --dns b --dns-search x --dns-search y --dns-option ndots:2 --dns-option timeout:3` | `/etc/resolv.conf` has the two `nameserver` lines, `search x y` and `options ndots:2 timeout:3` |
+| `--network default,mac=02:11:22:33:44:55` | The container has this address on `eth0` |
+| `mac=zz:11` | Refused: `invalid MAC address format` |
+| `mac=01:00:5e:00:00:01` (a multicast address) | Accepted by `create`, but the start fails (`ipLinkSet`). The tool must refuse it |
+| Two containers on one network with the same MAC address (`mac=02:42:ac:11:00:77`) | Both start. A `ping` from one to the other gives 100 % packet loss. The tool refuses the same address twice |
 
 ### Port publishing [src]
 
@@ -460,7 +470,7 @@ Test [run]: a small HTTP server on the Mac, bound to one address at a time, and 
 ## 6. Images and build [src]
 
 - `container image pull [--platform|--arch|--os] [--scheme] <ref>`. `image list --format json`.
-- `container build -t <tag> [-f file] [--build-arg k=v] [--target] [--no-cache] [--pull] [--platform] [-l] <context>`.
+- `container build -t <tag> [-t <tag>…] [-f file] [--build-arg k=v] [--target] [--no-cache] [--pull] [--platform] [-l k=v] [--ssh default] [--secret …] <context>`.
   It uses `Dockerfile`. If there is no `Dockerfile`, it uses `Containerfile`. `build` starts the builder
   VM itself. By default, the builder VM gets 2 CPUs and 2 GiB of memory.
 - The default registry domain is `docker.io` (`[registry] domain`). Thus short names such as
@@ -476,15 +486,6 @@ Test [run]: a small HTTP server on the Mac, bound to one address at a time, and 
 | `build --ssh default`, `RUN --mount=type=ssh` | The agent socket is at `/run/buildkit/ssh_agent.0` |
 | `build --ssh <other value>` | Refused: `only --ssh default is currently supported` |
 | `image save --platform linux/arm64` of an image with only amd64 | Refused: `has no content for platform linux/arm64`. With `--platform linux/amd64` it operates |
-
-### DNS options and MAC addresses [run, 2026-11-30]
-
-| Test | Result |
-|---|---|
-| `--dns a --dns b --dns-search x --dns-search y --dns-option ndots:2 --dns-option timeout:3` | `/etc/resolv.conf` has the two `nameserver` lines, `search x y` and `options ndots:2 timeout:3` |
-| `--network default,mac=02:11:22:33:44:55` | The container has this address on `eth0` |
-| `mac=zz:11` | Refused: `invalid MAC address format` |
-| `mac=01:00:5e:00:00:01` (a multicast address) | Accepted by `create`, but the start fails (`ipLinkSet`). The tool must refuse it |
 
 ---
 
@@ -539,7 +540,8 @@ nofile=1024:2048`, `--shm-size 128M` and a label key with capital letters operat
 These options are available: `--entrypoint` (one string), `-w`, `-e KEY=VALUE`, **`-e KEY` (the value
 comes from the environment of the process that calls `container`)**, `--env-file`, `-u name|uid[:gid]`,
 `--uid`, `--gid`, `-c/--cpus`, `-m/--memory`, `--platform`, `--read-only`, `--tmpfs`, `--cap-add`,
-`--cap-drop`, `--ulimit`, `--shm-size`, `--init`, `-i`, `-t`, `--rm`, `--cidfile`.
+`--cap-drop`, `--ulimit`, `--shm-size`, `--init`, `-i`, `-t`, `--rm`, `--cidfile`, `--dns`, `--dns-search`,
+`--dns-option`, `--no-dns`, and `mac=` in `--network` (see §4).
 
 ---
 
@@ -581,10 +583,10 @@ values: a container started correctly after the tool deleted the file.
 
 | Docker function | Apple Container 1.7.1 | Effect on container-compose |
 |---|---|---|
-| Embedded DNS for service names | Not by default. Optional global domain | We supply name resolution (a generated hosts file) |
-| Stable IP addresses after a restart | No | Hosts files become stale. We make the dependent containers again (DESIGN.md §8) |
+| Embedded DNS for service names | Not by default. Optional global domain, which needs an administrator step | We supply name resolution: generated hosts files (default), or a CoreDNS container with `discovery: dns` (DESIGN.md §8) |
+| Stable IP addresses after a restart | No | Hosts mode: hosts files become stale, and we make the dependent containers again. Dns mode: the names change in the DNS container, with no new container (DESIGN.md §8) |
 | `--add-host`, `--hostname` | No | `extra_hosts` goes into the generated hosts file. `hostname` goes into the container name |
-| Network aliases | Fully qualified names only, with a domain | `aliases` go into the generated hosts files |
+| Network aliases | Fully qualified names only, with a domain | `aliases` go into the generated hosts files or the DNS answers |
 | Health checks | No | The orchestrator does them with `exec` |
 | Restart policies | No | We report each `restart` value other than `no` as not supported |
 | Label filters | No | We filter the output of `list --format json` ourselves |
@@ -600,4 +602,4 @@ values: a container started correctly after the tool deleted the file.
 
 ## Open questions
 
-(No open questions remain. The answered questions keep their numbers, because other documents refer to them.)
+No open questions remain. Each answer is in the section of its topic, with the mark [run] or [src].

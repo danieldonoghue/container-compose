@@ -12,15 +12,17 @@ container-compose up -d      # standalone
 > `v0.1.1`. The tool is tested with `container` 1.7.1 on real projects.
 >
 > - Commands: `up` (with or without `-d`, `--build`, `--dry-run`), `down`, `start`, `stop`,
->   `restart`, `ps`, `logs`, `exec`, `build`, `pull`, `config`, `secret` and `version`.
+>   `restart`, `ps`, `logs`, `exec`, `build`, `pull`, `config`, `secret`, `version` and `completion`.
 > - Services can use images or builds, `environment` and `env_file`, ports (127.0.0.1 by default),
 >   volumes, bind mounts, networks, health checks (also from the image) and `depends_on`.
 > - Services can also use secrets and configs (external secrets come from the macOS keychain),
 >   resource limits, `hostname`, `user` and more.
-> - Services find each other through generated hosts files, with `host.docker.internal`. Optional: a
->   DNS container for each project (`x-container-compose: {discovery: dns}`,
->   [docs/NAME_RESOLUTION.md](docs/NAME_RESOLUTION.md)).
+> - Services find each other through generated hosts files, with `host.docker.internal`.
 > - Each other Compose setting gives a finding ([docs/SETTINGS.md](docs/SETTINGS.md)).
+> - **On master, not in `v0.1.1` yet:** an optional DNS container for each project
+>   (`x-container-compose: {discovery: dns}`, [docs/NAME_RESOLUTION.md](docs/NAME_RESOLUTION.md)),
+>   `dns`, `dns_search`, `dns_opt`, `mac_address`, `build.labels`, `build.tags`, `build.ssh` (with
+>   `--allow-ssh-agent`), and `linux/amd64` builds. The documents in `docs/` describe master.
 >
 > See [ROADMAP.md](ROADMAP.md).
 
@@ -89,8 +91,8 @@ next `up` makes containers again if their configuration changed.
    make uninstall-plugin
    ```
 
-4. Optional: remove the state of the tool (hosts files, secret files, the image check cache and the
-   HMAC key of each project):
+4. Optional: remove the state of the tool (hosts files, secret files, the image check cache, the
+   HMAC key, and the `dns/` directory and `resolv-…` files of each project):
 
    ```bash
    rm -r ~/Library/Application\ Support/container-compose

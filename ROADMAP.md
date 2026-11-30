@@ -31,7 +31,7 @@ Status: ✅ complete · 🔜 next · ⬜ planned
   changed service, `down`, and a container with our name but without our labels
 - [x] `make install` (standalone, `~/.local/bin`) and `make install-plugin` (owned by root, `sudo` one
   time)
-- [x] Answer open question 5 (`stop -t`): the runtime kills the process after the time limit
+- [x] Answer the question about `stop -t` (APPLE_CONTAINER.md §2): the runtime kills the process after the time limit
 
 Until Milestone 3, a temporary loader reads the Compose file (DESIGN.md D17). It reads only `name`,
 `services.<name>.image` and `services.<name>.command` (list form).
@@ -46,7 +46,7 @@ Until Milestone 3, a temporary loader reads the Compose file (DESIGN.md D17). It
 - [x] Executor with a concurrency limit (`--parallel`), `depends_on` conditions (`service_started`,
   `service_completed_successfully`), `--wait-timeout`
 - [x] Rollback journal. Conflicts are found before the first change
-- [x] Answer open question 3 (attached one-shot services)
+- [x] Answer the question about attached one-shot services (APPLE_CONTAINER.md §2)
 - [x] Raise the old dependencies of compose-go (`make vuln` finds no vulnerabilities)
 
 At the end of this milestone, the supported service settings were: `image`, `command`, `entrypoint`, `working_dir`, `container_name`,
@@ -60,20 +60,20 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] Health checks through `exec`, and `service_healthy`. A check in the image is read through
   `container image save`, with a cache for each image digest
 - [x] Name resolution: generated hosts files (`depends_on`, aliases, `extra_hosts`), detection of stale
-  files, and new containers for the dependent services. The `dns` mode is not possible without an
-  administrator step (open question 2, D8)
-- [x] Environment and `env_file` through a short-lived env file (D15, open question 1); `env_file` and
+  files, and new containers for the dependent services. The built-in DNS of the runtime is not possible
+  without an administrator step (APPLE_CONTAINER.md §4). The `dns` mode came later (D8)
+- [x] Environment and `env_file` through a short-lived env file (D15, APPLE_CONTAINER.md §8); `env_file` and
   `label_file` only in the project directory
 - [x] Integration tests (`make integration`): PostgreSQL with a migration and persistence after `down`
   and `up`, NATS, PostgreSQL + Redis + application with health checks, failure of a dependency, ports,
   name resolution after a restart
-- [x] Open questions 1, 2 and 4
+- [x] The open runtime questions of this milestone, with tests (APPLE_CONTAINER.md)
 
 ## ✅ Milestone 5: Developer experience
 
 - [x] `logs` (a service prefix on each line, `-f`, `-n`, colors on a terminal), `exec` (`-T`, `-u`,
   `-w`, `-e` through an env file, the exit code of the command), `pull`
-- [x] `build` and `up --build` (open question 6): the T8 checks for the context and the Dockerfile, the
+- [x] `build` and `up --build` (APPLE_CONTAINER.md §6): the T8 checks for the context and the Dockerfile, the
   image digest in the config hash. Build argument values are in argv (SECURITY.md T6)
 - [x] Attached `up`: logs until Ctrl-C or until all containers exit; Ctrl-C stops the services
 - [x] `start`, `stop` and `restart` in dependency sequence; `start` makes stale dependents again. `down`
@@ -111,7 +111,7 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] Fuzz tests (`make fuzz`; `make check` runs their seeds): validators, argv builders, `Redact`,
   runtime JSON, the image tar parser, hosts files, the log prefix, `Escape` and the loader. They found
   two problems: a label key that starts with `-`, and `Redact` with a secret option name
-- [x] 42 dangerous fixtures in `testdata/malicious`, and generated cases: each fails before the first
+- [x] 42 dangerous fixtures in `testdata/malicious` (48 after `v0.1.1`), and generated cases: each fails before the first
   runtime call
 - [x] CI: `make check`, `staticcheck` and `govulncheck` on Linux, the release build on macOS
 - [x] Reproducible release build (`GOTOOLCHAIN` from `go.mod`), `SHA256SUMS`, [RELEASE.md](RELEASE.md)
@@ -137,7 +137,7 @@ At the end of this milestone, the supported service settings were: `image`, `com
   of large ranges. The port conflict check knows `0.0.0.0`, `::` and IPv4-mapped addresses
 - [x] Troubleshooting for a login to a private registry (`container registry login`)
 
-## ⬜ Not released
+## ✅ Done, not released yet
 
 - [x] After each `up`, the tool removes each secret file that no container mounts, so an old value does
   not stay until `down`
@@ -160,6 +160,11 @@ At the end of this milestone, the supported service settings were: `image`, `com
 
 - When the repository is public: Developer ID signature and notarization, provenance attestations, a
   Homebrew tap.
+- More settings that the tool could do (from the review of docs/SETTINGS.md): `pull_policy`,
+  `build.secrets` (`container build --secret`), `links`, `post_start` and `pre_stop` (with `exec`),
+  `volumes_from`, `tty` and `stdin_open`, and labels and `ipam` subnets of networks and volumes.
+- On macOS 27.3 (which Apple says fixes apple/container#2051): test the vmnet trigger again with stops
+  one after the other (APPLE_CONTAINER.md §4).
 
 ## Known limits (now)
 
@@ -171,9 +176,10 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - vmnet: the parallel stops avoid the failure in APPLE_CONTAINER.md §4 in the tested cases. The fix
   relies on the time when each stop begins. A restarted container that the runtime must kill after its
   time limit, 7 to 14 s after the others stopped, did not cause the failure (two runs). A container
-  that ends by itself on its stop signal, but only after the others have stopped, is not tested. On an external network, a `down` of another project can stop the last
-  other container on it. Manual `container stop` and `container delete` commands can also cause the
-  failure. The repair is in docs/TROUBLESHOOTING.md.
+  that ends by itself on its stop signal, but only after the others have stopped, is not tested. On
+  an external network, a `down` of another project can stop the last other container on it. Manual
+  `container stop` and `container delete` commands can also cause the failure. The repair is in
+  docs/TROUBLESHOOTING.md.
 - Two `up` runs of one project at the same time are not supported: there is no lock. One run can remove
   a secret or `resolv-…` file that the other run wrote but did not mount yet.
 - `dns` mode: names change only at `up`, `start` or `restart`, not after a `container start` outside the
@@ -195,7 +201,8 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - A service that depends on a one-shot service waits until the one-shot service completes, also with
   the condition `service_started`.
 - `down` with only `-p` (no Compose file) removes the containers in reverse name sequence.
-- Build secrets (`build.secrets`), `ssh`, `additional_contexts` and cache settings are not supported.
+- Build secrets (`build.secrets`), `additional_contexts` and cache settings are not supported.
+  `build.ssh` accepts only `default`, and only with `--allow-ssh-agent`.
   Build argument values are visible in the process list during a build.
 - `logs` has no timestamps, and lines that a program writes to stdout and stderr at the same time can
   come in the wrong sequence (a limit of the runtime, APPLE_CONTAINER.md §2).
