@@ -486,6 +486,8 @@ Test [run]: a small HTTP server on the Mac, bound to one address at a time, and 
 | `build --ssh default`, `RUN --mount=type=ssh` | The agent socket is at `/run/buildkit/ssh_agent.0` |
 | `build --ssh <other value>` | Refused: `only --ssh default is currently supported` |
 | `image save --platform linux/arm64` of an image with only amd64 | Refused: `has no content for platform linux/arm64`. With `--platform linux/amd64` it operates |
+| `image save --platform linux/amd64` of `alpine:3.20` from a registry, local only for arm64 | It operates: the runtime gets the amd64 content itself. Only an image that was built here has no other platform |
+| `image save` and `image pull` with `--platform linux/arm64/v8` | They operate. The tool gives `linux/arm64` |
 
 ---
 

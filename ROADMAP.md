@@ -201,6 +201,8 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - A service that depends on a one-shot service waits until the one-shot service completes, also with
   the condition `service_started`.
 - `down` with only `-p` (no Compose file) removes the containers in reverse name sequence.
+- After a change of `platform` (or `build.platforms`), `up` does not build an existing image again. Use
+  `up --build`.
 - Build secrets (`build.secrets`), `additional_contexts` and cache settings are not supported.
   `build.ssh` accepts only `default`, and only with `--allow-ssh-agent`.
   Build argument values are visible in the process list during a build.
