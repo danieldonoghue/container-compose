@@ -262,9 +262,9 @@ The design uses these two facts.
 1. **The DNS container** has the name `<project>-dns` and the labels `project`, `project-id`, `role=dns`,
    `version` and `config-hash`. It has no service label. It uses the image of D8, 1 CPU and 256 MiB.
    It is on each network of each service of the project, so `up` makes all these networks, also for
-   `up <service>`. It publishes no port. Its command is `-conf /etc/ccdns/Corefile`.
+   `up <service>`. It publishes no port. Its command is `-conf /etc/ccdns/corefile`.
 2. **The DNS directory** `<state>/…/dns/` is mounted read-only at `/etc/ccdns`. It holds:
-   - `Corefile`: for each network (sorted by name), one server block with a `view` for the subnet of
+   - `corefile` (the Corefile of CoreDNS): for each network (sorted by name), one server block with a `view` for the subnet of
      the network (`incidr(client_ip(), '<subnet>')`), the `hosts` plugin for the file of that network
      (`ttl 5`, `reload 500ms`, `fallthrough`) and `forward . /etc/resolv.conf`. A last block without a
      view only forwards. The subnets come from `network list` and are parsed as prefixes;
@@ -286,14 +286,18 @@ The design uses these two facts.
    `localhost`, the names of the container itself, `extra_hosts` and `host.docker.internal`. Its content
    does not depend on addresses, so it never becomes stale.
 6. **Sequence of `up`** (also `start` and `restart`): make the networks; make or start the DNS
-   container (make it again if its `config-hash` changed: the image, the networks or the `Corefile`);
+   container (make it again if its `config-hash` changed: the image, the networks or the `corefile`);
    read its addresses; write the `resolv-<h>` files; write the hosts files. Then the services start in
    the usual sequence. After each start, the tool writes the hosts files again. If a file changed, the
    tool waits 1 s before it continues, so the reload of CoreDNS (500 ms) is complete before a dependent
    starts.
 7. `down` removes the DNS container and the DNS directory. `stop` without services stops it too. Both
    take the DNS container **first**: stopped last, after the other containers on its networks, it
-   broke vmnet (APPLE_CONTAINER.md §4).
+   broke vmnet (APPLE_CONTAINER.md §4). For the same reason, a rollback removes a new DNS container
+   first. A new DNS container that replaced an earlier one stays after a rollback, because running
+   services can use its address already.
+8. In hosts mode, `up` removes the DNS container and its files only when no container of the project
+   mounts a `resolv-<h>` file. After `up <service>`, the other services can still use it.
 
 Properties and limits:
 
