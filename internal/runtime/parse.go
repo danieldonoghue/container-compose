@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danieldonoghue/container-compose/internal/validate"
@@ -84,7 +85,8 @@ func (r jsonContainer) convert() (Container, error) {
 		if p.Count < 0 || validate.Port(p.HostPort+max(p.Count, 1)-1) != nil || validate.Port(p.ContainerPort+max(p.Count, 1)-1) != nil {
 			return Container{}, fmt.Errorf("invalid published port range %d:%d, count %d", p.HostPort, p.ContainerPort, p.Count)
 		}
-		if p.Proto == "" {
+		// The runtime gives lowercase names; accept other letter case, as compose-go does.
+		if p.Proto = strings.ToLower(p.Proto); p.Proto == "" {
 			p.Proto = "tcp"
 		}
 		if err := validate.Protocol(p.Proto); err != nil {
