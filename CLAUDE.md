@@ -84,6 +84,7 @@ local development only. It does not replace Docker Compose.
 | Plugin location | `/usr/local/libexec/container-plugins/compose/{config.toml,bin/compose}`. argv[0] is the absolute path of the binary |
 | `container` binary | `/usr/local/bin/container`, or an absolute path in `--container-bin`. Never a `$PATH` search |
 | Keychain tool | `/usr/bin/security` (fixed path) for external secrets, called from `internal/runtime/keychain.go` (D20) |
+| DNS image (dns mode) | `docker.io/coredns/coredns:1.15.0`, pinned by digest in `internal/orchestrate/dns.go` (D8) |
 | Label prefix | `dev.container-compose.` (keys: lowercase letters, digits, `.` and `-`; values: no `=`) |
 | State directory | `~/Library/Application Support/container-compose/`, mode 0700 |
 
@@ -98,15 +99,21 @@ local development only. It does not replace Docker Compose.
   handles `depends_on`, one-shot services, health checks (also from the image, `internal/imagehealth`),
   builds, networks, volumes, the env file (D15) and generated hosts files (`hosts.go`). `logs.go` has
   logs, exec, pull, build and attached up. All commands operate; `--debug` logs each runtime call.
-- **Later:** a DNS container for each project (ROADMAP.md).
 - **Released:** `v0.1.0`, and `v0.1.1` with the fixes of three more security reviews (ROADMAP.md).
-- **Next:** the "Later" items in ROADMAP.md.
+- **On master, not released** (ROADMAP.md "Not released"): `discovery: dns` (`dns.go`, a CoreDNS
+  container for each project, D8, docs/NAME_RESOLUTION.md); `down`, `stop` and the rollback stop the
+  containers at the same time (the vmnet trigger in APPLE_CONTAINER.md §4); removal of unused secret
+  and `resolv-…` files; `dns`, `dns_search`, `dns_opt`, `mac_address`, `build.labels`, `build.tags`,
+  `build.ssh` (only with `--allow-ssh-agent`, T16); the platform of the service for pull, build and
+  the image check (`linux/amd64` through Rosetta).
+- **Next:** a release; then the "Later" items in ROADMAP.md.
 - Before each commit: `make check`. Also `make lint` after Go changes. A new fuzz failure goes into
   `testdata/fuzz` of its package. A new dangerous case goes into `testdata/malicious`.
 - Global options go before the command (`TraverseChildren`), so a command can reuse a short option,
   for example `logs -f`.
 - If `network create` does not complete, read the vmnet note in APPLE_CONTAINER.md §4 before you
-  restart anything.
+  restart anything. The repair needs `sudo`, so the user must do it. Do not stop the containers of a
+  test one after the other: that can cause the failure.
 - The runtime keeps the values of `~/.config/container/config.toml` after the file is deleted
   (APPLE_CONTAINER.md §4). Restore a test change with an explicit empty value, then a restart.
 

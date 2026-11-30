@@ -147,6 +147,14 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] `down`, `stop` and the rollback stop the containers at the same time, and `down` deletes only
   after all stops. A restarted container on two networks that stopped after the other containers on
   its networks broke vmnet until a `sudo` repair (APPLE_CONTAINER.md §4)
+- [x] Ctrl-C after an attached `up` of all services also stops the DNS container. `up` removes the
+  `resolv-…` files that no container mounts
+- [x] More settings (a review of docs/SETTINGS.md against the runtime): `dns`, `dns_search` and
+  `dns_opt` (hosts mode); `mac_address` for a service and for a network; `build.labels`, `build.tags`,
+  and `build.ssh: [default]` with `--allow-ssh-agent` (SECURITY.md T16)
+- [x] The platform of the service (`linux/amd64` through Rosetta) for `pull`, the build and the image
+  check. Before, they always used `linux/arm64`. `build.platforms` accepts one platform
+- [x] docs/NAME_RESOLUTION.md, and a section for the top-level settings in docs/SETTINGS.md
 
 ## ⬜ Later
 
