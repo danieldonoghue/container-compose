@@ -29,6 +29,8 @@ type Container struct {
 	Ports    []Port
 	Networks []Attachment
 	Started  time.Time
+	// Mounts has the source of each mount. It is nil if the runtime did not give the mounts.
+	Mounts []string
 }
 
 // An Attachment exists only while the container runs. The runtime gives a new IP at each start.

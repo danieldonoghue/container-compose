@@ -182,7 +182,7 @@ We use these fields (`ContainerConfiguration.swift`, `RuntimeStatus.swift`, `Att
     "labels": { "k": "v" },
     "image": { "reference": "docker.io/library/postgres:17" },
     "publishedPorts": [{ "hostAddress": "127.0.0.1", "hostPort": 5432, "containerPort": 5432, "proto": "tcp", "count": 1 }],
-    "mounts": [ ... ],
+    "mounts": [{ "source": "/path/on/host", "destination": "/run/secrets/x", "options": ["ro"], "type": { "virtiofs": {} } }],
     "networks": [{ "network": "proj_default", "options": { "hostname": "proj-db-1" } }]
   },
   "status": {
@@ -192,6 +192,8 @@ We use these fields (`ContainerConfiguration.swift`, `RuntimeStatus.swift`, `Att
   }
 }
 ```
+
+For a one-file mount (`-v <file>:<path>`), `source` is the path of the file [run].
 
 The status does **not** contain an exit code. To find if a one-shot service completed successfully, we
 start it attached (`start -a`, or `run` without `-d`). Then we read the exit status of the process.

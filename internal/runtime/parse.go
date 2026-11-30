@@ -28,6 +28,9 @@ type jsonContainer struct {
 			Proto         string `json:"proto"`
 			Count         int    `json:"count"`
 		} `json:"publishedPorts"`
+		Mounts *[]struct {
+			Source string `json:"source"`
+		} `json:"mounts"`
 	} `json:"configuration"`
 	Status struct {
 		State    string `json:"state"`
@@ -115,6 +118,12 @@ func (r jsonContainer) convert() (Container, error) {
 			a.IPv4 = pfx
 		}
 		c.Networks = append(c.Networks, a)
+	}
+	if r.Configuration.Mounts != nil {
+		c.Mounts = make([]string, 0, len(*r.Configuration.Mounts))
+		for _, m := range *r.Configuration.Mounts {
+			c.Mounts = append(c.Mounts, m.Source)
+		}
 	}
 	if r.Status.StartedDate != "" {
 		if t, err := time.Parse(time.RFC3339, r.Status.StartedDate); err == nil {

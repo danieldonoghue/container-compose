@@ -613,7 +613,14 @@ func (f *Runtime) AddVolume(v runtime.Volume) {
 }
 
 func (e *entry) view() runtime.Container {
+	mounts := []string{}
+	for _, m := range e.spec.Mounts {
+		if m.Source != "" {
+			mounts = append(mounts, m.Source)
+		}
+	}
 	return runtime.Container{
+		Mounts:   mounts,
 		ID:       e.spec.Name,
 		Image:    e.spec.Image,
 		Labels:   maps.Clone(e.spec.Labels),

@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -165,5 +166,28 @@ func TestParsePortRange(t *testing.T) {
 	bad = strings.Replace(one, `"proto":"udp"`, `"proto":"udp\u001b[2J"`, 1)
 	if _, err := ParseContainers([]byte(bad)); err == nil {
 		t.Error("accepted a protocol with an escape")
+	}
+}
+
+// The shape of a one-file mount in `list --format json` of 1.7.1 [run].
+func TestParseMounts(t *testing.T) {
+	cs, err := ParseContainers([]byte(`[
+	{"id":"a","configuration":{"mounts":[{"destination":"/run/secrets/x","options":["ro"],"source":"/s/secret-ab","type":{"virtiofs":{}}}]}},
+	{"id":"b","configuration":{"mounts":[]}},
+	{"id":"c","configuration":{}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cs[0].Mounts, []string{"/s/secret-ab"}) {
+		t.Errorf("mounts %q", cs[0].Mounts)
+	}
+	if cs[1].Mounts == nil || len(cs[1].Mounts) != 0 {
+		t.Errorf("no mounts must be an empty list: %#v", cs[1].Mounts)
+	}
+	if cs[2].Mounts != nil {
+		t.Errorf("unknown mounts must be nil: %#v", cs[2].Mounts)
+	}
+	if cs, _ := ParseContainers(readFixture(t, "list-1.7.1.json")); cs[0].Mounts == nil {
+		t.Error("the fixture has mounts")
 	}
 }
