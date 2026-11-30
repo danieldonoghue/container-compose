@@ -335,3 +335,13 @@ func TestBuildArgsLabelsTagsSSH(t *testing.T) {
 		t.Error("accepted a tag that starts with '-'")
 	}
 }
+
+// Review: build and save take the platform; the arm64 forms become linux/arm64.
+func TestPlatformArgs(t *testing.T) {
+	b, _ := BuildArgs(BuildSpec{Tag: "p-a", Context: "/src", Dockerfile: "/src/Dockerfile", Platform: "linux/amd64"})
+	s, _ := ImageSaveArgs("alpine", "/tmp/x", "linux/amd64")
+	v8, _ := ImagePullArgs("alpine", "linux/arm64/v8")
+	if !slices.Contains(b, "linux/amd64") || !slices.Contains(s, "linux/amd64") || !slices.Contains(v8, "linux/arm64") {
+		t.Errorf("build %q, save %q, pull %q", b, s, v8)
+	}
+}

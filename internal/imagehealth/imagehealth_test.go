@@ -253,3 +253,20 @@ func TestParseForAmd64(t *testing.T) {
 		t.Errorf("arm64: %+v %v", got, err)
 	}
 }
+
+// Review: Lookup saves (and pulls) the image of the asked platform.
+func TestLookupPassesPlatform(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetImage("x:1", "sha256:"+strings.Repeat("e", 64), imageTar(t, nil), true)
+	r, _ := state.Open(filepath.Join(t.TempDir(), "state"))
+	defer r.Close()
+	d, _ := r.Project("/src/x", "x")
+	defer d.Close()
+	if _, err := Lookup(ctx, rt, d, "x:1", "linux/amd64"); err != nil {
+		t.Fatal(err)
+	}
+	if rt.SavePlatform("x:1") != "linux/amd64" || rt.PullPlatform("x:1") != "linux/amd64" {
+		t.Errorf("save %q, pull %q", rt.SavePlatform("x:1"), rt.PullPlatform("x:1"))
+	}
+}

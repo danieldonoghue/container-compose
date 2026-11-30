@@ -643,3 +643,64 @@ func TestPullPlatform(t *testing.T) {
 		t.Errorf("platforms %q %q", rt.PullPlatform("x86:1"), rt.PullPlatform("arm:1"))
 	}
 }
+
+// Review: the build gets the platform, the labels, the tags and --ssh.
+func TestBuildSpecGetsNewSettings(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	p := &project.Project{Name: "bp", Services: []project.Service{{Name: "a", Image: "bp-a",
+		Build: &project.Build{Context: "/src", Dockerfile: "/src/Dockerfile", Platform: "linux/amd64", SSH: true,
+			Labels: map[string]string{"k": "v"}, Tags: []string{"bp-a:x"}}}}}
+	if err := o.Build(ctx, p, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	b := rt.BuildSpecOf("bp-a")
+	if b.Platform != "linux/amd64" || !b.SSH || b.Labels["k"] != "v" || !slices.Equal(b.Tags, []string{"bp-a:x"}) {
+		t.Errorf("build spec %+v", b)
+	}
+}
+
+// Review: the image check gets the platform of the service.
+func TestImageCheckGetsPlatform(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	var got string
+	o.ImageHealth = func(_ context.Context, _, platform string) (*project.HealthCheck, error) {
+		got = platform
+		return &project.HealthCheck{Test: []string{"CMD", "true"}, Interval: time.Millisecond, Timeout: time.Second, Retries: 1}, nil
+	}
+	p := &project.Project{Name: "ip", Services: []project.Service{
+		{Name: "db", Image: "alpine", Process: project.Process{Platform: "linux/amd64"}},
+		{Name: "app", Image: "alpine", DependsOn: []project.Dependency{{Service: "db", Condition: project.ConditionHealthy}}},
+	}}
+	_ = o.Up(ctx, p, UpOptions{WaitTimeout: time.Second})
+	if got != "linux/amd64" {
+		t.Errorf("platform %q", got)
+	}
+}
+
+// Review: a new MAC address or new DNS options make the container again; containerSpec passes them.
+func TestMACAndDNSOptionsInSpecAndHash(t *testing.T) {
+	spec := runtime.ContainerSpec{Name: "p-a-1", Image: "alpine", Networks: []string{"p_default"}}
+	a := configHash(spec, nil)
+	spec.NetworkMACs = map[string]string{"p_default": "02:42:ac:11:00:02"}
+	b := configHash(spec, nil)
+	spec.NetworkMACs = map[string]string{"p_default": "02:42:ac:11:00:03"}
+	if c := configHash(spec, nil); a == b || b == c {
+		t.Error("a MAC change does not change the config hash")
+	}
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	p := &project.Project{Name: "op", Services: []project.Service{{Name: "a", Image: "alpine",
+		Process: project.Process{DNS: []string{"1.1.1.1"}, DNSSearch: []string{"x.example"}, DNSOptions: []string{"ndots:2"}}}}}
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	s := rt.Spec("op-a-1")
+	if !slices.Equal(s.DNS, []string{"1.1.1.1"}) || !slices.Equal(s.DNSSearch, []string{"x.example"}) || !slices.Equal(s.DNSOptions, []string{"ndots:2"}) {
+		t.Errorf("spec %+v", s)
+	}
+}

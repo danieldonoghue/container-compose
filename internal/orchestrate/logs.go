@@ -195,7 +195,11 @@ func (o *Orchestrator) Pull(ctx context.Context, p *project.Project, services []
 	images := map[string]bool{}
 	for _, s := range p.Services {
 		if (len(services) == 0 || contains(services, s.Name)) && s.Image != "" && s.Build == nil {
-			images[s.Process.Platform+" "+s.Image] = true
+			platform := s.Process.Platform
+			if platform != "linux/amd64" {
+				platform = "" // arm64 in all its forms: one pull
+			}
+			images[platform+" "+s.Image] = true
 		}
 	}
 	for _, n := range services {

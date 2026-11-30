@@ -20,7 +20,9 @@ import (
 
 type Runtime struct {
 	mu         sync.Mutex
-	pulled     map[string]string // ref -> platform of the last ImagePull
+	pulled     map[string]string            // ref -> platform of the last ImagePull
+	saved      map[string]string            // ref -> platform of the last ImageSave
+	built      map[string]runtime.BuildSpec // tag -> the last BuildSpec
 	containers map[string]*entry
 	networks   map[string]runtime.Network
 	volumes    map[string]runtime.Volume
@@ -517,6 +519,10 @@ func (f *Runtime) Build(ctx context.Context, spec runtime.BuildSpec, out io.Writ
 	if _, err := runtime.BuildArgs(spec); err != nil {
 		return err
 	}
+	if f.built == nil {
+		f.built = map[string]runtime.BuildSpec{}
+	}
+	f.built[spec.Tag] = spec
 	f.builds++
 	f.images[spec.Tag] = fakeImage{digest: fmt.Sprintf("sha256:%064x", f.builds)}
 	io.WriteString(out, "built "+spec.Tag+"\n")
@@ -551,6 +557,10 @@ func (f *Runtime) ImageSave(ctx context.Context, ref, path, platform string) err
 	if _, err := runtime.ImageSaveArgs(ref, path, platform); err != nil {
 		return err
 	}
+	if f.saved == nil {
+		f.saved = map[string]string{}
+	}
+	f.saved[ref] = platform
 	img, ok := f.images[ref]
 	if !ok || img.remote {
 		return notFound("image", ref)
@@ -645,4 +655,18 @@ func (f *Runtime) PullPlatform(ref string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.pulled[ref]
+}
+
+// BuildSpecOf gives the last BuildSpec of a tag.
+func (f *Runtime) BuildSpecOf(tag string) runtime.BuildSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.built[tag]
+}
+
+// SavePlatform gives the platform of the last ImageSave of ref.
+func (f *Runtime) SavePlatform(ref string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.saved[ref]
 }

@@ -1687,3 +1687,56 @@ func TestBuildPlatform(t *testing.T) {
 		t.Error("different platforms were accepted")
 	}
 }
+
+// Review finding: the same MAC on one network, also between services that up does not start together.
+func TestDuplicateMACAllServices(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `services:
+  a: {image: alpine, mac_address: "02:42:ac:11:00:02"}
+  b:
+    image: alpine
+    networks: {default: {mac_address: "02:42:AC:11:00:02"}}
+`})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Err() == nil {
+		t.Error("the same MAC on the default network gave no error")
+	}
+	writeProject(t, "p", map[string]string{"compose.yaml": `services:
+  a: {image: alpine, mac_address: "02:42:ac:11:00:02", networks: [x]}
+  b: {image: alpine, mac_address: "02:42:ac:11:00:02", networks: [y]}
+networks: {x: {}, y: {}}
+`})
+	if p, err := load(t, Options{}); err != nil || p.Err() != nil {
+		t.Errorf("the same MAC on two networks: %v %v", err, p.Err())
+	}
+}
+
+// Review: the limits, dns_search alone in dns mode, and ssh default with a path.
+func TestNewSettingLimits(t *testing.T) {
+	for name, c := range map[string]string{
+		"dns-limit":  "services: {a: {image: alpine, dns: [1.1.1.1,1.1.1.2,1.1.1.3,1.1.1.4,1.1.1.5,1.1.1.6,1.1.1.7,1.1.1.8,1.1.1.9]}}\n",
+		"tags-limit": "services: {a: {build: {context: ., tags: [a:1,a:2,a:3,a:4,a:5,a:6,a:7,a:8,a:9,a:10,a:11,a:12,a:13,a:14,a:15,a:16,a:17]}}}\n",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": c, "Dockerfile": "FROM alpine\n"})
+		if _, err := load(t, Options{}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for name, c := range map[string]string{
+		"dns_search-in-dns-mode": "services: {a: {image: alpine, dns_search: [x.example]}}\nx-container-compose: {discovery: dns}\n",
+		"dns_opt-in-dns-mode":    "services: {a: {image: alpine, dns_opt: [rotate]}}\nx-container-compose: {discovery: dns}\n",
+		"ssh-default-path":       "services: {a: {build: {context: ., ssh: [\"default=/tmp/agent.sock\"]}}}\n",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": c, "Dockerfile": "FROM alpine\n"})
+		if p, err := load(t, Options{AllowSSHAgent: true}); err == nil && p.Err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// An arm64 build does not set the platform of the service (its config hash stays).
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {build: {context: ., platforms: [linux/arm64]}}}\n", "Dockerfile": "FROM alpine\n"})
+	if p, err := load(t, Options{}); err != nil || p.Services[0].Process.Platform != "" {
+		t.Errorf("arm64 build set the platform: %v %+v", err, p)
+	}
+}

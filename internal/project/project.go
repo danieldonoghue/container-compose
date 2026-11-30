@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -512,6 +513,30 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if len(p.Services) == 0 {
 		return nil, Errorf("no services (check the profiles)")
 	}
+	// The same MAC address twice on one network gives no connectivity (APPLE_CONTAINER.md §4). A
+	// service without networks is on <project>_default; a service MAC is for the first network.
+	macs := map[string]string{}
+	for _, s := range p.Services {
+		nets := s.Networks
+		if len(nets) == 0 {
+			nets = []string{p.Name + "_default"}
+		}
+		own := maps.Clone(s.NetworkMACs)
+		if own == nil {
+			own = map[string]string{}
+		}
+		if s.MAC != "" {
+			own[nets[0]] = s.MAC
+		}
+		for _, n := range slices.Sorted(maps.Keys(own)) {
+			key := n + " " + own[n]
+			if other, ok := macs[key]; ok {
+				p.Findings = append(p.Findings, Finding{Severity: Failure, Service: s.Name, Field: "mac_address",
+					Message: fmt.Sprintf("the MAC address %s on network %s is also used by service %s", own[n], strconv.Quote(n), strconv.Quote(other))})
+			}
+			macs[key] = s.Name
+		}
+	}
 	if p.Discovery == DiscoveryDNS {
 		// The dns mode mounts its own /etc/resolv.conf, so these settings would have no effect (rule 5).
 		for _, s := range p.Services {
@@ -788,14 +813,14 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 	}
 	out.Process = proc
 	if b := out.Build; b != nil {
-		// The built image must be for the platform that the container runs with.
+		// The built image must be for the platform that the container runs with. compose-go already
+		// refuses a platform that is not in build.platforms. An arm64 build sets nothing, so the config
+		// hash of the container stays as before (arm64 is the default).
 		switch {
 		case b.Platform == "":
 			b.Platform = proc.Platform
-		case proc.Platform == "":
+		case proc.Platform == "" && b.Platform == "linux/amd64":
 			out.Process.Platform = b.Platform
-		case strings.TrimSuffix(b.Platform, "/v8") != strings.TrimSuffix(proc.Platform, "/v8"):
-			find(Failure, "build.platforms", fmt.Sprintf("platform %s is different from the platform %s of the service", strconv.Quote(b.Platform), strconv.Quote(proc.Platform)))
 		}
 	}
 	if s.Hostname != "" {

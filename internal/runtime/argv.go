@@ -360,9 +360,9 @@ func ImageListArgs() []string { return []string{"image", "list", "--format", "js
 // runs linux/amd64 with Rosetta (APPLE_CONTAINER.md §6).
 func imagePlatform(p string) (string, error) {
 	switch p {
-	case "":
-		return Platform, nil
-	case "linux/arm64", "linux/arm64/v8", "linux/amd64":
+	case "", "linux/arm64", "linux/arm64/v8":
+		return Platform, nil // the same image; the runtime knows the short form best
+	case "linux/amd64":
 		return p, nil
 	}
 	return "", fmt.Errorf("invalid platform %s", strconv.Quote(p))
