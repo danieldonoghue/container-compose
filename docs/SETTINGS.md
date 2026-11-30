@@ -146,3 +146,17 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `target` | Supported |
 | `ulimits` | Not supported: warning |
 | `x-*` | Ignored (no effect on a local stack) |
+
+## Top-level settings
+
+| Setting | What the tool does |
+|---|---|
+| `name` | Supported. The project name |
+| `services` | Supported. See the service settings above |
+| `networks` | Supported: `external`, `internal`, `name`. Only the `bridge` driver. `driver_opts`, `ipam` and `enable_ipv4: false` give an error. `labels` and `enable_ipv6` give a warning |
+| `volumes` | Supported: `external`, `name`. Only the `local` driver. `driver_opts` gives an error, `labels` a warning |
+| `secrets`, `configs` | Supported. See `secrets` and `configs` above |
+| `include` | Supported. The files must be in the project directory |
+| `models`, `jobs` | Not supported: error, `up` stops |
+| `x-container-compose` | The settings of this tool: `discovery` (`hosts` or `dns`, docs/NAME_RESOLUTION.md) and `strict` (`true` or `false`). Another key gives an error |
+| `x-*` (other) | Ignored. The `x-*` rows above are extensions in a service or a build |
