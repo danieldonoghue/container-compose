@@ -68,6 +68,14 @@ func checkReferences(ctx context.Context, dir string, files []string, env map[st
 		if err := checkFiles([]string{f.path}); err != nil {
 			return err
 		}
+		raw, err := rawDocument(f.path)
+		if err != nil {
+			return Errorf("%s: %s", strconv.Quote(f.path), quoteMsg(err.Error()))
+		}
+		// Count before compose-go decodes the file: its decode already makes an entry for each port.
+		if ports += portCount(raw, lookup); ports > MaxPublishedPorts {
+			return Errorf("the Compose files publish more than %d ports; compose-go would make an entry for each one", MaxPublishedPorts)
+		}
 		model, err := fileModel(ctx, f.path)
 		if err != nil {
 			return Errorf("%s: %s", strconv.Quote(f.path), quoteMsg(err.Error()))
@@ -75,9 +83,6 @@ func checkReferences(ctx context.Context, dir string, files []string, env map[st
 		next, err := references(dir, f, model)
 		if err != nil {
 			return err
-		}
-		if ports += portCount(model, lookup); ports > MaxPublishedPorts {
-			return Errorf("the Compose files publish more than %d ports; compose-go would make an entry for each one", MaxPublishedPorts)
 		}
 		queue = append(queue, next...)
 	}
@@ -89,24 +94,6 @@ func checkReferences(ctx context.Context, dir string, files []string, env map[st
 // document, but the model merges the documents, so a later document could hide an entry. Thus a file
 // must have one document.
 func fileModel(ctx context.Context, path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	for n := 0; ; n++ {
-		var doc yaml.Node
-		err := dec.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if n > 0 {
-			return nil, errors.New("the file has more than one YAML document; the tool does not support this")
-		}
-	}
 	return loader.LoadModelWithContext(ctx, types.ConfigDetails{
 		WorkingDir:  filepath.Dir(path),
 		ConfigFiles: []types.ConfigFile{{Filename: path}},
@@ -284,9 +271,40 @@ const MaxPublishedPorts = 2 * 65536
 
 var rePortRange = regexp.MustCompile(`(\d+)\s*-\s*(\d+)`)
 
-// portCount counts the ports of the services of one file before compose-go expands the ranges. A
-// value with ${...} is substituted from the project environment, the same as in the load.
-func portCount(doc map[string]any, lookup template.Mapping) int {
+// rawDocument decodes the file into YAML nodes, with no compose-go processing. A file must have one
+// document (see fileModel).
+func rawDocument(path string) (*yaml.Node, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var first *yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for n := 0; ; n++ {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return nil, errors.New("the file has more than one YAML document; the tool does not support this")
+		}
+		first = &doc
+	}
+	return first, nil
+}
+
+// portCount counts the ports of the port ranges of the services of one file, on the raw YAML. It
+// follows anchors and merge keys, each node one time. A value with ${...} is substituted from the
+// project environment. It cannot see each case (extends, the .env of an include), so the CLI also
+// limits the memory and time of the load.
+func portCount(doc *yaml.Node, lookup template.Mapping) int {
+	if doc == nil {
+		return 0
+	}
 	width := func(s string) int {
 		if v, err := template.Substitute(s, lookup); err == nil {
 			s = v
@@ -301,21 +319,73 @@ func portCount(doc map[string]any, lookup template.Mapping) int {
 		}
 		return n
 	}
-	total := 0
-	services, _ := doc["services"].(map[string]any)
-	for _, s := range services {
-		svc, _ := s.(map[string]any)
-		list, _ := svc["ports"].([]any)
-		for _, e := range list {
-			switch e := e.(type) {
-			case string:
-				total += width(e)
-			case map[string]any:
-				pub, _ := e["published"].(string)
-				total += width(pub)
-			default:
-				total++
+	visited := map[*yaml.Node]bool{}
+	deref := func(n *yaml.Node) *yaml.Node {
+		for n != nil && n.Kind == yaml.AliasNode {
+			n = n.Alias
+		}
+		return n
+	}
+	value := func(m *yaml.Node, key string) *yaml.Node {
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if m.Content[i].Value == key {
+				return deref(m.Content[i+1])
 			}
+		}
+		return nil
+	}
+	total := 0
+	var service func(n *yaml.Node)
+	service = func(n *yaml.Node) {
+		n = deref(n)
+		if n == nil || visited[n] {
+			return
+		}
+		visited[n] = true
+		switch n.Kind {
+		case yaml.SequenceNode: // the value of a merge key can be a list of mappings
+			for _, c := range n.Content {
+				service(c)
+			}
+			return
+		case yaml.MappingNode:
+		default:
+			return
+		}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key, val := n.Content[i], deref(n.Content[i+1])
+			switch {
+			case key.Value == "<<" || key.Tag == "!!merge":
+				service(val)
+			case key.Value == "ports" && val != nil && !visited[val]:
+				visited[val] = true
+				for _, e := range val.Content {
+					e = deref(e)
+					switch {
+					case e == nil:
+					case e.Kind == yaml.ScalarNode:
+						total += width(e.Value)
+					case e.Kind == yaml.MappingNode:
+						if pub := value(e, "published"); pub != nil && pub.Kind == yaml.ScalarNode {
+							total += width(pub.Value)
+						} else {
+							total++
+						}
+					}
+				}
+			}
+		}
+	}
+	root := deref(doc)
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = deref(root.Content[0])
+	}
+	if root == nil || root.Kind != yaml.MappingNode {
+		return 0
+	}
+	if services := value(root, "services"); services != nil && services.Kind == yaml.MappingNode {
+		for i := 1; i < len(services.Content); i += 2 {
+			service(services.Content[i])
 		}
 	}
 	return total

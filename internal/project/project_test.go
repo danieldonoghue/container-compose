@@ -1452,3 +1452,27 @@ func TestPortConflictsWithWildcard(t *testing.T) {
 		t.Errorf("other address or protocol: %v", err)
 	}
 }
+
+// The count runs on the raw YAML, before compose-go decodes the file and expands the ranges (second
+// review of the port ranges, F1). 24 full ranges took 5 s and 1.6 GiB before the fix.
+func TestPortCountBeforeDecode(t *testing.T) {
+	var lines []string
+	for i := range 24 {
+		lines = append(lines, fmt.Sprintf("'127.0.0.%d:1-65535:1-65535'", i+1))
+	}
+	ports := "[" + strings.Join(lines, ", ") + "]"
+	for name, compose := range map[string]string{
+		"literal": "services:\n  a:\n    image: alpine\n    ports: " + ports + "\n",
+		"merge":   "x-p: &p {ports: " + ports + "}\nservices:\n  a:\n    <<: *p\n    image: alpine\n",
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": compose})
+		start := time.Now()
+		_, err := load(t, Options{})
+		if err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Errorf("%s: got %v", name, err)
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("%s: the refusal took %v", name, d)
+		}
+	}
+}
