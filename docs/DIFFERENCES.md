@@ -14,9 +14,11 @@ with each setting.
 | Name resolution | DNS for services on each network | Generated hosts files (default). A container resolves only its `depends_on` services (also their dependencies) and their aliases. With `x-container-compose: {discovery: dns}`, a CoreDNS container for each project resolves each service on the networks of the container ([NAME_RESOLUTION.md](NAME_RESOLUTION.md)) |
 | Restart policies | `restart:` operates | Not available (no daemon). A value other than `no` gives a warning |
 | Health checks | The engine runs them | The tool runs them with `container exec` during `up`. It reads a check from the image too |
-| Logs | Interleaved, with timestamps | stderr comes after stdout, without timestamps |
+| Logs | Interleaved, with timestamps | No timestamps. Lines that a program writes to stdout and stderr at the same time can come in the wrong sequence (the runtime reads the two streams separately) |
 | CPU and memory | Fractions of a CPU, any memory | Whole CPUs, 200 MiB or more. The runtime adds one CPU and some memory for itself |
-| Platform | Many platforms | `linux/arm64`, or `linux/amd64` through Rosetta |
+| Platform | Many platforms | `linux/arm64`, or `linux/amd64` through Rosetta. A build makes an image for one platform only |
+| `dns`, `dns_search`, `dns_opt` | Used with the embedded DNS | Passed to the runtime in hosts mode. With `discovery: dns`, they give an error |
+| Stop sequence | Dependents first | `stop`, `down` and Ctrl-C stop the containers at the same time, because of a runtime bug (TROUBLESHOOTING.md, "`up` stops at `network create`") |
 
 ## Security defaults
 
@@ -31,6 +33,7 @@ with each setting.
 | A Compose file with more than one YAML document (`---`) | Permitted | Refused |
 | `COMPOSE_FILE` in a `.env` file | Any file | Only files in the directory of the `.env` file |
 | An `external` volume or network of another project | Permitted | Refused if this tool made it for another project, unless you use `--allow-shared-resources` |
+| `build.ssh: [default]` (your SSH agent in a build) | Permitted | Refused, unless you use `--allow-ssh-agent`. Only `default` |
 | `privileged`, `network_mode`, `devices`, `pid`, `ipc` and others | Permitted | Error |
 | Environment values | In the API request | In an env file with mode 0600 that the tool deletes after `create`. Never in argv |
 | External secrets | Swarm only | The macOS login keychain (`container-compose secret set NAME`) |
@@ -47,7 +50,8 @@ with each setting.
 
 - Global options (`-f`, `-p`, `--profile` and others) go before the command:
   `container-compose -f dev.yaml up -d`.
-- `up` makes a dependent container again when a dependency got a new address.
-- `ps` shows `running (stale hosts)` when a dependency got a new address after the last `up`.
+- Hosts mode: `up` makes a dependent container again when a dependency got a new address, and `ps`
+  shows `running (stale hosts)` when a dependency got a new address after the last `up`. The `dns`
+  mode does not need this.
 - `config` hides environment and build argument values, unless you use `--show-secrets`.
 - `scale`, `watch`, `cp`, `top`, `events`, `pause` and `run` are not available.
