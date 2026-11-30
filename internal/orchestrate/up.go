@@ -855,10 +855,11 @@ func (o *Orchestrator) runOneShot(ctx context.Context, id string, timeout time.D
 // rollback reverses the journal from the last item to the first. It also runs after Ctrl-C, so it
 // uses a context that the cancel of ctx does not stop.
 func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	base := context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(base, rollbackTimeout)
 	defer cancel()
 	var errs []error
-	// Stop before delete, the same as down (APPLE_CONTAINER.md §4).
+	// Stop the containers that this up only started before the deletes (APPLE_CONTAINER.md §4).
 	for i := len(j.started) - 1; i >= 0; i-- {
 		if err := o.RT.Stop(ctx, j.started[i], o.stopTimeout()); err != nil {
 			errs = append(errs, err)
@@ -866,6 +867,9 @@ func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
 		}
 		o.say("Container", j.started[i], "Stopped (rollback)")
 	}
+	// The deletes get their own time limit: slow stops must not leave new containers.
+	ctx, cancel2 := context.WithTimeout(base, rollbackTimeout)
+	defer cancel2()
 	created := j.created
 	if j.dns != "" {
 		created = append(slices.DeleteFunc(slices.Clone(created), func(id string) bool { return id == j.dns }), j.dns)

@@ -261,7 +261,8 @@ not contain `=`.
   network goes away with its last attachment, and two networks can share one bridge. Thus `down`
   stops all containers before it deletes the first one, and stops the DNS container and the other
   containers on two or more networks first. Two runs of the failing scenario, and one run with two
-  containers that are both on two networks, then passed. A rollback also stops before it deletes.
+  containers that are both on two networks, then passed. A rollback stops the containers that it only started before it deletes the containers that it
+  made.
 
 ### IP addresses [run]
 

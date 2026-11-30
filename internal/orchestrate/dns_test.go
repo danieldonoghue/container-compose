@@ -394,3 +394,25 @@ func TestDownStopsBeforeDelete(t *testing.T) {
 		t.Errorf("calls %q", mutating(rt.Calls()[before:]))
 	}
 }
+
+// The rollback stops the containers that up only started before the first delete.
+func TestRollbackStopsBeforeDelete(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	if err := o.Up(ctx, dnsProject(), UpOptions{Services: []string{"db"}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = rt.Stop(ctx, "dp-db-1", 0)
+	rt.FailOn("start", "dp-proxy-1", errors.New("boom"))
+	before := len(rt.Calls())
+	if err := o.Up(ctx, dnsProject(), UpOptions{}); err == nil {
+		t.Fatal("up did not fail")
+	}
+	calls := mutating(rt.Calls()[before:])
+	stop := slices.Index(calls, "stop dp-db-1")
+	del := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "delete") })
+	if stop < 0 || del < 0 || stop > del {
+		t.Errorf("calls %q", calls)
+	}
+}
