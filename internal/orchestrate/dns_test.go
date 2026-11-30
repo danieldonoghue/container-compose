@@ -264,7 +264,7 @@ func TestDNSStopsFirst(t *testing.T) {
 		{ID: "dp-dns", Labels: map[string]string{LabelRole: roleDNS}},
 		{ID: "dp-db-1", Labels: map[string]string{LabelService: "db"}},
 	}
-	sortForStop(cs, []string{"web", "db"})
+	sortForStop(cs, []string{"web", "db"}, false)
 	if cs[0].ID != "dp-dns" {
 		t.Errorf("order %v", cs)
 	}
@@ -351,12 +351,46 @@ func TestMultiNetworkStopsFirst(t *testing.T) {
 		{ID: "p-dns", Labels: map[string]string{LabelRole: roleDNS}, Networks: two},
 		{ID: "p-proxy-1", Labels: map[string]string{LabelService: "proxy"}},
 	}
-	sortForStop(cs, []string{"proxy", "web", "db", "hub"})
-	var got []string
-	for _, c := range cs {
-		got = append(got, c.ID)
+	ids := func() []string {
+		var got []string
+		for _, c := range cs {
+			got = append(got, c.ID)
+		}
+		return got
 	}
-	if want := []string{"p-dns", "p-web-1", "p-hub-1", "p-proxy-1", "p-db-1"}; !slices.Equal(got, want) {
-		t.Errorf("order %q, want %q", got, want)
+	sortForStop(cs, []string{"proxy", "web", "db", "hub"}, true)
+	if got, want := ids(), []string{"p-dns", "p-web-1", "p-hub-1", "p-proxy-1", "p-db-1"}; !slices.Equal(got, want) {
+		t.Errorf("down order %q, want %q", got, want)
+	}
+	// stop keeps the dependency order; only the DNS container goes first.
+	sortForStop(cs, []string{"proxy", "web", "db", "hub"}, false)
+	if got, want := ids(), []string{"p-dns", "p-proxy-1", "p-web-1", "p-db-1", "p-hub-1"}; !slices.Equal(got, want) {
+		t.Errorf("stop order %q, want %q", got, want)
+	}
+}
+
+// down stops all containers before the first delete.
+func TestDownStopsBeforeDelete(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	if err := o.Up(ctx, dnsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(rt.Calls())
+	if err := o.Down(ctx, "dp", DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	lastStop, firstDelete := -1, -1
+	for i, c := range mutating(rt.Calls()[before:]) {
+		switch {
+		case strings.HasPrefix(c, "stop"):
+			lastStop = i
+		case strings.HasPrefix(c, "delete") && firstDelete < 0:
+			firstDelete = i
+		}
+	}
+	if lastStop < 0 || firstDelete < lastStop {
+		t.Errorf("calls %q", mutating(rt.Calls()[before:]))
 	}
 }

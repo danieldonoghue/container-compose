@@ -858,6 +858,14 @@ func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 	defer cancel()
 	var errs []error
+	// Stop before delete, the same as down (APPLE_CONTAINER.md §4).
+	for i := len(j.started) - 1; i >= 0; i-- {
+		if err := o.RT.Stop(ctx, j.started[i], o.stopTimeout()); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.say("Container", j.started[i], "Stopped (rollback)")
+	}
 	created := j.created
 	if j.dns != "" {
 		created = append(slices.DeleteFunc(slices.Clone(created), func(id string) bool { return id == j.dns }), j.dns)
@@ -868,13 +876,6 @@ func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
 			continue
 		}
 		o.say("Container", created[i], "Removed (rollback)")
-	}
-	for i := len(j.started) - 1; i >= 0; i-- {
-		if err := o.RT.Stop(ctx, j.started[i], o.stopTimeout()); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		o.say("Container", j.started[i], "Stopped (rollback)")
 	}
 	for i := len(j.networks) - 1; i >= 0; i-- {
 		if err := o.RT.DeleteNetwork(ctx, j.networks[i]); err != nil {

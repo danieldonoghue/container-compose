@@ -94,15 +94,15 @@ type DownOptions struct {
 	Order []string
 }
 
-// sortForStop sorts the containers by order (dependents first), then by name.
-func sortForStop(cs []runtime.Container, order []string) {
+// sortForStop sorts the containers by order (dependents first), then by name. The DNS container goes
+// first. With networksFirst (down), the other running containers on two or more networks come next:
+// one of them, restarted and with traffic, failed to stop after the other containers on its networks
+// were deleted, and vmnet broke (APPLE_CONTAINER.md §4).
+func sortForStop(cs []runtime.Container, order []string, networksFirst bool) {
 	pos := map[string]int{}
 	for i, s := range order {
 		pos[s] = i
 	}
-	// A running container on two networks, restarted and with traffic, failed to stop when the other
-	// containers on its networks were gone, and vmnet broke (APPLE_CONTAINER.md §4). Thus the DNS
-	// container goes first, then the other containers on two or more networks, each in order.
 	n := len(order) + 1
 	rank := func(c runtime.Container) int {
 		r := n - 1
@@ -112,7 +112,7 @@ func sortForStop(cs []runtime.Container, order []string) {
 		switch {
 		case c.Labels[LabelRole] == roleDNS:
 			return -2 * n
-		case len(c.Networks) > 1:
+		case networksFirst && len(c.Networks) > 1:
 			return r - n
 		}
 		return r
@@ -138,7 +138,7 @@ func (o *Orchestrator) Stop(ctx context.Context, proj string, services, order []
 			run = append(run, c)
 		}
 	}
-	sortForStop(run, order)
+	sortForStop(run, order, false) // stop deletes nothing
 	var errs []error
 	for _, c := range run {
 		if err := o.stopContainer(ctx, c, timeout); err != nil {
@@ -164,9 +164,10 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 			o.say("Container", strconv.Quote(c.ID), "Skipped (project label, but the name does not agree)")
 		}
 	}
-	sortForStop(owned, opts.Order)
+	sortForStop(owned, opts.Order, true)
 
-	var errs []error
+	// Two passes: all stops come before the first delete, so no container stops after the other
+	// containers on its networks were deleted (APPLE_CONTAINER.md §4).
 	for _, c := range owned {
 		if c.State == runtime.StateRunning || c.State == runtime.StateStopping {
 			// If the stop fails, the forced delete below stops the container.
@@ -176,6 +177,9 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 				o.say("Container", c.ID, "Stopped")
 			}
 		}
+	}
+	var errs []error
+	for _, c := range owned {
 		if err := o.RT.Delete(ctx, c.ID, true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			errs = append(errs, err)
 			continue
