@@ -183,11 +183,11 @@ type Runtime interface {
 	// ImageDigest gives the digest of a local image (sha256:<hex>), or ErrNotFound.
 	ImageDigest(ctx context.Context, ref string) (string, error)
 	ImagePull(ctx context.Context, ref, platform string) error // platform "": linux/arm64
-	// Build builds an image for linux/arm64. The build output goes to out.
+	// Build builds an image for BuildSpec.Platform ("" is linux/arm64). The build output goes to out.
 	Build(ctx context.Context, spec BuildSpec, out io.Writer) error
 	// ImageDigests gives the digests of all local images.
 	ImageDigests(ctx context.Context) ([]string, error)
-	// ImageSave writes the image for linux/arm64 as an OCI tar to the absolute path.
+	// ImageSave writes the image for the platform ("" is linux/arm64) as an OCI tar to the absolute path.
 	ImageSave(ctx context.Context, ref, path, platform string) error
 	ListVolumes(ctx context.Context) ([]Volume, error)
 	CreateVolume(ctx context.Context, spec VolumeSpec) error

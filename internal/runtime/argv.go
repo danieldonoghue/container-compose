@@ -344,7 +344,7 @@ func mountArgs(m Mount) ([]string, error) {
 	return []string{"--volume", v}, nil
 }
 
-// Platform is the only platform of the tool (D1).
+// Platform is the default platform (D1). linux/amd64 runs through Rosetta when a service asks for it.
 const Platform = "linux/arm64"
 
 func ImageInspectArgs(ref string) ([]string, error) {
