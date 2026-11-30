@@ -789,19 +789,28 @@ func TestPull(t *testing.T) {
 func TestStopAndDownSequence(t *testing.T) {
 	ctx := context.Background()
 	rt := fake.New()
-	o, _ := newOrch(rt)
+	o, out := newOrch(rt)
 	if err := o.Up(ctx, shop(), UpOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	order := []string{"app", "migrate", "other", "db"} // dependents first
 	before := len(rt.Calls())
+	out.Reset()
 	if err := o.Stop(ctx, "shop", nil, order, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	got := mutating(rt.Calls()[before:])
+	// The stops run at the same time, so only the set of calls is fixed. The messages keep the order.
 	// migrate is a completed one-shot service, so it does not run.
-	if want := []string{"stop shop-app-1", "stop shop-other-1", "stop shop-db-1"}; !slices.Equal(got, want) {
-		t.Errorf("stop sequence %q, want %q", got, want)
+	got := sorted(mutating(rt.Calls()[before:]))
+	if want := []string{"stop shop-app-1", "stop shop-db-1", "stop shop-other-1"}; !slices.Equal(got, want) {
+		t.Errorf("stops %q, want %q", got, want)
+	}
+	var msgs []string
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		msgs = append(msgs, strings.Fields(l)[1])
+	}
+	if want := []string{"shop-app-1", "shop-other-1", "shop-db-1"}; !slices.Equal(msgs, want) {
+		t.Errorf("stop messages %q, want %q", msgs, want)
 	}
 	before = len(rt.Calls())
 	if err := o.Down(ctx, "shop", DownOptions{Order: order}); err != nil {

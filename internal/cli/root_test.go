@@ -414,9 +414,9 @@ func TestUpAttachedCtrlC(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := rt.Calls()
-	ia, ib := slices.Index(calls, "stop att-a-1"), slices.Index(calls, "stop att-b-1")
-	if ia < 0 || ib < 0 || ib > ia {
-		t.Errorf("Ctrl-C did not stop b, then a: %q", calls)
+	// The stops run at the same time, so their sequence is not fixed.
+	if !slices.Contains(calls, "stop att-a-1") || !slices.Contains(calls, "stop att-b-1") {
+		t.Errorf("Ctrl-C did not stop a and b: %q", calls)
 	}
 	if !strings.Contains(errOut.String(), "Stopping the services") {
 		t.Errorf("stderr %q", errOut.String())

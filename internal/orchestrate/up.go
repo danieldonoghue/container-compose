@@ -859,9 +859,20 @@ func (o *Orchestrator) rollback(ctx context.Context, j *journal) error {
 	ctx, cancel := context.WithTimeout(base, rollbackTimeout)
 	defer cancel()
 	var errs []error
-	// Stop the containers that this up only started before the deletes (APPLE_CONTAINER.md §4).
-	for i := len(j.started) - 1; i >= 0; i-- {
-		if err := o.RT.Stop(ctx, j.started[i], o.stopTimeout()); err != nil {
+	// Stop the containers that this up only started, at the same time and before the deletes
+	// (APPLE_CONTAINER.md §4).
+	stopErrs := make([]error, len(j.started))
+	var wg sync.WaitGroup
+	for i, id := range j.started {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			stopErrs[i] = o.RT.Stop(ctx, id, o.stopTimeout())
+		}()
+	}
+	wg.Wait()
+	for i, err := range stopErrs {
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}

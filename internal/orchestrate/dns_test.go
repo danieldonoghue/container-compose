@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -264,7 +265,7 @@ func TestDNSStopsFirst(t *testing.T) {
 		{ID: "dp-dns", Labels: map[string]string{LabelRole: roleDNS}},
 		{ID: "dp-db-1", Labels: map[string]string{LabelService: "db"}},
 	}
-	sortForStop(cs, []string{"web", "db"}, false)
+	sortForStop(cs, []string{"web", "db"})
 	if cs[0].ID != "dp-dns" {
 		t.Errorf("order %v", cs)
 	}
@@ -341,32 +342,53 @@ func TestSettleSharedChange(t *testing.T) {
 	}
 }
 
-// Containers on two or more networks stop before the others, each group in dependency order.
-func TestMultiNetworkStopsFirst(t *testing.T) {
-	two := []runtime.Attachment{{Network: "a"}, {Network: "b"}}
-	cs := []runtime.Container{
-		{ID: "p-db-1", Labels: map[string]string{LabelService: "db"}},
-		{ID: "p-hub-1", Labels: map[string]string{LabelService: "hub"}, Networks: two},
-		{ID: "p-web-1", Labels: map[string]string{LabelService: "web"}, Networks: two},
-		{ID: "p-dns", Labels: map[string]string{LabelRole: roleDNS}, Networks: two},
-		{ID: "p-proxy-1", Labels: map[string]string{LabelService: "proxy"}},
-	}
-	ids := func() []string {
-		var got []string
-		for _, c := range cs {
-			got = append(got, c.ID)
+// The stops of down and stop run at the same time: each stop begins while the others still run.
+func TestStopsRunAtTheSameTime(t *testing.T) {
+	ctx := context.Background()
+	for _, op := range []string{"stop", "down"} {
+		rt := &barrierRuntime{Runtime: fake.New(), n: 4}
+		o, _ := dnsOrch(t, rt)
+		if err := o.Up(ctx, dnsProject(), UpOptions{}); err != nil {
+			t.Fatal(err)
 		}
-		return got
+		rt.arm()
+		var err error
+		if op == "stop" {
+			err = o.Stop(ctx, "dp", nil, nil, time.Second)
+		} else {
+			err = o.Down(ctx, "dp", DownOptions{})
+		}
+		if err != nil {
+			t.Errorf("%s: %v", op, err)
+		}
 	}
-	sortForStop(cs, []string{"proxy", "web", "db", "hub"}, true)
-	if got, want := ids(), []string{"p-dns", "p-web-1", "p-hub-1", "p-proxy-1", "p-db-1"}; !slices.Equal(got, want) {
-		t.Errorf("down order %q, want %q", got, want)
+}
+
+// barrierRuntime lets a Stop return only when n stops have begun. Stops one after the other time out.
+type barrierRuntime struct {
+	*fake.Runtime
+	n       int
+	mu      sync.Mutex
+	arrived int
+	all     chan struct{}
+}
+
+func (b *barrierRuntime) arm() { b.all = make(chan struct{}) }
+
+func (b *barrierRuntime) Stop(ctx context.Context, id string, timeout time.Duration) error {
+	if b.all != nil {
+		b.mu.Lock()
+		if b.arrived++; b.arrived == b.n {
+			close(b.all)
+		}
+		b.mu.Unlock()
+		select {
+		case <-b.all:
+		case <-time.After(5 * time.Second):
+			return errors.New("the stops did not run at the same time")
+		}
 	}
-	// stop keeps the dependency order; only the DNS container goes first.
-	sortForStop(cs, []string{"proxy", "web", "db", "hub"}, false)
-	if got, want := ids(), []string{"p-dns", "p-proxy-1", "p-web-1", "p-db-1", "p-hub-1"}; !slices.Equal(got, want) {
-		t.Errorf("stop order %q, want %q", got, want)
-	}
+	return b.Runtime.Stop(ctx, id, timeout)
 }
 
 // down stops all containers before the first delete.

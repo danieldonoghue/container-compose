@@ -90,32 +90,26 @@ func (o *Orchestrator) stopTimeout() time.Duration {
 // has a correct label but a wrong name, and it tells the user about such resources.
 type DownOptions struct {
 	Volumes bool // also delete the volumes of the project; never external volumes
-	// Order is the stop sequence of the services (dependents first). Other containers follow, by name.
+	// Order is the sequence of the services (dependents first) for the starts of the stops, the messages
+	// and the deletes. Other containers follow, by name.
 	Order []string
 }
 
-// sortForStop sorts the containers by order (dependents first), then by name. The DNS container goes
-// first. With networksFirst (down), the other running containers on two or more networks come next:
-// one of them, restarted and with traffic, failed to stop after the other containers on its networks
-// were deleted, and vmnet broke (APPLE_CONTAINER.md §4).
-func sortForStop(cs []runtime.Container, order []string, networksFirst bool) {
+// sortForStop sorts the containers by order (dependents first), then by name, with the DNS container
+// first. The stops run at the same time (stopAll); the order is the order of the starts and messages.
+func sortForStop(cs []runtime.Container, order []string) {
 	pos := map[string]int{}
 	for i, s := range order {
 		pos[s] = i
 	}
-	n := len(order) + 1
 	rank := func(c runtime.Container) int {
-		r := n - 1
+		if c.Labels[LabelRole] == roleDNS {
+			return -1
+		}
 		if i, ok := pos[c.Labels[LabelService]]; ok {
-			r = i
+			return i
 		}
-		switch {
-		case c.Labels[LabelRole] == roleDNS:
-			return -2 * n
-		case networksFirst && len(c.Networks) > 1:
-			return r - n
-		}
-		return r
+		return len(order)
 	}
 	sort.SliceStable(cs, func(i, k int) bool {
 		if ri, rk := rank(cs[i]), rank(cs[k]); ri != rk {
@@ -138,16 +132,33 @@ func (o *Orchestrator) Stop(ctx context.Context, proj string, services, order []
 			run = append(run, c)
 		}
 	}
-	sortForStop(run, order, false) // stop deletes nothing
+	sortForStop(run, order)
 	var errs []error
-	for _, c := range run {
-		if err := o.stopContainer(ctx, c, timeout); err != nil {
+	for i, err := range o.stopAll(ctx, run, timeout) {
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		o.say("Container", c.ID, "Stopped")
+		o.say("Container", run[i].ID, "Stopped")
 	}
 	return errors.Join(errs...)
+}
+
+// stopAll stops the containers at the same time, so each stop begins while the other containers still
+// run. A restarted container on two networks failed to stop after the other containers on its
+// networks had stopped, and vmnet broke (APPLE_CONTAINER.md §4). It gives one error for each container.
+func (o *Orchestrator) stopAll(ctx context.Context, cs []runtime.Container, timeout time.Duration) []error {
+	errs := make([]error, len(cs))
+	var wg sync.WaitGroup
+	for i, c := range cs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = o.stopContainer(ctx, c, timeout)
+		}()
+	}
+	wg.Wait()
+	return errs
 }
 
 func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) error {
@@ -164,18 +175,21 @@ func (o *Orchestrator) Down(ctx context.Context, proj string, opts DownOptions) 
 			o.say("Container", strconv.Quote(c.ID), "Skipped (project label, but the name does not agree)")
 		}
 	}
-	sortForStop(owned, opts.Order, true)
+	sortForStop(owned, opts.Order)
 
-	// Two passes: all stops come before the first delete, so no container stops after the other
-	// containers on its networks were deleted (APPLE_CONTAINER.md §4).
+	// Two passes: all stops (at the same time) come before the first delete (APPLE_CONTAINER.md §4).
+	var running []runtime.Container
 	for _, c := range owned {
 		if c.State == runtime.StateRunning || c.State == runtime.StateStopping {
-			// If the stop fails, the forced delete below stops the container.
-			if err := o.stopContainer(ctx, c, 0); err != nil {
-				o.say("Container", c.ID, "Stop failed: "+strconv.Quote(err.Error()))
-			} else {
-				o.say("Container", c.ID, "Stopped")
-			}
+			running = append(running, c)
+		}
+	}
+	for i, err := range o.stopAll(ctx, running, 0) {
+		// If the stop fails, the forced delete below stops the container.
+		if err != nil {
+			o.say("Container", running[i].ID, "Stop failed: "+strconv.Quote(err.Error()))
+		} else {
+			o.say("Container", running[i].ID, "Stopped")
 		}
 	}
 	var errs []error

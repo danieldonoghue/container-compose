@@ -362,7 +362,7 @@ func (e *env) upCmd() *cobra.Command {
 }
 
 // attach shows the logs after up until Ctrl-C or until all attached containers exit. At Ctrl-C it
-// stops the services that up started, dependents first. A second Ctrl-C ends the tool at once.
+// stops the services that up started, at the same time. A second Ctrl-C ends the tool at once.
 func (e *env) attach(cmd *cobra.Command, o *orchestrate.Orchestrator, p *project.Project, args []string) error {
 	interrupted, err := o.Attach(cmd.Context(), p.Name, args, isTerminal(cmd.OutOrStdout()), cmd.OutOrStdout(), e.deps.poll())
 	if !interrupted {
@@ -606,7 +606,7 @@ func (e *env) stopCmd() *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "stop [SERVICE...]",
-		Short: "Stop the running containers, the dependents first",
+		Short: "Stop the running containers (at the same time)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return e.stop(cmd, args, timeout)
 		},
