@@ -257,6 +257,10 @@ not contain `=`.
 - **The address changes at each restart.** We saw `.3` change to `.4` after `stop` and `start`.
 - You cannot request a fixed address. `--network <name>,mac=<mac>` gives a fixed MAC address, but the
   IP address still changes at a restart.
+- A request for a fixed address is open (apple/container#282). The open pull request
+  apple/container#751 adds `--network <name>,ip=<address>`. The maintainers name two problems: another
+  container can have the address, and the subnet of the network can change after `system start`. 1.7.1
+  does not have this option [src].
 - The runtime does not use a free address again soon. On a new network, `.2` and `.3` became `.5` and
   `.6` after `stop` and `start`.
 
