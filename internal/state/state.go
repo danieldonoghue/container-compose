@@ -3,6 +3,7 @@
 package state
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -180,6 +181,10 @@ func checkName(name string) error {
 // WriteFile writes a new temporary file with O_EXCL|O_NOFOLLOW, syncs it, and renames it over name.
 // If name is a symlink, the rename replaces the link and not its target.
 func (d *Dir) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	return writeFile(d.root, name, data, perm)
+}
+
+func writeFile(root *os.Root, name string, data []byte, perm fs.FileMode) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
@@ -188,7 +193,7 @@ func (d *Dir) WriteFile(name string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	tmp := ".tmp-" + hex.EncodeToString(rnd[:])
-	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
@@ -196,7 +201,7 @@ func (d *Dir) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	defer func() {
 		if !ok {
 			f.Close()
-			d.root.Remove(tmp)
+			root.Remove(tmp)
 		}
 	}()
 	// Chmod after the create, because the umask changes the mode of OpenFile.
@@ -212,7 +217,7 @@ func (d *Dir) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := d.root.Rename(tmp, name); err != nil {
+	if err := root.Rename(tmp, name); err != nil {
 		return err
 	}
 	ok = true
@@ -264,7 +269,11 @@ func (d *Dir) RemoveImageChecks(keep map[string]bool) error { return d.removeUnu
 
 // removeUnused removes only names with our own pattern (SECURITY.md §3).
 func (d *Dir) removeUnused(prefix string, keep map[string]bool) error {
-	f, err := d.root.Open(".")
+	return removeUnused(d.root, prefix, keep)
+}
+
+func removeUnused(root *os.Root, prefix string, keep map[string]bool) error {
+	f, err := root.Open(".")
 	if err != nil {
 		return err
 	}
@@ -279,7 +288,7 @@ func (d *Dir) removeUnused(prefix string, keep map[string]bool) error {
 		if !ok || keep[key] || checkName(n) != nil {
 			continue
 		}
-		if err := d.root.Remove(n); err != nil {
+		if err := root.Remove(n); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -370,4 +379,113 @@ func (d *Dir) Remove(name string) error {
 		return err
 	}
 	return d.root.Remove(name)
+}
+
+// dnsDir is the directory that the DNS container mounts (DESIGN.md §8). It holds only generated files
+// with names from our own pattern, and no secret.
+const dnsDir = "dns"
+
+// DNSDir makes the DNS directory if it does not exist and gives its path.
+func (d *Dir) DNSDir() (string, error) {
+	r, err := d.openDNS(true)
+	if err != nil {
+		return "", err
+	}
+	r.Close()
+	return filepath.Join(d.path, dnsDir), nil
+}
+
+func (d *Dir) openDNS(create bool) (*os.Root, error) {
+	if create {
+		if err := d.root.Mkdir(dnsDir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+	}
+	fi, err := d.root.Lstat(dnsDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDir(filepath.Join(d.path, dnsDir), fi); err != nil {
+		return nil, err
+	}
+	return d.root.OpenRoot(dnsDir)
+}
+
+// WriteDNSFile writes a file in the DNS directory with an atomic rename, which the directory mount
+// shows (APPLE_CONTAINER.md §4). It writes only if the content changed, and tells if it did.
+func (d *Dir) WriteDNSFile(name string, content []byte) (bool, error) {
+	r, err := d.openDNS(true)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	if err := checkName(name); err != nil {
+		return false, err
+	}
+	if fi, err := r.Lstat(name); err == nil && fi.Mode().IsRegular() {
+		if old, err := r.ReadFile(name); err == nil && bytes.Equal(old, content) {
+			return false, nil
+		}
+	}
+	return true, writeFile(r, name, content, 0o644)
+}
+
+// PruneDNSFiles removes the files of the DNS directory whose names are not in keep.
+func (d *Dir) PruneDNSFiles(keep []string) error {
+	r, err := d.openDNS(false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	k := map[string]bool{}
+	for _, n := range keep {
+		k[n] = true
+	}
+	return removeUnused(r, "", k)
+}
+
+// WriteResolvFile writes a resolv-<hash> file in place, and gives its path. A container mounts it as
+// one file, and a rename would break that mount (APPLE_CONTAINER.md §4). The write comes before the
+// truncate, so a reader never sees an empty file.
+func (d *Dir) WriteResolvFile(name string, content []byte) (string, error) {
+	if err := checkName(name); err != nil || !strings.HasPrefix(name, "resolv-") {
+		return "", fmt.Errorf("invalid resolv file name %s", strconv.Quote(name))
+	}
+	f, err := d.root.OpenFile(name, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("state file %s is not a regular file", strconv.Quote(name))
+	}
+	path := filepath.Join(d.path, name)
+	if old, err := io.ReadAll(f); err == nil && bytes.Equal(old, content) {
+		return path, nil
+	}
+	if _, err := f.WriteAt(content, 0); err != nil {
+		return "", err
+	}
+	if err := f.Truncate(int64(len(content))); err != nil {
+		return "", err
+	}
+	return path, f.Close()
+}
+
+// RemoveDNSFiles removes the DNS directory and the resolv files (down).
+func (d *Dir) RemoveDNSFiles() error {
+	err := d.PruneDNSFiles(nil)
+	if err == nil {
+		if err = d.root.Remove(dnsDir); errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+	}
+	return errors.Join(err, d.removeUnused("resolv-", nil))
 }

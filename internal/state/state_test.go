@@ -337,3 +337,83 @@ func TestExistingProject(t *testing.T) {
 		t.Errorf("missing project: %v", err)
 	}
 }
+
+func TestDNSFiles(t *testing.T) {
+	r, _ := newRoot(t)
+	d, _ := r.Project("/src/app", "app")
+	defer d.Close()
+	dir, err := d.DNSDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("dns dir: %v %v", fi, err)
+	}
+	if changed, err := d.WriteDNSFile("corefile", []byte("a")); err != nil || !changed {
+		t.Errorf("first write: %v %v", changed, err)
+	}
+	if changed, _ := d.WriteDNSFile("corefile", []byte("a")); changed {
+		t.Error("the same content is a change")
+	}
+	if changed, _ := d.WriteDNSFile("corefile", []byte("b")); !changed {
+		t.Error("new content is not a change")
+	}
+	for _, bad := range []string{"../x", "Corefile", ".hidden"} {
+		if _, err := d.WriteDNSFile(bad, nil); err == nil {
+			t.Errorf("accepted name %q", bad)
+		}
+	}
+	d.WriteDNSFile("hosts-1", []byte("x"))
+	if err := d.PruneDNSFiles([]string{"corefile"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hosts-1")); !os.IsNotExist(err) {
+		t.Error("prune left hosts-1")
+	}
+
+	// In place: the inode stays, and shorter content leaves no tail.
+	p, err := d.WriteResolvFile("resolv-1", []byte("nameserver 192.168.65.10\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(p)
+	if _, err := d.WriteResolvFile("resolv-1", []byte("nameserver 192.168.65.4\n")); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(p)
+	if b, _ := os.ReadFile(p); string(b) != "nameserver 192.168.65.4\n" || !os.SameFile(before, after) {
+		t.Errorf("in place: %q same=%v", b, os.SameFile(before, after))
+	}
+	if _, err := d.WriteResolvFile("hosts-1", nil); err == nil {
+		t.Error("WriteResolvFile accepted another prefix")
+	}
+	os.Symlink("/etc/passwd", filepath.Join(filepath.Dir(p), "resolv-2"))
+	if _, err := d.WriteResolvFile("resolv-2", []byte("x")); err == nil {
+		t.Error("WriteResolvFile followed a symlink")
+	}
+
+	if err := d.RemoveDNSFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the dns dir stays")
+	}
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Error("a resolv file stays")
+	}
+	if err := d.RemoveDNSFiles(); err != nil {
+		t.Errorf("second remove: %v", err)
+	}
+}
+
+func TestDNSDirSymlink(t *testing.T) {
+	r, _ := newRoot(t)
+	d, _ := r.Project("/src/app", "app")
+	defer d.Close()
+	dir, _ := d.DNSDir()
+	os.Remove(dir)
+	os.Symlink(t.TempDir(), dir)
+	if _, err := d.WriteDNSFile("corefile", []byte("a")); err == nil {
+		t.Error("wrote through a symlinked dns dir")
+	}
+}
