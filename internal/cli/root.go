@@ -362,7 +362,8 @@ func (e *env) upCmd() *cobra.Command {
 }
 
 // attach shows the logs after up until Ctrl-C or until all attached containers exit. At Ctrl-C it
-// stops the services that up started, at the same time. A second Ctrl-C ends the tool at once.
+// stops the containers at the same time: after up of all services, each container of the project (the
+// same as stop); after up <service>, the services of that plan. A second Ctrl-C ends the tool at once.
 func (e *env) attach(cmd *cobra.Command, o *orchestrate.Orchestrator, p *project.Project, args []string) error {
 	interrupted, err := o.Attach(cmd.Context(), p.Name, args, isTerminal(cmd.OutOrStdout()), cmd.OutOrStdout(), e.deps.poll())
 	if !interrupted {
@@ -370,6 +371,12 @@ func (e *env) attach(cmd *cobra.Command, o *orchestrate.Orchestrator, p *project
 	}
 	signal.Reset(os.Interrupt)
 	fmt.Fprintln(cmd.ErrOrStderr(), "Stopping the services (press Ctrl-C again to stop waiting)")
+	ctx := context.WithoutCancel(cmd.Context())
+	if len(args) == 0 {
+		// Also the DNS container, in the same group: stopped alone after the others, it can break vmnet
+		// (APPLE_CONTAINER.md §4).
+		return o.Stop(ctx, p.Name, nil, stopOrder(p), 0)
+	}
 	pl, perr := plan.Build(p, args)
 	if perr != nil {
 		return perr
@@ -377,12 +384,6 @@ func (e *env) attach(cmd *cobra.Command, o *orchestrate.Orchestrator, p *project
 	var started []string
 	for _, st := range pl.Steps {
 		started = append(started, st.Service)
-	}
-	ctx := context.WithoutCancel(cmd.Context())
-	if len(args) == 0 {
-		// After up of all services, stop all containers of the project, also the DNS container, in one
-		// group at the same time. Stopped alone after the others, it can break vmnet (APPLE_CONTAINER.md §4).
-		started = nil
 	}
 	return o.Stop(ctx, p.Name, started, stopOrder(p), 0)
 }

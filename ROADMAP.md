@@ -166,6 +166,8 @@ At the end of this milestone, the supported service settings were: `image`, `com
   that ends by itself on its stop signal, but only after the others have stopped, is not tested. On an external network, a `down` of another project can stop the last
   other container on it. Manual `container stop` and `container delete` commands can also cause the
   failure. The repair is in docs/TROUBLESHOOTING.md.
+- Two `up` runs of one project at the same time are not supported: there is no lock. One run can remove
+  a secret or `resolv-…` file that the other run wrote but did not mount yet.
 - `dns` mode: names change only at `up`, `start` or `restart`, not after a `container start` outside the
   tool. The DNS container uses about 200 MB. A client on network N can resolve a service that is only
   on another network, if another service with first network N is on that network (DESIGN.md §8).

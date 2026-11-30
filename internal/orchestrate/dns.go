@@ -261,11 +261,21 @@ func (o *Orchestrator) ensureDNS(ctx context.Context, p *project.Project, st *dn
 	if err := settle(ctx, st); err != nil {
 		return nil, err
 	}
-	// Only the first network of a service needs a resolv file (item 4 of DESIGN.md §8).
+	// Only the first network of a service needs a resolv file (item 4 of DESIGN.md §8). A file that a
+	// container still mounts (a service that this up did not make again) also gets the new address.
 	first := map[string]bool{}
 	for _, c := range st.inputs {
 		if len(c.spec.Networks) > 0 {
 			first[c.spec.Networks[0]] = true
+		}
+	}
+	for _, c := range existing {
+		for _, m := range c.Mounts {
+			for _, n := range st.networks {
+				if filepath.Base(m) == "resolv-"+fileKey(n) {
+					first[n] = true
+				}
+			}
 		}
 	}
 	paths := map[string]string{}

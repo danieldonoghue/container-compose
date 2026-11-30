@@ -507,3 +507,93 @@ func TestConfigHashWithoutDNSUnchanged(t *testing.T) {
 		t.Errorf("hash %s, want %s: containers would be made again after the upgrade", before, want)
 	}
 }
+
+// recDNS records the names of the resolv files that up writes.
+type recDNS struct {
+	*state.Dir
+	mu    sync.Mutex
+	names []string
+}
+
+func (r *recDNS) WriteResolvFile(name string, content []byte) (string, error) {
+	r.mu.Lock()
+	r.names = append(r.names, name)
+	r.mu.Unlock()
+	return r.Dir.WriteResolvFile(name, content)
+}
+
+// Review finding: a network that is no first network of a service gets no resolv file.
+func TestResolvOnlyForFirstNetworks(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	rec := &recDNS{Dir: o.DNS.(*state.Dir)}
+	o.DNS = rec
+	p := dnsProject()
+	p.Services[0].Networks = []string{"dp_front"} // db: now no service has back first
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(rec.names, "resolv-"+fileKey("dp_back")) || !slices.Contains(rec.names, "resolv-"+fileKey("dp_front")) {
+		t.Errorf("written %q", rec.names)
+	}
+}
+
+// noMounts gives containers without mount information, as an older runtime could.
+type noMounts struct{ *fake.Runtime }
+
+func (n noMounts) ListContainers(ctx context.Context, all bool) ([]runtime.Container, error) {
+	cs, err := n.Runtime.ListContainers(ctx, all)
+	for i := range cs {
+		cs[i].Mounts = nil
+	}
+	return cs, err
+}
+
+// Review finding: without the mounts of the containers, up removes no resolv file.
+func TestResolvKeptWhenMountsUnknown(t *testing.T) {
+	ctx := context.Background()
+	rt := noMounts{fake.New()}
+	o, dir := dnsOrch(t, rt)
+	extra, err := o.DNS.WriteResolvFile("resolv-0123456789abcdef", []byte("nameserver 192.168.64.9\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Up(ctx, dnsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Errorf("a resolv file was removed although the mounts are unknown: %v", err)
+	}
+	_ = dir
+}
+
+// Review finding: up <service> updates a resolv file that a container of another service still mounts.
+func TestResolvUpdatedWhileMounted(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, dir := dnsOrch(t, rt)
+	p := dnsProject()
+	p.Services = append(p.Services, project.Service{Name: "x", Image: "alpine", Networks: []string{"dp_front"}})
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	back := filepath.Join(dir, "resolv-"+fileKey("dp_back"))
+	// The DNS container gets a new address, and db (which mounts the file of back) gets front first in
+	// the file. up x does not make db again, so db still mounts the file of back.
+	_ = rt.Stop(ctx, "dp-dns", 0)
+	p.Services[0].Networks = []string{"dp_front", "dp_back"}
+	if err := o.Up(ctx, p, UpOptions{Services: []string{"x"}}); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := rt.Inspect(ctx, "dp-dns")
+	var want string
+	for _, a := range c.Networks {
+		if a.Network == "dp_back" {
+			want = "nameserver " + a.IPv4.Addr().String() + "\n"
+		}
+	}
+	if got := readFile(t, back); got != want {
+		t.Errorf("resolv of back %q, want %q", got, want)
+	}
+}

@@ -354,7 +354,7 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 // removeUnusedFiles removes the hosts files that no container of the project uses, and the secret
 // files that no container mounts (an old value stays until it is not in use).
 func (o *Orchestrator) removeUnusedFiles(ctx context.Context, proj string) error {
-	if o.Hosts == nil && o.Secrets == nil {
+	if o.Hosts == nil && o.Secrets == nil && o.DNS == nil {
 		return nil
 	}
 	cs, err := o.RT.ListContainers(ctx, true)
