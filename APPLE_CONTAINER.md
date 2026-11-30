@@ -323,8 +323,10 @@ not an option for the tool (the test below, D8).
 | Test | Result |
 |---|---|
 | `-v <file>:/etc/hosts:ro` (one file) | It operates. The container resolves names from the file (`getent hosts`) |
-| Change the file on the host after the start, in the same file | The container does **not** see the change. The content stays as it was at the start |
+| Change the file on the host after the start, in the same file | The container **sees** the change within 1 s, also with another size (`getent hosts`). The change is not atomic. (An earlier test said "not seen"; the test on 2026-11-30 with 1.7.1 did not confirm it) |
 | Replace the file on the host with an atomic rename | The mount **breaks** (`/etc/hosts: No such file or directory`) |
+| `-v <file>:/etc/resolv.conf:ro`, also without `--no-dns` | The mounted file replaces the file of the runtime |
+| Change or rename the file while the container is stopped, then `start` | The container sees the new content |
 | `--mount type=bind,source=<dir>,…,readonly`, then an atomic rename of a file in the directory | The container **sees** the new content |
 | The same directory mount, then a change of the file in the same file | The container sees the new content |
 | `inotifyd` on the mounted directory in the container, during the two changes above | It gets **no** events. The inode number, the size and the mtime change, so a program must poll |
