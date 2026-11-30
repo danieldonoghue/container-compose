@@ -937,10 +937,10 @@ func checkPorts(services []Service) error {
 		addr    netip.Addr
 		service string
 	}
-	// 0.0.0.0 binds each IPv4 address, and :: binds each address (macOS listens on the two families).
+	// 0.0.0.0 binds each IPv4 address, and :: each IPv6 address only (APPLE_CONTAINER.md §4).
 	// IPv4-mapped IPv6 addresses are compared as IPv4.
 	overlaps := func(a, b netip.Addr) bool {
-		wide := func(w, o netip.Addr) bool { return w.IsUnspecified() && (w.Is6() || o.Is4()) }
+		wide := func(w, o netip.Addr) bool { return w.IsUnspecified() && w.Is4() == o.Is4() }
 		return a == b || wide(a, b) || wide(b, a)
 	}
 	seen := map[string][]use{}

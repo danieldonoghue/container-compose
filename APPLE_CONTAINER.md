@@ -339,6 +339,10 @@ behavior, because an update of the runtime can change it.
   is permitted (`10000-10099:20000-20099`). Ranges of different lengths give
   `publish host and container port counts are not equal`. compose-go gives each port of a range
   separately, so the tool combines them into ranges again.
+- [run] **Address families:** `0.0.0.0:47001` and `[::1]:47001` in two containers both started, and
+  `[::]:47002` and `127.0.0.1:47002` both started too. `lsof` showed `IPv4 *:47001`, `IPv6 [::1]:47001`,
+  `IPv6 *:47002` and `IPv4 127.0.0.1:47002`. Thus `0.0.0.0` binds only IPv4 addresses, and `::` binds
+  only IPv6 addresses. The port conflict check of the tool uses this rule.
 
 ### Connection from a container to the host [src, run]
 

@@ -1438,7 +1438,7 @@ func TestPortConflictsWithWildcard(t *testing.T) {
 	for name, pair := range map[string][2]string{
 		"wildcard first": {"0.0.0.0:10000:80", "127.0.0.1:10000:80"},
 		"wildcard last":  {"127.0.0.1:10000:80", "0.0.0.0:10000:80"},
-		"ipv6 wildcard":  {"[::]:10000:80", "127.0.0.1:10000:80"},
+		"ipv6 wildcard":  {"[::]:10000:80", "[::1]:10000:80"},
 		"mapped":         {"[::ffff:127.0.0.1]:10000:80", "10000:80"},
 		"range":          {"0.0.0.0:9990-10010:9990-10010", "127.0.0.1:10000:80"},
 	} {
@@ -1448,7 +1448,7 @@ func TestPortConflictsWithWildcard(t *testing.T) {
 		}
 	}
 	// 0.0.0.0 does not bind IPv6 addresses (third review of the port ranges, F5).
-	writeProject(t, "ok", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['127.0.0.1:10000:80', '0.0.0.0:10001:80']\n  b:\n    image: alpine\n    ports: ['127.0.0.2:10000:80', '127.0.0.1:10000:80/udp', '[::1]:10001:80']\n"})
+	writeProject(t, "ok", map[string]string{"compose.yaml": "services:\n  a:\n    image: alpine\n    ports: ['127.0.0.1:10000:80', '0.0.0.0:10001:80']\n  b:\n    image: alpine\n    ports: ['127.0.0.2:10000:80', '127.0.0.1:10000:80/udp', '[::1]:10001:80', '[::]:10000:80']\n"})
 	if _, err := load(t, Options{}); err != nil {
 		t.Errorf("other address or protocol: %v", err)
 	}
