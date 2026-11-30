@@ -50,8 +50,8 @@ type container struct {
 	env      map[string]string
 	health   *project.HealthCheck
 	svc      project.Service
-	deps     []string // all services that this service depends on, for the hosts file
-	obsolete []string // containers of this service with an earlier name
+	deps     []string  // all services that this service depends on, for the hosts file
+	obsolete []string  // containers of this service with an earlier name
 	resolv   string    // dns mode: the resolv file of the first network
 	dns      *dnsState // dns mode: shared by the steps
 }
