@@ -379,6 +379,11 @@ func (e *env) attach(cmd *cobra.Command, o *orchestrate.Orchestrator, p *project
 		started = append(started, st.Service)
 	}
 	ctx := context.WithoutCancel(cmd.Context())
+	if len(args) == 0 {
+		// After up of all services, stop all containers of the project, also the DNS container, in one
+		// group at the same time. Stopped alone after the others, it can break vmnet (APPLE_CONTAINER.md §4).
+		started = nil
+	}
 	return o.Stop(ctx, p.Name, started, stopOrder(p), 0)
 }
 

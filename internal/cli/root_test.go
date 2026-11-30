@@ -388,8 +388,28 @@ func TestUpAttachedEndsWhenAllExit(t *testing.T) {
 
 // Ctrl-C during attached up stops the services.
 func TestUpAttachedCtrlC(t *testing.T) {
+	calls := attachedCtrlC(t, "name: att\nservices: {a: {image: alpine}, b: {image: alpine, depends_on: [a]}}\n")
+	// The stops run at the same time, so their sequence is not fixed.
+	if !slices.Contains(calls, "stop att-a-1") || !slices.Contains(calls, "stop att-b-1") {
+		t.Errorf("Ctrl-C did not stop a and b: %q", calls)
+	}
+}
+
+// After up of all services in dns mode, Ctrl-C also stops the DNS container (in the same group).
+func TestUpAttachedCtrlCStopsDNS(t *testing.T) {
+	calls := attachedCtrlC(t, "name: att\nservices: {a: {image: alpine}, b: {image: alpine, depends_on: [a]}}\nx-container-compose: {discovery: dns}\n")
+	for _, want := range []string{"stop att-a-1", "stop att-b-1", "stop att-dns"} {
+		if !slices.Contains(calls, want) {
+			t.Errorf("Ctrl-C did not do %q: %q", want, calls)
+		}
+	}
+}
+
+// attachedCtrlC runs up attached, sends Ctrl-C when b runs, and gives the runtime calls.
+func attachedCtrlC(t *testing.T, compose string) []string {
+	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("name: att\nservices: {a: {image: alpine}, b: {image: alpine, depends_on: [a]}}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(compose), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rt := fake.New()
@@ -397,9 +417,10 @@ func TestUpAttachedCtrlC(t *testing.T) {
 	deps.Poll = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		// Ctrl-C after the two services run. A fixed delay could come during the load on a slow runner.
-		for range 1000 {
-			if c, err := rt.Inspect(context.Background(), "att-b-1"); err == nil && c.State == runtime.StateRunning {
+		// Ctrl-C when up follows the logs. A fixed delay could come during the load on a slow runner,
+		// or during the wait of dns mode after a start.
+		for range 2000 {
+			if slices.Contains(rt.Calls(), "logs att-b-1") {
 				time.Sleep(20 * time.Millisecond)
 				break
 			}
@@ -413,14 +434,10 @@ func TestUpAttachedCtrlC(t *testing.T) {
 	if err := root.ExecuteContext(ctx); err != nil {
 		t.Fatal(err)
 	}
-	calls := rt.Calls()
-	// The stops run at the same time, so their sequence is not fixed.
-	if !slices.Contains(calls, "stop att-a-1") || !slices.Contains(calls, "stop att-b-1") {
-		t.Errorf("Ctrl-C did not stop a and b: %q", calls)
-	}
 	if !strings.Contains(errOut.String(), "Stopping the services") {
 		t.Errorf("stderr %q", errOut.String())
 	}
+	return rt.Calls()
 }
 
 // The watchdog stops a load that uses too much memory or time (review of the port ranges, F2 to F4).
