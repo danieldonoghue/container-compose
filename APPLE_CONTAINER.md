@@ -347,8 +347,14 @@ We tested a DNS server for each project on a custom network (for the plan in ROA
 | `--memory 64M` | Refused: `minimum memory amount allowed is 200 MiB` |
 | Cost of CoreDNS with `--cpus 1 --memory 200M` | Start in 0.9 s. In the VM: 57 MiB and 0.1 % CPU when idle. On the host: 197 MB footprint of the VM process. An idle Alpine VM with 1 GiB used 166 MB |
 
+| CoreDNS 1.15.0 by digest (`coredns/coredns:1.15.0@sha256:…`) | It operates. `list` shows the reference without the tag |
+| One `view` with `incidr(client_ip(), '<subnet>')` for each network, the DNS container on two networks | A client on each network gets the address of its own network for the same name. An unknown name gives NXDOMAIN. External names resolve |
+| A hosts file with the same size, changed with an atomic rename, `reload 500ms` | The new address after 0.3 s |
+| A restart of the DNS container, then an in-place change of the mounted `/etc/resolv.conf` of a running client | The client uses the new address at once. Before the change, its queries failed |
+
 The `--dns` address is fixed when the container is made. The DNS container gets a new address at each
-restart (above). Thus, if the DNS container starts again, each container that uses it must be made again.
+restart (above). A mounted `/etc/resolv.conf` that the tool changes in place avoids this (see "Mount of a
+generated `/etc/hosts`").
 
 ### Port publishing [src]
 
