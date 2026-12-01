@@ -390,3 +390,20 @@ func displayService(c runtime.Container) string {
 	}
 	return c.Labels[LabelService]
 }
+
+// selected tells if a command for these service names (all if none) includes the container. The DNS
+// container has the name "(dns)", and also "dns" if no container of the project is for a service dns.
+func selected(c runtime.Container, services []string, all []runtime.Container) bool {
+	if len(services) == 0 {
+		return true
+	}
+	if c.Labels[LabelRole] != roleDNS {
+		return slices.Contains(services, c.Labels[LabelService])
+	}
+	if slices.Contains(services, displayService(c)) {
+		return true
+	}
+	return slices.Contains(services, roleDNS) && !slices.ContainsFunc(all, func(o runtime.Container) bool {
+		return o.Labels[LabelService] == roleDNS && o.Labels[LabelProject] == c.Labels[LabelProject]
+	})
+}

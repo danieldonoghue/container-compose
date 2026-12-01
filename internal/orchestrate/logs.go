@@ -37,8 +37,7 @@ func (o *Orchestrator) Logs(ctx context.Context, proj string, opts LogsOptions, 
 	}
 	var owned []runtime.Container
 	for _, c := range cs {
-		svc := c.Labels[LabelService]
-		if ownsContainer(c, proj, o.ProjectID) && (len(opts.Services) == 0 || contains(opts.Services, svc)) {
+		if ownsContainer(c, proj, o.ProjectID) && selected(c, opts.Services, cs) {
 			owned = append(owned, c)
 		}
 	}

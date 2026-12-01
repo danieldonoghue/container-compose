@@ -286,7 +286,7 @@ func (o *Orchestrator) PS(ctx context.Context, proj string, services []string, a
 			continue
 		}
 		svc := c.Labels[LabelService]
-		if len(services) > 0 && !slices.Contains(services, svc) {
+		if !selected(c, services, containers) {
 			continue
 		}
 		r := Row{Name: c.ID, Service: displayService(c), State: c.State, Image: c.Image, Ports: c.Ports, IPs: []string{}}

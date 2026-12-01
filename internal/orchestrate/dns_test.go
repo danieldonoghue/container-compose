@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/netip"
@@ -702,5 +703,35 @@ func TestMACAndDNSOptionsInSpecAndHash(t *testing.T) {
 	s := rt.Spec("op-a-1")
 	if !slices.Equal(s.DNS, []string{"1.1.1.1"}) || !slices.Equal(s.DNSSearch, []string{"x.example"}) || !slices.Equal(s.DNSOptions, []string{"ndots:2"}) {
 		t.Errorf("spec %+v", s)
+	}
+}
+
+// logs and ps select the DNS container with "(dns)", and with "dns" when no service has that name.
+func TestSelectDNSContainer(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := dnsOrch(t, rt)
+	if err := o.Up(ctx, dnsProject(), UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rt.SetLogs("dp-dns", "CoreDNS-1.15.0\n")
+	rt.SetLogs("dp-db-1", "db line\n")
+	for _, name := range []string{"(dns)", "dns"} {
+		var out bytes.Buffer
+		if err := o.Logs(ctx, "dp", LogsOptions{Services: []string{name}}, &out); err != nil || !strings.Contains(out.String(), "CoreDNS") || strings.Contains(out.String(), "db line") {
+			t.Errorf("logs %s: %v %q", name, err, out.String())
+		}
+		rows, err := o.PS(ctx, "dp", []string{name}, false, nil)
+		if err != nil || len(rows) != 1 || rows[0].Name != "dp-dns" {
+			t.Errorf("ps %s: %v %+v", name, err, rows)
+		}
+	}
+	// With a service named dns, "dns" is that service, and "(dns)" is the DNS container.
+	c := []runtime.Container{
+		{ID: "dp-dns", Labels: map[string]string{LabelProject: "dp", LabelRole: roleDNS}},
+		{ID: "dp-dns-1", Labels: map[string]string{LabelProject: "dp", LabelService: "dns"}},
+	}
+	if selected(c[0], []string{"dns"}, c) || !selected(c[1], []string{"dns"}, c) || !selected(c[0], []string{"(dns)"}, c) {
+		t.Error("a service named dns must win the name dns")
 	}
 }
