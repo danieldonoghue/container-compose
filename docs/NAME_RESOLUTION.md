@@ -123,6 +123,13 @@ Look at the names from a service, for example:
 container compose exec web getent hosts db
 ```
 
+Look at the log of the DNS container. Its name for `logs` and `ps` is `dns` (or `(dns)`, if the project
+has a service named `dns`):
+
+```bash
+container compose logs dns
+```
+
 If a name does not resolve, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) ("A service cannot resolve the
 name of another service").
 

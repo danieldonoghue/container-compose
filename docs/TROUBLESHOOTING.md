@@ -34,6 +34,30 @@ commands, and a `down` of another project on a shared external network, can stil
 
 Do not use `launchctl kickstart` for this daemon. System Integrity Protection refuses it.
 
+## `XPC connection error: Connection interrupted`, then all containers stop
+
+**Cause:** the API server of the runtime (`container-apiserver`) stopped with a fault. This occurred
+once while `up` showed the logs (APPLE_CONTAINER.md §2). launchd starts the API server again, but the
+containers stopped with it. The tool cannot prevent this.
+
+**Repair:**
+
+1. If `up` then fails with `container expected to be in created state, got: running`, the runtime has a
+   wrong state for a container. Remove the containers:
+
+   ```bash
+   container compose down
+   ```
+
+2. Start them again:
+
+   ```bash
+   container compose up -d
+   ```
+
+macOS keeps a crash report in `~/Library/Logs/DiagnosticReports/container-apiserver-*.ips`. Apple can
+use it.
+
 ## PostgreSQL: `directory ... exists but is not empty`
 
 **Cause:** the root of a runtime volume contains `lost+found`, because the volume is an ext4 image.

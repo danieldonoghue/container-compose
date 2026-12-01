@@ -165,6 +165,21 @@ Test: a `ccprobe-` container from `alpine:3.20` that runs `echo out-line; echo e
 after the image as arguments. The option takes one executable. Further words of a Compose `entrypoint`
 list go before the `command` words.
 
+### A fault of the API server [run, seen one time, 2026-12-01]
+
+During an attached `up` (one `logs -f` stream for each of two containers, and `list` each few seconds):
+
+1. The runtime helper of one container logged `failed to close stdin: … CancellationError()`.
+2. 3 s later, the API server logged `route handler threw an error [error=internalError: "failed to
+   create xpc fd for 17"] [route=containerLogs]`.
+3. 2 s later, `container-apiserver` stopped with `EXC_BREAKPOINT` (`SIGTRAP`) in a Swift task: a trap in
+   the code of Apple. The open log streams gave `XPC connection error: Connection interrupted`.
+4. launchd started the API server again. All containers had stopped.
+5. The next `start` of the DNS container failed: `container expected to be in created state, got:
+   running`. `down` (a forced delete) and `up` repaired it.
+
+We did not repeat it. No issue in apple/container has these messages.
+
 ### Errors for resources that do not exist [run]
 
 `inspect`, `start`, `stop` and `delete` give exit code 1 and a message that contains `not found`, for

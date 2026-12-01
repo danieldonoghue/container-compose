@@ -348,7 +348,7 @@ save, build; pull, save and build take a platform).
 | `down [-v]` | It stops and deletes the project containers. It deletes the project networks. With `-v`, it also deletes the project volumes (never `external` volumes) |
 | `start` / `stop` / `restart [svc…]` | `start` in dependency sequence. `stop` stops the containers at the same time (§8, item 7). It processes stale name resolution (§8) |
 | `ps [-a] [--format json]` | Project containers from labels, with state, ports and a stale mark |
-| `logs [-f] [-n N] [svc…]` | Each line has a service prefix. It uses colors on a TTY. One goroutine for each container |
+| `logs [-f] [-n N] [svc…]` | Each line has a service prefix. It uses colors on a TTY. One goroutine for each container. `logs` and `ps` take `dns` (or `(dns)`, if a service has the name `dns`) for the DNS container |
 | `exec [-T] svc cmd…` | `container exec -i [-t]` on the first container of the service. It gives the exit code of the command |
 | `build [svc…]` / `pull [svc…]` | Images only. They use the platform of the service |
 | `secret set NAME` / `secret rm NAME` | An external secret in the macOS login keychain (D20). `/usr/bin/security` asks for the value |
