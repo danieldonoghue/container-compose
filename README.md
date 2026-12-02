@@ -47,6 +47,9 @@ option, it tells you. It never ignores a setting silently.
 Both methods build the tool from source on your Mac. The release binaries do not have a Developer ID
 signature yet.
 
+Only the registration as `container compose` needs `sudo`. `sudo` asks for the password of your macOS
+user account. Your account must be an administrator account.
+
 ### A. With Homebrew
 
 1. Trust the formula. Homebrew loads a formula from a tap that is not official only if you trust it.
@@ -66,8 +69,8 @@ signature yet.
    that has no prebuilt package (bottle). The build is correct.
 
 3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
-   because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`.
-   `brew info container-compose` also shows these commands:
+   because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`. The first
+   command can ask for your password. `brew info container-compose` also shows these commands:
 
    ```bash
    sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/container-plugins/compose/bin
@@ -102,7 +105,8 @@ signature yet.
    This command installs `~/.local/bin/container-compose`. If `~/.local/bin` is not in your `PATH`,
    add it.
 
-3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator:
+3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
+   so `sudo` can ask for your password:
 
    ```bash
    make install-plugin

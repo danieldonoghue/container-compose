@@ -141,7 +141,8 @@ your files.
 
 ## `container compose` is not found
 
-**Repair:** register the plugin one time. It needs an administrator:
+**Repair:** register the plugin one time. It needs an administrator, so `sudo` can ask for your
+password:
 
 ```bash
 sudo container-compose plugin install
