@@ -40,11 +40,38 @@ option, it tells you. It never ignores a setting silently.
 
 - A Mac with Apple silicon and macOS 26 or later
 - Apple `container` 1.7.1 (the tested version). Do `container system start` one time
-- Go 1.26, to build the tool
+- Homebrew, or Go 1.26 or later to build from source
 
 ## Installation
 
-Build the tool from source. The release binaries do not have a Developer ID signature yet.
+Both methods build the tool from source on your Mac. The release binaries do not have a Developer ID
+signature yet.
+
+### A. With Homebrew
+
+1. Install the tool. Homebrew also installs Go for the build:
+
+   ```bash
+   brew install danieldonoghue/tap/container-compose
+   ```
+
+2. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
+   because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`.
+   `brew info container-compose` also shows these commands:
+
+   ```bash
+   sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/container-plugins/compose/bin
+   ```
+
+   ```bash
+   sudo install -o root -g wheel -m 0644 "$(brew --prefix)/opt/container-compose/share/container-compose/config.toml" /usr/local/libexec/container-plugins/compose/config.toml
+   ```
+
+   ```bash
+   sudo install -o root -g wheel -m 0755 "$(brew --prefix)/opt/container-compose/bin/container-compose" /usr/local/libexec/container-plugins/compose/bin/compose
+   ```
+
+### B. From source
 
 1. Get the source of a release, and go into its directory:
 
@@ -65,28 +92,44 @@ Build the tool from source. The release binaries do not have a Developer ID sign
    This command installs `~/.local/bin/container-compose`. If `~/.local/bin` is not in your `PATH`,
    add it.
 
-3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
-   because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`:
+3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator:
 
    ```bash
    make install-plugin
    ```
 
-The build is reproducible. To make sure that a binary from a release comes from its tag, compare the
-hash of your build with the `SHA256SUMS` of the release ([RELEASE.md](RELEASE.md)).
+The source build is reproducible. To make sure that a binary from a release comes from its tag,
+compare the hash of your build with the `SHA256SUMS` of the release ([RELEASE.md](RELEASE.md)).
+Homebrew uses its own Go version, so its binary has a different hash.
+
+Use only one of the two methods. If you use both, the first `container-compose` in your `PATH` runs.
 
 ### Upgrade
 
-Get the new release (`git fetch --tags` and `git checkout` of the new tag). Then do `make install`
-again, and `make install-plugin` again if you use the plugin. Running stacks continue to operate. The
-next `up` makes containers again if their configuration changed.
+- **Homebrew:** do `brew upgrade container-compose`. If you use the plugin, do the last `sudo install`
+  command of step A.2 again.
+- **From source:** get the new release (`git fetch --tags` and `git checkout` of the new tag). Then do
+  `make install` again, and `make install-plugin` again if you use the plugin.
+
+Running stacks continue to operate. The next `up` makes containers again if their configuration
+changed.
 
 ### Removal
 
 1. Stop your stacks: do `container-compose down` in each project (add `-v` to remove their volumes).
 2. Optional: remove external secrets. In each project, do `container-compose secret rm NAME`. Or, in
    Keychain Access, find the items whose name starts with `container-compose`.
-3. Remove the tool:
+3. Remove the tool. With Homebrew:
+
+   ```bash
+   brew uninstall container-compose
+   ```
+
+   ```bash
+   sudo rm -r /usr/local/libexec/container-plugins/compose
+   ```
+
+   From source, in the source directory:
 
    ```bash
    make uninstall
