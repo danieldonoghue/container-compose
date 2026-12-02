@@ -49,13 +49,23 @@ signature yet.
 
 ### A. With Homebrew
 
-1. Install the tool. Homebrew also installs Go for the build:
+1. Trust the formula. Homebrew loads a formula from a tap that is not official only if you trust it.
+   This command trusts only this formula, not the full tap:
+
+   ```bash
+   brew trust --formula danieldonoghue/tap/container-compose
+   ```
+
+2. Install the tool. Homebrew also installs Go for the build:
 
    ```bash
    brew install danieldonoghue/tap/container-compose
    ```
 
-2. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
+   Homebrew shows the warning `building from source is not supported!`. This is usual for a formula
+   that has no prebuilt package (bottle). The build is correct.
+
+3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
    because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`.
    `brew info container-compose` also shows these commands:
 
@@ -107,7 +117,7 @@ Use only one of the two methods. If you use both, the first `container-compose` 
 ### Upgrade
 
 - **Homebrew:** do `brew upgrade container-compose`. If you use the plugin, do the last `sudo install`
-  command of step A.2 again.
+  command of step A.3 again.
 - **From source:** get the new release (`git fetch --tags` and `git checkout` of the new tag). Then do
   `make install` again, and `make install-plugin` again if you use the plugin.
 
