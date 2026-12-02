@@ -986,14 +986,14 @@ func (e *env) pluginCmd() *cobra.Command {
 			"\"container compose\" runs it. Root owns the plugin directory, so do these commands with sudo.\n" +
 			"After an upgrade of this binary, do \"plugin install\" again.",
 	}
-	run := func(sub, short string, do func(pl plugin.Installer, out io.Writer) error) *cobra.Command {
+	run := func(sub, short string, do func(pl plugin.Installer, out, errOut io.Writer) error) *cobra.Command {
 		return &cobra.Command{
 			Use:   sub,
 			Args:  cobra.NoArgs,
 			Short: short,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				pl := e.deps.Plugin
-				err := do(pl, cmd.OutOrStdout())
+				err := do(pl, cmd.OutOrStdout(), cmd.ErrOrStderr())
 				if errors.Is(err, plugin.ErrNotRoot) {
 					return fmt.Errorf("%w. Do: %s", err, pl.Command(sub))
 				}
@@ -1002,14 +1002,18 @@ func (e *env) pluginCmd() *cobra.Command {
 		}
 	}
 	cmd.AddCommand(
-		run("install", "Copy this binary and the manifest into the plugin directory", func(pl plugin.Installer, out io.Writer) error {
-			if err := pl.Install(); err != nil {
+		run("install", "Copy this binary and the manifest into the plugin directory", func(pl plugin.Installer, out, errOut io.Writer) error {
+			warnings, err := pl.Install()
+			if err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(out, "Registered the plugin in %s. Try: container %s version\n", strconv.Quote(pl.PluginDir()), PluginName)
+			for _, w := range warnings {
+				fmt.Fprintf(errOut, "Warning: %s. See SECURITY.md §6.\n", w)
+			}
+			_, err = fmt.Fprintf(out, "Registered the plugin in %s. Try: container %s version\n", strconv.Quote(pl.PluginDir()), PluginName)
 			return err
 		}),
-		run("uninstall", "Remove the plugin directory", func(pl plugin.Installer, out io.Writer) error {
+		run("uninstall", "Remove the plugin directory", func(pl plugin.Installer, out, _ io.Writer) error {
 			removed, err := pl.Uninstall()
 			if err != nil {
 				return err

@@ -18,6 +18,10 @@ func newTest(t *testing.T) (Installer, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// t.TempDir applies the umask; with umask 002 the group could write, and the check refuses that.
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	libexec := filepath.Join(base, "libexec")
 	exe := filepath.Join(base, "src", "container-compose")
 	for _, d := range []string{libexec, filepath.Dir(exe)} {
@@ -34,6 +38,7 @@ func newTest(t *testing.T) (Installer, string) {
 		GID:        os.Getgid(),
 		Geteuid:    func() int { return 0 },
 		Executable: func() (string, error) { return exe, nil },
+		SudoUID:    os.Getuid(),
 		top:        base,
 	}, exe
 }
@@ -49,7 +54,7 @@ func mode(t *testing.T, p string) os.FileMode {
 
 func TestInstall(t *testing.T) {
 	in, exe := newTest(t)
-	if err := in.Install(); err != nil {
+	if _, err := in.Install(); err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(in.PluginDir(), "bin", "compose")
@@ -79,7 +84,7 @@ func TestInstall(t *testing.T) {
 	if !in.Differs() {
 		t.Error("no Differs after a change of the binary")
 	}
-	if err := in.Install(); err != nil {
+	if _, err := in.Install(); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(bin); !bytes.Equal(got, append(machO, '2')) {
@@ -98,7 +103,7 @@ func TestInstall(t *testing.T) {
 func TestNotRoot(t *testing.T) {
 	in, _ := newTest(t)
 	in.Geteuid = func() int { return 501 }
-	if err := in.Install(); !errors.Is(err, ErrNotRoot) {
+	if _, err := in.Install(); !errors.Is(err, ErrNotRoot) {
 		t.Errorf("Install: %v", err)
 	}
 	if _, err := in.Uninstall(); !errors.Is(err, ErrNotRoot) {
@@ -153,7 +158,7 @@ func TestRefusals(t *testing.T) {
 				t.Skip("root passes the owner check")
 			}
 			setup(t, &in, exe)
-			if err := in.Install(); err == nil {
+			if _, err := in.Install(); err == nil {
 				t.Fatal("no error")
 			}
 			if _, err := os.Lstat(filepath.Join(in.Libexec, "container-plugins", "compose", "bin", "compose")); err == nil {
@@ -168,7 +173,7 @@ func TestUninstall(t *testing.T) {
 	if removed, err := in.Uninstall(); err != nil || removed {
 		t.Fatalf("Uninstall before install = %v, %v", removed, err)
 	}
-	if err := in.Install(); err != nil {
+	if _, err := in.Install(); err != nil {
 		t.Fatal(err)
 	}
 	if removed, err := in.Uninstall(); err != nil || !removed {
@@ -205,13 +210,61 @@ func TestUninstallSymlink(t *testing.T) {
 	}
 }
 
+// Another user that can change the source binary gets a warning; the install still occurs.
+func TestSourceWarnings(t *testing.T) {
+	in, exe := newTest(t)
+	w, err := in.Install()
+	if err != nil || len(w) != 0 {
+		t.Fatalf("Install = %q, %v", w, err)
+	}
+	if err := os.Chmod(filepath.Dir(exe), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	w, err = in.Install()
+	if err != nil || len(w) != 1 || !strings.Contains(w[0], "the group can write to") {
+		t.Errorf("Install = %q, %v", w, err)
+	}
+}
+
+// Temporary files from a killed install go away; other files stay.
+func TestRemoveTemp(t *testing.T) {
+	in, _ := newTest(t)
+	if _, err := in.Install(); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(in.PluginDir(), "bin", ".tmp-0123456789abcdef")
+	other := filepath.Join(in.PluginDir(), ".tmp-other")
+	for _, p := range []string{old, other} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := in.Install(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(old); err == nil {
+		t.Error("the old temporary file stays")
+	}
+	if _, err := os.Lstat(other); err != nil {
+		t.Error("a file that is not ours was removed")
+	}
+}
+
 func TestCommand(t *testing.T) {
 	in := Installer{Executable: func() (string, error) { return "/opt/homebrew/bin/container-compose", nil }}
 	if got, want := in.Command("install"), "sudo /opt/homebrew/bin/container-compose plugin install"; got != want {
 		t.Errorf("Command = %q, want %q", got, want)
 	}
-	in.Executable = func() (string, error) { return "/Users/a b/container-compose", nil }
-	if got := in.Command("uninstall"); got != `sudo "/Users/a b/container-compose" plugin uninstall` {
-		t.Errorf("Command = %q", got)
+	// Single quotes stop the shell: $(...), backticks and ! stay text.
+	for exe, want := range map[string]string{
+		"/Users/a b/container-compose":    `sudo '/Users/a b/container-compose' plugin uninstall`,
+		"/tmp/$(id)/container-compose":    `sudo '/tmp/$(id)/container-compose' plugin uninstall`,
+		"/tmp/it's/container-compose":     `sudo '/tmp/it'\''s/container-compose' plugin uninstall`,
+		"/tmp/\x1b[31m/container-compose": "sudo container-compose plugin uninstall",
+	} {
+		in.Executable = func() (string, error) { return exe, nil }
+		if got := in.Command("uninstall"); got != want {
+			t.Errorf("Command(%q) = %q, want %q", exe, got, want)
+		}
 	}
 }
