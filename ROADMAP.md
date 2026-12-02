@@ -156,13 +156,13 @@ At the end of this milestone, the supported service settings were: `image`, `com
   check. Before, they always used `linux/arm64`. `build.platforms` accepts one platform
 - [x] docs/NAME_RESOLUTION.md, and a section for the top-level settings in docs/SETTINGS.md
 
-## 🔜 Next release
+## ✅ v0.2.1: Plugin registration and Homebrew
 
 - [x] `sudo container-compose plugin install` and `plugin uninstall`: the binary registers itself as
   the plugin (D23, SECURITY.md §6). `make install-plugin` uses it. `version` tells when the registered
   plugin is a different binary
-- [x] A Homebrew tap: `danieldonoghue/homebrew-tap`, a formula that builds from source
-- [ ] At the release: the formula caveats and the README use `plugin install`
+- [x] A Homebrew tap: `danieldonoghue/homebrew-tap`. The formula installs the release binary
+- [x] CI does not run for a change to Markdown files only
 
 ## ⬜ Later
 

@@ -145,7 +145,7 @@ your files.
 password:
 
 ```bash
-sudo container-compose plugin install
+sudo "$(command -v container-compose)" plugin install
 ```
 
 In a source directory, `make install-plugin` does the same. If the plugin shows a warning about the
@@ -160,7 +160,7 @@ registered plugin is a different binary.
 **Repair:** register the plugin again:
 
 ```bash
-sudo container-compose plugin install
+sudo "$(command -v container-compose)" plugin install
 ```
 
 ## A DNS setting stays after I removed it

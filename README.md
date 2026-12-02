@@ -1,40 +1,36 @@
 # container-compose
 
 `container-compose` starts local development stacks from a Compose file on the Apple
-[`container`](https://github.com/apple/container) runtime. You do not need Docker Desktop.
+[container](https://github.com/apple/container) runtime. You do not need Docker Desktop.
 
 ```bash
 container compose up -d      # as a plugin of the Apple CLI
 container-compose up -d      # standalone
 ```
 
-> **Status: usable for local development.** Milestones 1 to 6 are complete, and the latest release is
-> `v0.2.0`. The tool is tested with `container` 1.7.1 on real projects.
->
-> - Commands: `up` (with or without `-d`, `--build`, `--dry-run`), `down`, `start`, `stop`,
->   `restart`, `ps`, `logs`, `exec`, `build`, `pull`, `config`, `secret`, `version` and `completion`.
-> - Services can use images or builds, `environment` and `env_file`, ports (127.0.0.1 by default),
->   volumes, bind mounts, networks, health checks (also from the image) and `depends_on`.
-> - Services can also use secrets and configs (external secrets come from the macOS keychain),
->   resource limits, `hostname`, `user` and more.
-> - Services find each other through generated hosts files, with `host.docker.internal`.
-> - Each other Compose setting gives a finding ([docs/SETTINGS.md](docs/SETTINGS.md)).
-> - New in `v0.2.0`: an optional DNS container for each project
->   (`x-container-compose: {discovery: dns}`, [docs/NAME_RESOLUTION.md](docs/NAME_RESOLUTION.md)),
->   `dns`, `dns_search`, `dns_opt`, `mac_address`, `build.labels`, `build.tags`, `build.ssh` (with
->   `--allow-ssh-agent`), and `linux/amd64` builds.
->
-> See [ROADMAP.md](ROADMAP.md).
+**Status:** usable for local development. The latest release is `v0.2.1`, tested with Apple
+`container` 1.7.1. See [ROADMAP.md](ROADMAP.md).
 
-The tool reads the Compose file format with the reference parser (`compose-go`). It does **not** replace
-Docker Compose. The runtime is different: each container is a VM, and the runtime has no DNS for
-services, no restart policies and no health checks. If the tool cannot change a setting into a runtime
-option, it tells you. It never ignores a setting silently.
+> [!NOTE]
+> This project was developed with the assistance of [Claude](https://www.anthropic.com/claude)
+> (Anthropic), through Claude Code. The maintainer directs the work and examines each change before it
+> is pushed. The commits that Claude helped to write have a `Co-Authored-By: Claude` line.
 
-> **Made with AI assistance.** This project was developed with the assistance of
-> [Claude](https://www.anthropic.com/claude) (Anthropic), through Claude Code. The maintainer directs
-> the work and examines each change before it is pushed. The commits that Claude helped to write have a
-> `Co-Authored-By: Claude` line.
+## Features
+
+- **Commands:** up, down, start, stop, restart, ps, logs, exec, build, pull, config, secret, version,
+  plugin and completion.
+- **Services:** images and builds, environment variables and env files, ports (on 127.0.0.1 if the
+  file gives no host IP), volumes and bind mounts, networks, health checks and dependencies.
+- **Secrets and configs:** external secrets come from the macOS keychain.
+- **Service discovery:** generated hosts files, or an optional DNS container for each project
+  ([docs/NAME_RESOLUTION.md](docs/NAME_RESOLUTION.md)).
+- **No silent changes:** if the tool cannot do a Compose setting, it tells you
+  ([docs/SETTINGS.md](docs/SETTINGS.md)).
+
+The tool reads Compose files with the reference parser (`compose-go`), but it does **not** replace
+Docker Compose. Each container is a VM, and the runtime has no DNS for services, no restart policies
+and no health checks. See [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
 
 ## Requirements
 
@@ -44,117 +40,76 @@ option, it tells you. It never ignores a setting silently.
 
 ## Installation
 
-Both methods build the tool from source on your Mac. The release binaries do not have a Developer ID
-signature yet.
+### With Homebrew
 
-Only the registration as `container compose` needs `sudo`. `sudo` asks for the password of your macOS
-user account. Your account must be an administrator account.
+Trust the formula, then install it. Homebrew loads a formula from a tap that is not official only if
+you trust it. The first command trusts only this formula, not the full tap:
 
-### A. With Homebrew
+```bash
+brew trust --formula danieldonoghue/tap/container-compose
+```
 
-1. Trust the formula. Homebrew loads a formula from a tap that is not official only if you trust it.
-   This command trusts only this formula, not the full tap:
+```bash
+brew install danieldonoghue/tap/container-compose
+```
 
-   ```bash
-   brew trust --formula danieldonoghue/tap/container-compose
-   ```
+Homebrew downloads the release binary and checks its SHA-256 hash.
 
-2. Install the tool. Homebrew also installs Go for the build:
+### From source
 
-   ```bash
-   brew install danieldonoghue/tap/container-compose
-   ```
+```bash
+git clone https://github.com/danieldonoghue/container-compose.git
+```
 
-   Homebrew shows the warning `building from source is not supported!`. This is usual for a formula
-   that has no prebuilt package (bottle). The build is correct.
+```bash
+cd container-compose && git checkout v0.2.1
+```
 
-3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
-   because root owns the Apple plugin directory `/usr/local/libexec/container-plugins`. The first
-   command can ask for your password. `brew info container-compose` also shows these commands:
+```bash
+make install
+```
 
-   ```bash
-   sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/container-plugins/compose/bin
-   ```
+`make install` installs `~/.local/bin/container-compose`. You do not need administrator rights. If
+`~/.local/bin` is not in your `PATH`, add it. The build is reproducible: your binary has the same hash
+as the release binary ([RELEASE.md](RELEASE.md)).
 
-   ```bash
-   sudo install -o root -g wheel -m 0644 "$(brew --prefix)/opt/container-compose/share/container-compose/config.toml" /usr/local/libexec/container-plugins/compose/config.toml
-   ```
+### Use the tool as `container compose` (optional)
 
-   ```bash
-   sudo install -o root -g wheel -m 0755 "$(brew --prefix)/opt/container-compose/bin/container-compose" /usr/local/libexec/container-plugins/compose/bin/compose
-   ```
+Register the tool as a plugin of the Apple CLI. Do this one time:
 
-### B. From source
+```bash
+sudo "$(command -v container-compose)" plugin install
+```
 
-1. Get the source of a release, and go into its directory:
+Root owns the plugin directory, so this step needs `sudo`. `sudo` asks for the password of your macOS
+user account, and your account must be an administrator account. `command -v` gives the full path of
+the tool, because `sudo` can use a different `PATH`. The tool copies itself into
+`/usr/local/libexec/container-plugins/compose`. It never starts `sudo` itself.
 
-   ```bash
-   git clone https://github.com/danieldonoghue/container-compose.git
-   ```
+## Upgrade
 
-   ```bash
-   cd container-compose && git checkout v0.2.0
-   ```
-
-2. Install the standalone tool. You do not need administrator rights:
-
-   ```bash
-   make install
-   ```
-
-   This command installs `~/.local/bin/container-compose`. If `~/.local/bin` is not in your `PATH`,
-   add it.
-
-3. Optional: register the tool as `container compose`. Do this one time. It needs an administrator,
-   so `sudo` can ask for your password:
-
-   ```bash
-   make install-plugin
-   ```
-
-The source build is reproducible. To make sure that a binary from a release comes from its tag,
-compare the hash of your build with the `SHA256SUMS` of the release ([RELEASE.md](RELEASE.md)).
-Homebrew uses its own Go version, so its binary has a different hash.
-
-Use only one of the two methods. If you use both, the first `container-compose` in your `PATH` runs.
-
-### Upgrade
-
-- **Homebrew:** do `brew upgrade container-compose`. If you use the plugin, do the last `sudo install`
-  command of step A.3 again.
-- **From source:** get the new release (`git fetch --tags` and `git checkout` of the new tag). Then do
-  `make install` again, and `make install-plugin` again if you use the plugin.
+1. Upgrade the tool:
+   - Homebrew: `brew upgrade container-compose`
+   - From source: `git fetch --tags`, `git checkout` of the new tag, then `make install`
+2. If you use the plugin, do the `plugin install` command again. `container-compose version` tells
+   you when the plugin is an old binary.
 
 Running stacks continue to operate. The next `up` makes containers again if their configuration
 changed.
 
-### Removal
+## Removal
 
 1. Stop your stacks: do `container-compose down` in each project (add `-v` to remove their volumes).
-2. Optional: remove external secrets. In each project, do `container-compose secret rm NAME`. Or, in
-   Keychain Access, find the items whose name starts with `container-compose`.
-3. Remove the tool. With Homebrew:
+2. Optional: remove external secrets. In each project, do `container-compose secret rm NAME`.
+3. If you use the plugin, remove it:
 
    ```bash
-   brew uninstall container-compose
+   sudo "$(command -v container-compose)" plugin uninstall
    ```
 
-   ```bash
-   sudo rm -r /usr/local/libexec/container-plugins/compose
-   ```
-
-   From source, in the source directory:
-
-   ```bash
-   make uninstall
-   ```
-
-   ```bash
-   make uninstall-plugin
-   ```
-
-4. Optional: remove the state of the tool (hosts files, secret files, the image check cache, the
-   HMAC key, and the `dns/` directory and `resolv-…` files of each project):
+4. Remove the tool: `brew uninstall container-compose`, or `make uninstall` in the source directory.
+5. Optional: remove the state of the tool (hosts files, secret files, the image check cache and the
+   files of the DNS mode):
 
    ```bash
    rm -r ~/Library/Application\ Support/container-compose

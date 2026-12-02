@@ -106,7 +106,9 @@ local development only. It does not replace Docker Compose.
   containers at the same time (the vmnet trigger in APPLE_CONTAINER.md §4); removal of unused secret
   and `resolv-…` files; `dns`, `dns_search`, `dns_opt`, `mac_address`, `build.labels`, `build.tags`,
   `build.ssh` (only with `--allow-ssh-agent`, T16); the platform of the service for pull, build and
-  the image check (`linux/amd64` through Rosetta).
+  the image check (`linux/amd64` through Rosetta); `v0.2.1`: `plugin install` and `plugin uninstall`
+  (`internal/plugin`, D23), and the Homebrew tap `danieldonoghue/homebrew-tap` (it installs the
+  release binary; update it after each release, RELEASE.md step 8).
 - **Next:** the "Later" items in ROADMAP.md.
 - Before each commit: `make check`. Also `make lint` after Go changes. A new fuzz failure goes into
   `testdata/fuzz` of its package. A new dangerous case goes into `testdata/malicious`.
