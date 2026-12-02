@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danieldonoghue/container-compose/internal/plugin"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
 	"github.com/danieldonoghue/container-compose/internal/runtime/fake"
 )
@@ -32,7 +33,7 @@ func TestUsageName(t *testing.T) {
 
 func TestCommandsRegistered(t *testing.T) {
 	root := NewRoot("container-compose", &bytes.Buffer{}, &bytes.Buffer{})
-	for _, name := range []string{"up", "down", "start", "stop", "restart", "ps", "logs", "exec", "build", "pull", "config", "version"} {
+	for _, name := range []string{"up", "down", "start", "stop", "restart", "ps", "logs", "exec", "build", "pull", "config", "version", "plugin"} {
 		if c, _, err := root.Find([]string{name}); err != nil || c.Name() != name {
 			t.Errorf("command %q not registered", name)
 		}
@@ -72,6 +73,58 @@ func TestVersion(t *testing.T) {
 	}
 	if !strings.HasPrefix(out.String(), "container-compose ") {
 		t.Errorf("unexpected output %q", out.String())
+	}
+}
+
+// The plugin commands without root tell the exact sudo command. version tells when the registered
+// plugin is a different binary.
+func TestPluginCommands(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "container-compose")
+	if err := os.WriteFile(exe, []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pl := plugin.Installer{
+		Libexec:    filepath.Join(dir, "libexec"),
+		Geteuid:    func() int { return 501 },
+		Executable: func() (string, error) { return exe, nil },
+	}
+	for _, sub := range []string{"install", "uninstall"} {
+		root := newRoot("container-compose", &bytes.Buffer{}, &bytes.Buffer{}, Deps{Plugin: pl})
+		root.SetArgs([]string{"plugin", sub})
+		err := root.Execute()
+		if want := "Do: sudo " + exe + " plugin " + sub; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("plugin %s: %v, want %q", sub, err, want)
+		}
+	}
+
+	version := func() string {
+		var errOut bytes.Buffer
+		root := newRoot("container-compose", &bytes.Buffer{}, &errOut, Deps{Plugin: pl})
+		root.SetArgs([]string{"version"})
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		return errOut.String()
+	}
+	if got := version(); got != "" {
+		t.Errorf("a note without a registered plugin: %q", got)
+	}
+	bin := filepath.Join(pl.PluginDir(), "bin", "compose")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := version(); !strings.Contains(got, "different binary") || !strings.Contains(got, "plugin install") {
+		t.Errorf("no note for an old plugin: %q", got)
+	}
+	if err := os.WriteFile(bin, []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := version(); got != "" {
+		t.Errorf("a note for the same binary: %q", got)
 	}
 }
 

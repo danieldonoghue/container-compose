@@ -27,6 +27,7 @@ import (
 	"github.com/danieldonoghue/container-compose/internal/imagehealth"
 	"github.com/danieldonoghue/container-compose/internal/orchestrate"
 	"github.com/danieldonoghue/container-compose/internal/plan"
+	"github.com/danieldonoghue/container-compose/internal/plugin"
 	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
 	"github.com/danieldonoghue/container-compose/internal/state"
@@ -67,6 +68,8 @@ type Deps struct {
 	LoadMemory  uint64
 	LoadTime    time.Duration
 	OnLoadLimit func(msg string)
+	// Plugin registers the plugin. A zero value (no Executable) turns off the plugin check of version.
+	Plugin plugin.Installer
 }
 
 const (
@@ -131,6 +134,7 @@ func defaultDeps() Deps {
 		NewRuntime: func(bin string) (runtime.Runtime, error) { return runtime.NewApple(bin) },
 		Getenv:     os.Getenv,
 		Environ:    os.Environ,
+		Plugin:     plugin.Default(),
 	}
 }
 
@@ -219,7 +223,7 @@ func newRoot(argv0 string, stdout, stderr io.Writer, deps Deps) *cobra.Command {
 
 	e := &env{opts: opts, deps: deps}
 	root.AddCommand(e.upCmd(), e.downCmd(), e.psCmd(), e.configCmd(), e.logsCmd(), e.execCmd(), e.pullCmd(), e.startCmd(), e.stopCmd(), e.restartCmd(), e.buildCmd(), e.secretCmd())
-	root.AddCommand(newVersionCmd())
+	root.AddCommand(e.versionCmd(), e.pluginCmd())
 	return root
 }
 
@@ -952,7 +956,7 @@ func safe(s string) string {
 	return s
 }
 
-func newVersionCmd() *cobra.Command {
+func (e *env) versionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "Show version information",
@@ -964,7 +968,59 @@ func newVersionCmd() *cobra.Command {
 			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "container-compose %s (commit %s, %s)\n",
 				version.Version, version.Commit, goVersion)
+			// After an upgrade, the registered plugin is still the old binary.
+			if pl := e.deps.Plugin; err == nil && pl.Executable != nil && pl.Differs() {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Note: the registered plugin %q is a different binary. To replace it with this one, do: %s\n",
+					"container "+PluginName, pl.Command("install"))
+			}
 			return err
 		},
 	}
+}
+
+func (e *env) pluginCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "plugin",
+		Short: "Register or remove this binary as the plugin of the container CLI (needs sudo)",
+		Long: "Register or remove this binary as the plugin \"compose\" of the container CLI, so that\n" +
+			"\"container compose\" runs it. Root owns the plugin directory, so do these commands with sudo.\n" +
+			"After an upgrade of this binary, do \"plugin install\" again.",
+	}
+	run := func(sub, short string, do func(pl plugin.Installer, out io.Writer) error) *cobra.Command {
+		return &cobra.Command{
+			Use:   sub,
+			Args:  cobra.NoArgs,
+			Short: short,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				pl := e.deps.Plugin
+				err := do(pl, cmd.OutOrStdout())
+				if errors.Is(err, plugin.ErrNotRoot) {
+					return fmt.Errorf("%w. Do: %s", err, pl.Command(sub))
+				}
+				return err
+			},
+		}
+	}
+	cmd.AddCommand(
+		run("install", "Copy this binary and the manifest into the plugin directory", func(pl plugin.Installer, out io.Writer) error {
+			if err := pl.Install(); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(out, "Registered the plugin in %s. Try: container %s version\n", strconv.Quote(pl.PluginDir()), PluginName)
+			return err
+		}),
+		run("uninstall", "Remove the plugin directory", func(pl plugin.Installer, out io.Writer) error {
+			removed, err := pl.Uninstall()
+			if err != nil {
+				return err
+			}
+			msg := "Removed the plugin directory " + strconv.Quote(pl.PluginDir())
+			if !removed {
+				msg = "The plugin is not registered; " + strconv.Quote(pl.PluginDir()) + " does not exist"
+			}
+			_, err = fmt.Fprintln(out, msg)
+			return err
+		}),
+	)
+	return cmd
 }

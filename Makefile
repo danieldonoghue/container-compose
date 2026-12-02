@@ -23,8 +23,6 @@ GOVULNCHECK_VERSION := v1.9.0
 STATICCHECK_VERSION := v0.8.2
 
 PREFIX      ?= $(HOME)/.local
-PLUGIN_ROOT ?= /usr/local/libexec/container-plugins
-PLUGIN_DIR  := $(PLUGIN_ROOT)/compose
 
 .PHONY: all build test check vet fmt-check integration fuzz clean install uninstall install-plugin uninstall-plugin checksums vuln lint docs help sign-release
 
@@ -88,16 +86,13 @@ install: build ## Build and install to $(PREFIX)/bin
 uninstall: ## Remove the binary from $(PREFIX)/bin
 	rm -f $(PREFIX)/bin/$(BINARY)
 
-# One-time administrator step: register as `container compose`. Files are owned by root so that no
-# unprivileged process can replace code that `container` may run (SECURITY.md §6).
+# One-time administrator step: register as `container compose`. The binary copies itself and the
+# manifest; root owns them, so no unprivileged process can replace code that `container` runs (SECURITY.md §6).
 install-plugin: build ## Build and register the container compose plugin
-	sudo install -d -o root -g wheel -m 0755 $(PLUGIN_ROOT) $(PLUGIN_DIR) $(PLUGIN_DIR)/bin
-	sudo install -o root -g wheel -m 0644 plugin/config.toml $(PLUGIN_DIR)/config.toml
-	sudo install -o root -g wheel -m 0755 $(DIST)/$(BINARY) $(PLUGIN_DIR)/bin/compose
-	@echo "Registered. Try: container compose version"
+	sudo $(DIST)/$(BINARY) plugin install
 
-uninstall-plugin: ## Remove the container compose plugin
-	sudo rm -rf $(PLUGIN_DIR)
+uninstall-plugin: build ## Remove the container compose plugin
+	sudo $(DIST)/$(BINARY) plugin uninstall
 
 clean: ## Remove the dist directory
 	rm -rf $(DIST)
