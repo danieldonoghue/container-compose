@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -221,7 +222,7 @@ func TestSourceWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, err = in.Install()
-	if err != nil || len(w) != 1 || !strings.Contains(w[0], "the group can write to") {
+	if err != nil || len(w) != 1 || !strings.Contains(w[0], "users in the group can write to") {
 		t.Errorf("Install = %q, %v", w, err)
 	}
 }
@@ -302,7 +303,7 @@ func TestSourceWarningCases(t *testing.T) {
 				t.Fatal(err)
 			}
 			return link
-		}, "the group can write to"},
+		}, "users in the group can write to"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -313,6 +314,18 @@ func TestSourceWarningCases(t *testing.T) {
 				t.Errorf("warnings = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// Paths with the same reason give one phrase.
+func TestSourceWarningsGrouped(t *testing.T) {
+	in, exe := newTest(t)
+	chmod(t, filepath.Dir(exe), 0o775)
+	chmod(t, in.top, 0o775)
+	w := in.sourceWarnings(exe)
+	want := "users in the group can write to " + strconv.Quote(filepath.Dir(exe)) + " and " + strconv.Quote(in.top)
+	if len(w) != 1 || w[0] != want {
+		t.Errorf("warnings = %q, want [%q]", w, want)
 	}
 }
 

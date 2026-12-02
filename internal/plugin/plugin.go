@@ -218,15 +218,24 @@ func Chain(p string) []string {
 	return paths
 }
 
+// sourceWarnings gives one phrase for each reason, with all paths of that reason. A user that can
+// write to a directory above the binary can rename a directory below it and put another in its place.
 func (in Installer) sourceWarnings(exe string) []string {
-	var out []string
+	var order []string
+	paths := map[string][]string{}
+	add := func(reason, p string) {
+		if paths[reason] == nil {
+			order = append(order, reason)
+		}
+		paths[reason] = append(paths[reason], strconv.Quote(p))
+	}
 	for _, p := range Chain(exe) {
 		if in.top != "" && p != in.top && !strings.HasPrefix(p, in.top+string(filepath.Separator)) {
 			continue
 		}
 		fi, err := os.Lstat(p)
 		if err != nil {
-			out = append(out, fmt.Sprintf("cannot examine %s, so another user could have changed this binary before the copy", strconv.Quote(p)))
+			add("the tool cannot examine", p)
 			continue
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
@@ -238,15 +247,26 @@ func (in Installer) sourceWarnings(exe string) []string {
 		}
 		switch {
 		case perm&0o002 != 0:
-			out = append(out, fmt.Sprintf("all users can write to %s, so another user could have changed this binary before the copy", strconv.Quote(p)))
+			add("all users can write to", p)
 		case perm&0o020 != 0:
-			out = append(out, fmt.Sprintf("the group can write to %s, so another user could have changed this binary before the copy", strconv.Quote(p)))
+			add("users in the group can write to", p)
 		}
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && int(st.Uid) != in.SudoUID && int(st.Uid) != in.UID {
-			out = append(out, fmt.Sprintf("the user with uid %d owns %s, so that user could have changed this binary before the copy", st.Uid, strconv.Quote(p)))
+			add(fmt.Sprintf("the user with uid %d owns", st.Uid), p)
 		}
 	}
+	out := make([]string, 0, len(order))
+	for _, r := range order {
+		out = append(out, r+" "+joinAnd(paths[r]))
+	}
 	return out
+}
+
+func joinAnd(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
 func readMachO(exe string) ([]byte, error) {

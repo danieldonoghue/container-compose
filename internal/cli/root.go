@@ -1007,11 +1007,14 @@ func (e *env) pluginCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, w := range warnings {
-				fmt.Fprintf(errOut, "Warning: %s. See SECURITY.md §6.\n", w)
-			}
 			if len(warnings) > 0 {
-				fmt.Fprintf(errOut, "If you do not trust this binary, remove the plugin: %s\n", pl.Command("uninstall"))
+				usual := ""
+				if exe, err := pl.Executable(); err == nil && strings.HasPrefix(exe, "/opt/homebrew/") {
+					usual = " This is usual for Homebrew."
+				}
+				fmt.Fprintf(errOut, "Note: %s, on the path to this binary.%s On a Mac that other people use, "+
+					"one of them could change the binary before the copy (SECURITY.md §6). To remove the plugin: %s\n",
+					strings.Join(warnings, "; "), usual, pl.Command("uninstall"))
 			}
 			_, err = fmt.Fprintf(out, "Registered the plugin in %s. Try: container %s version\n", strconv.Quote(pl.PluginDir()), PluginName)
 			return err
