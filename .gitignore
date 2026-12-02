@@ -1,5 +1,8 @@
 # Build and test output
 /dist/
+
+# Local signing settings of the maintainer (scripts/sign-release.sh)
+/release.env
 *.test
 *.out
 /testdata/fuzz-cache/

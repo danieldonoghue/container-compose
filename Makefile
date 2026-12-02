@@ -26,7 +26,7 @@ PREFIX      ?= $(HOME)/.local
 PLUGIN_ROOT ?= /usr/local/libexec/container-plugins
 PLUGIN_DIR  := $(PLUGIN_ROOT)/compose
 
-.PHONY: all build test check vet fmt-check integration fuzz clean install uninstall install-plugin uninstall-plugin checksums vuln lint docs help
+.PHONY: all build test check vet fmt-check integration fuzz clean install uninstall install-plugin uninstall-plugin checksums vuln lint docs help sign-release
 
 all: check build ## Run all checks and build the binary
 
@@ -70,6 +70,11 @@ fuzz: ## Run each fuzz test for FUZZTIME (default 30s)
 # Needs a running Apple container system. Creates and removes its own uniquely named projects.
 integration: ## Run integration tests against Apple container
 	CONTAINER_COMPOSE_IT=1 go test -tags integration -count=1 ./...
+
+# Maintainer only, on the Mac with the Developer ID key (RELEASE.md). SIGN_DRY_RUN=1 does only the checks.
+sign-release: ## Sign and notarize the binary of the draft release TAG
+	@test -n "$(TAG)" || { echo "usage: make sign-release TAG=vX.Y.Z"; exit 2; }
+	@scripts/sign-release.sh "$(TAG)"
 
 checksums: build ## Build the binary and generate its SHA256 checksum
 	cd $(DIST) && shasum -a 256 $(BINARY) > SHA256SUMS

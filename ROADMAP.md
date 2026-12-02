@@ -158,8 +158,9 @@ At the end of this milestone, the supported service settings were: `image`, `com
 
 ## ⬜ Later
 
-- When the repository is public: Developer ID signature and notarization, provenance attestations, a
-  Homebrew tap.
+- Developer ID signature and notarization: the maintainer signs each release on their own Mac with
+  `make sign-release` (RELEASE.md). The first signed release is the next one. Then: provenance
+  attestations, and a Homebrew tap.
 - More settings that the tool could do (from the review of docs/SETTINGS.md): `pull_policy`,
   `build.secrets` (`container build --secret`), `links`, `post_start` and `pre_stop` (with `exec`),
   `volumes_from`, `tty` and `stdin_open`, and labels and `ipam` subnets of networks and volumes.
