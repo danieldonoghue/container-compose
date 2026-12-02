@@ -223,8 +223,10 @@ are:
 
 ## 8. Report a vulnerability
 
-The repository `github.com/danieldonoghue/container-compose` is private for now. Report security
-problems to the maintainer privately, not in a public issue.
+Report a security problem privately: on GitHub, open the **Security** tab of
+`github.com/danieldonoghue/container-compose`, and select **Report a vulnerability**. Do not open a
+public issue for a security problem. Give the version (`container-compose version`), the `container`
+version, and the steps or the Compose file that shows the problem.
 
 ## 9. Security tests
 
