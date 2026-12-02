@@ -268,3 +268,90 @@ func TestCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceWarningCases(t *testing.T) {
+	cases := map[string]struct {
+		setup func(t *testing.T, in *Installer, exe string) string // gives the path to start
+		want  string                                               // "" means no warning
+	}{
+		"clean": {func(_ *testing.T, _ *Installer, exe string) string { return exe }, ""},
+		"all users can write": {func(t *testing.T, _ *Installer, exe string) string {
+			chmod(t, filepath.Dir(exe), 0o777)
+			return exe
+		}, "all users can write to"},
+		"sticky directory": {func(t *testing.T, _ *Installer, exe string) string {
+			chmod(t, filepath.Dir(exe), 0o777|os.ModeSticky)
+			return exe
+		}, ""},
+		"another owner": {func(t *testing.T, in *Installer, exe string) string {
+			if os.Getuid() == 0 {
+				t.Skip("root owns the files")
+			}
+			in.SudoUID, in.UID = -1, -1
+			return exe
+		}, "owns"},
+		// The link is in a directory that the group can write to; its target is clean.
+		"symlink in a writable directory": {func(t *testing.T, in *Installer, exe string) string {
+			links := filepath.Join(in.top, "links")
+			if err := os.Mkdir(links, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			chmod(t, links, 0o775)
+			link := filepath.Join(links, "container-compose")
+			if err := os.Symlink(exe, link); err != nil {
+				t.Fatal(err)
+			}
+			return link
+		}, "the group can write to"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			in, exe := newTest(t)
+			start := c.setup(t, &in, exe)
+			got := strings.Join(in.sourceWarnings(start), "\n")
+			if c.want == "" && got != "" || !strings.Contains(got, c.want) {
+				t.Errorf("warnings = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func chmod(t *testing.T, p string, m os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(p, m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Uninstall refuses a plugins directory that others can change, as Install does.
+func TestUninstallWritableParent(t *testing.T) {
+	in, _ := newTest(t)
+	if _, err := in.Install(); err != nil {
+		t.Fatal(err)
+	}
+	chmod(t, filepath.Join(in.Libexec, "container-plugins"), 0o775)
+	if _, err := in.Uninstall(); err == nil {
+		t.Error("no error")
+	}
+	if _, err := os.Lstat(in.PluginDir()); err != nil {
+		t.Error("the plugin directory was removed")
+	}
+}
+
+// A directory with a temporary name is not ours to remove.
+func TestRemoveTempKeepsDirectories(t *testing.T) {
+	in, _ := newTest(t)
+	if _, err := in.Install(); err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(in.PluginDir(), ".tmp-0123456789abcdef")
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Install(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(d); err != nil {
+		t.Error("the directory was removed")
+	}
+}

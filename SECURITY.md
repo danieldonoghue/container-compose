@@ -211,7 +211,7 @@ are:
   `~/.local/bin` belongs to you. Each process of your user can replace it before the copy. Each other
   user that can write to the file or to a directory above it can do the same: for example, the group
   `staff` can write to `/opt/homebrew/bin`. `plugin install` shows a warning for each such file or
-  directory. Register only a binary that you trust. After the copy, root owns the plugin.
+  directory, also on the way through each symlink, and the command that removes the plugin again. Register only a binary that you trust. After the copy, root owns the plugin.
 - **Limit:** the checks read the mode bits and the owner. They do not read macOS ACLs (`ls -le`), which
   can also give write access.
 - We do **not** recommend that the user gets write permission on the plugin directory. Users sometimes

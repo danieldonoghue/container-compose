@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"syscall"
 
 	"github.com/danieldonoghue/container-compose/internal/cli"
+	"github.com/danieldonoghue/container-compose/internal/plugin"
 )
 
 func main() {
@@ -45,21 +45,7 @@ func pluginWarnings(argv0 string) []string {
 	// Each directory above the binary counts: the owner of a parent can rename and replace its children.
 	// Each symlink on the way counts too, one step at a time: its target can be a directory of a user,
 	// also in the middle of a chain of links.
-	starts := []string{filepath.Clean(argv0)}
-	var paths []string
-	seen := map[string]bool{}
-	for i := 0; i < len(starts) && i < 64; i++ {
-		for p := starts[i]; !seen[p]; p = filepath.Dir(p) {
-			seen[p] = true
-			paths = append(paths, p)
-			if target, err := os.Readlink(p); err == nil {
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(filepath.Dir(p), target)
-				}
-				starts = append(starts, filepath.Clean(target))
-			}
-		}
-	}
+	paths := plugin.Chain(argv0)
 	for _, p := range paths {
 		fi, err := os.Lstat(p)
 		if err != nil {

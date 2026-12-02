@@ -1010,6 +1010,9 @@ func (e *env) pluginCmd() *cobra.Command {
 			for _, w := range warnings {
 				fmt.Fprintf(errOut, "Warning: %s. See SECURITY.md §6.\n", w)
 			}
+			if len(warnings) > 0 {
+				fmt.Fprintf(errOut, "If you do not trust this binary, remove the plugin: %s\n", pl.Command("uninstall"))
+			}
 			_, err = fmt.Fprintf(out, "Registered the plugin in %s. Try: container %s version\n", strconv.Quote(pl.PluginDir()), PluginName)
 			return err
 		}),

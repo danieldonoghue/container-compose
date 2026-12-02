@@ -89,7 +89,7 @@ func (in Installer) Install() (warnings []string, err error) {
 			return nil, err
 		}
 	}
-	// The binary first: if the manifest write then fails, the plugin is still complete.
+	// The binary first: an upgrade never gives a new manifest with an old binary.
 	if err := in.writeFile(r, path.Join(binDir, binName), src, 0o755); err != nil {
 		return nil, err
 	}
@@ -109,10 +109,15 @@ func removeTemp(r *os.Root, d string) error {
 		return err
 	}
 	for _, n := range names {
-		if tempName.MatchString(n) {
-			if err := r.Remove(path.Join(d, n)); err != nil {
-				return err
-			}
+		if !tempName.MatchString(n) {
+			continue
+		}
+		// Remove only a regular file: Root.Remove also removes an empty directory.
+		if fi, err := r.Lstat(path.Join(d, n)); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if err := r.Remove(path.Join(d, n)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -184,61 +189,74 @@ func (in Installer) readSelf() ([]byte, []string, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot find this binary: %w", err)
 	}
+	warnings := in.sourceWarnings(exe)
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return nil, nil, fmt.Errorf("cannot find this binary: %w", err)
 	}
-	warnings := in.sourceWarnings(exe)
 	data, err := readMachO(exe)
 	return data, warnings, err
 }
 
+// Chain gives p, each directory above it, and the same for the target of each symlink on the way, one
+// step at a time. The owner of each of them can change what p names.
+func Chain(p string) []string {
+	starts := []string{filepath.Clean(p)}
+	var paths []string
+	seen := map[string]bool{}
+	for i := 0; i < len(starts) && i < 64; i++ {
+		for q := starts[i]; !seen[q]; q = filepath.Dir(q) {
+			seen[q] = true
+			paths = append(paths, q)
+			if target, err := os.Readlink(q); err == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(q), target)
+				}
+				starts = append(starts, filepath.Clean(target))
+			}
+		}
+	}
+	return paths
+}
+
 func (in Installer) sourceWarnings(exe string) []string {
 	var out []string
-	for p := exe; ; p = filepath.Dir(p) {
+	for _, p := range Chain(exe) {
+		if in.top != "" && p != in.top && !strings.HasPrefix(p, in.top+string(filepath.Separator)) {
+			continue
+		}
 		fi, err := os.Lstat(p)
 		if err != nil {
-			break
+			out = append(out, fmt.Sprintf("cannot examine %s, so another user could have changed this binary before the copy", strconv.Quote(p)))
+			continue
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			continue // Chain gives the directory that holds the link and the target of the link
 		}
 		perm := fi.Mode().Perm()
 		if fi.IsDir() && fi.Mode()&fs.ModeSticky != 0 {
-			perm &^= 0o002 // others can add files to a sticky directory, but not rename files of others
+			perm &^= 0o022 // in a sticky directory, only the owner of a file can rename or remove it
 		}
-		who := ""
 		switch {
 		case perm&0o002 != 0:
-			who = "all users"
+			out = append(out, fmt.Sprintf("all users can write to %s, so another user could have changed this binary before the copy", strconv.Quote(p)))
 		case perm&0o020 != 0:
-			who = "the group"
+			out = append(out, fmt.Sprintf("the group can write to %s, so another user could have changed this binary before the copy", strconv.Quote(p)))
 		}
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && int(st.Uid) != in.SudoUID && int(st.Uid) != in.UID {
-			who = fmt.Sprintf("the user with uid %d", st.Uid)
-		}
-		if who != "" {
-			out = append(out, fmt.Sprintf("%s can write to %s, so another user could have changed this binary before the copy", who, strconv.Quote(p)))
-		}
-		if p == filepath.Dir(p) || p == in.top {
-			break
+			out = append(out, fmt.Sprintf("the user with uid %d owns %s, so that user could have changed this binary before the copy", st.Uid, strconv.Quote(p)))
 		}
 	}
 	return out
 }
 
 func readMachO(exe string) ([]byte, error) {
-	// An open of a FIFO waits for a writer, so examine the type first.
-	if fi, err := os.Stat(exe); err != nil || !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", strconv.Quote(exe))
-	}
-	f, err := os.Open(exe)
+	f, err := openRegular(exe)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxBinary {
-		return nil, fmt.Errorf("%s is not a regular file of a usual size", strconv.Quote(exe))
+	if fi, err := f.Stat(); err != nil || fi.Size() > maxBinary {
+		return nil, fmt.Errorf("%s is not a file of a usual size", strconv.Quote(exe))
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxBinary+1))
 	if err != nil {
@@ -281,6 +299,9 @@ func (in Installer) openLibexec() (*os.Root, error) {
 	if fi, err := r.Stat("."); err != nil || !os.SameFile(fi, checked) {
 		r.Close()
 		return nil, fmt.Errorf("%s changed while the command examined it", strconv.Quote(in.Libexec))
+	} else if err := in.checkDir(in.Libexec, fi); err != nil {
+		r.Close()
+		return nil, err
 	}
 	return r, nil
 }
@@ -365,11 +386,22 @@ func (in Installer) writeFile(r *os.Root, name string, data []byte, mode fs.File
 	return d.Sync()
 }
 
-func fileHash(p string) ([]byte, error) {
-	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+// openRegular opens a regular file. O_NONBLOCK makes sure that the open of a FIFO does not wait for a
+// writer; the type check is on the open file, so a change of the path after the check has no effect.
+func openRegular(p string) (*os.File, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
 		return nil, fmt.Errorf("%s is not a regular file", strconv.Quote(p))
 	}
-	f, err := os.Open(p)
+	return f, nil
+}
+
+func fileHash(p string) ([]byte, error) {
+	f, err := openRegular(p)
 	if err != nil {
 		return nil, err
 	}
