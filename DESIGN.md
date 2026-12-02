@@ -55,6 +55,7 @@ runtime has and does not have. [SECURITY.md](SECURITY.md) gives the security mod
 | D20 | External secrets (`secrets: {x: {external: true}}`) come from the macOS login keychain: a generic password with the service `container-compose <canonical project directory>` and the secret name (or `name:`) as the account. `container-compose secret set NAME` and `secret rm NAME` manage them; `/usr/bin/security` (a fixed path) asks for the value, so it is never in argv. The call is in `internal/runtime`, so rule 2 stays true | The keychain is the secret store of a Mac. The project directory scopes the names, like a Kubernetes namespace: a Compose file cannot choose its own directory, so a cloned file in another directory cannot read the secrets of other projects. The login keychain needs no extra password. Limit: each process of the user that runs `security` can read items that `security` made |
 | D21 | (Changed after v0.1.0.) `internal/project/references.go` uses `loader.LoadModelWithContext` of compose-go, with include, extends, interpolation and validation off, to read the `include` and `extends` entries of each file before the full load | compose-go reads these files with its internal loader, and a hook cannot see all final paths (SECURITY.md §4a). v0.1.0 decoded the files with `go.yaml.in/yaml/v4` directly. A review showed that this decode can differ from compose-go (`!reset` with merge keys). The decode of compose-go itself sees the same values. compose-go applies include and extends to each YAML document, so the check counts the documents with `go.yaml.in/yaml/v4` (**v4.0.0-rc.4**, the version and the decoder that compose-go uses) and refuses a file with more than one. compose-go already brings the module |
 | D22 | `make lint` runs `staticcheck` (`honnef.co/go/tools`, pinned to **v0.8.2**) with `go run`. It is not part of `make check`. `make build` uses the exact Go version of `go.mod` (`GOTOOLCHAIN`) | staticcheck finds more problems than `go vet`, for example unused code. `go run` with a version adds nothing to `go.mod`. The exact Go version makes the build reproducible: the same commit gives the same binary on each Mac |
+| D23 | The binary registers itself as the plugin: `sudo container-compose plugin install` and `plugin uninstall` (`internal/plugin`). It copies its own executable and an embedded manifest. The user starts it with `sudo`; the tool never starts `sudo` | Homebrew cannot write to the plugin directory, because root owns it and Homebrew never runs as root. One command is simpler than three `install` commands, and it is the same for each installation method. The checks of SECURITY.md §6 keep it safe when it runs as root. It starts no process, so rule 2 stays true |
 
 ## 3. Package layout
 
@@ -71,7 +72,7 @@ internal/imagehealth/       reads the HEALTHCHECK of an image from its OCI tar
 internal/state/             the state directory of the user; safe file writes (os.Root)
 internal/version/           the version and commit, set by the linker
 internal/archtest/          a test of the import rules
-plugin/config.toml          the plugin manifest
+internal/plugin/            plugin install and uninstall (runs as root, SECURITY.md §6); config.toml is the manifest
 ```
 
 Redaction of the debug log is in `internal/runtime/redact.go`. Dependencies go in one direction:
@@ -353,7 +354,8 @@ save, build; pull, save and build take a platform).
 | `build [svc…]` / `pull [svc…]` | Images only. They use the platform of the service |
 | `secret set NAME` / `secret rm NAME` | An external secret in the macOS login keychain (D20). `/usr/bin/security` asks for the value |
 | `config` | Shows the normalised model and the findings. Use it to examine a file |
-| `version` | Tool version, commit and Go version |
+| `version` | Tool version, commit and Go version. A note on stderr if the registered plugin is a different binary |
+| `plugin install` / `plugin uninstall` | Only with `sudo`. Copies this binary and the manifest into the plugin directory, or removes it (D23, SECURITY.md §6) |
 
 Exit codes: 0 for success. 1 if the operation failed. 2 for a usage or validation error. For `exec`, the
 exit code of the command.

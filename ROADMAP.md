@@ -156,11 +156,19 @@ At the end of this milestone, the supported service settings were: `image`, `com
   check. Before, they always used `linux/arm64`. `build.platforms` accepts one platform
 - [x] docs/NAME_RESOLUTION.md, and a section for the top-level settings in docs/SETTINGS.md
 
+## 🔜 Next release
+
+- [x] `sudo container-compose plugin install` and `plugin uninstall`: the binary registers itself as
+  the plugin (D23, SECURITY.md §6). `make install-plugin` uses it. `version` tells when the registered
+  plugin is a different binary
+- [x] A Homebrew tap: `danieldonoghue/homebrew-tap`, a formula that builds from source
+- [ ] At the release: the formula caveats and the README use `plugin install`
+
 ## ⬜ Later
 
 - Developer ID signature and notarization: the maintainer signs each release on their own Mac with
   `make sign-release` (RELEASE.md). The first signed release is the next one. Then: provenance
-  attestations, and a Homebrew tap.
+  attestations, and a formula with the signed binary (no build from source).
 - More settings that the tool could do (from the review of docs/SETTINGS.md): `pull_policy`,
   `build.secrets` (`container build --secret`), `links`, `post_start` and `pre_stop` (with `exec`),
   `volumes_from`, `tty` and `stdin_open`, and labels and `ipam` subnets of networks and volumes.

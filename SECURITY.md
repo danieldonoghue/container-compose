@@ -194,9 +194,26 @@ are:
 - **Normal use never needs `sudo`.** The standalone binary `container-compose` goes into `~/.local/bin`
   or into a directory that the user selects.
 - Registration as `container compose` is a **separate, explicit step that occurs one time**. It needs an
-  administrator. `make install-plugin` does it. It installs
-  the binary and the manifest with `install -o root -g wheel`. **Root owns them. The modes are 0755 and
-  0644.**
+  administrator: `sudo container-compose plugin install` (`make install-plugin` does the same). The
+  binary copies itself and the manifest (embedded in the binary) into
+  `/usr/local/libexec/container-plugins/compose/`. **Root owns them. The modes are 0755 and 0644.**
+- The tool **never starts `sudo` itself**. Without root, `plugin install` and `plugin uninstall` stop,
+  change nothing, and show the full command. The commands take no arguments and read no Compose file.
+  They write only to the fixed plugin directory.
+- Before a change, the command examines each directory from `/` to `/usr/local/libexec`, and each
+  directory that it makes or uses below it. Each must be a real directory (not a symlink) that root
+  owns, and the group and others must not have write permission. Thus only root can change the paths
+  while the command operates. It writes each file to a temporary file (`O_EXCL|O_NOFOLLOW`, through
+  `os.Root`), sets the owner and the mode, does `fsync`, and renames it. It writes the binary first,
+  then the manifest, and it removes temporary files of an earlier install that was stopped. It copies only a 64-bit Mach-O
+  file. `plugin uninstall` removes only a real `compose` directory, not the target of a symlink.
+- **Limit:** the source is the binary that you start with `sudo`. A Homebrew binary or a binary in
+  `~/.local/bin` belongs to you. Each process of your user can replace it before the copy. Each other
+  user that can write to the file or to a directory above it can do the same: for example, the group
+  `staff` can write to `/opt/homebrew/bin`. `plugin install` shows a warning for each such file or
+  directory. Register only a binary that you trust. After the copy, root owns the plugin.
+- **Limit:** the checks read the mode bits and the owner. They do not read macOS ACLs (`ls -le`), which
+  can also give write access.
 - We do **not** recommend that the user gets write permission on the plugin directory. Users sometimes
   start `container` with `sudo` (for example `sudo container system dns create`). If the user can write
   to the plugin directory, each process of the user can put code there. A later `sudo container <name>`
@@ -205,8 +222,9 @@ are:
   above it, up to `/`, at the start. It follows each symlink on the way one step at a time, and examines
   the directories of each link target too. The owner of a parent directory can rename and replace the
   directories in it. If root does not own them, or the group or others can write to them, it shows a warning.
-- To upgrade, install again. To uninstall, remove the `compose` directory. There are no scripts after
-  installation.
+- To upgrade, do `plugin install` again. `container-compose version` tells when the registered plugin is
+  a different binary. To uninstall, do `sudo container-compose plugin uninstall`. There are no scripts
+  after installation.
 
 ## 7. Release and supply chain
 

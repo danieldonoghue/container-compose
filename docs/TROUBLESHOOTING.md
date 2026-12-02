@@ -144,11 +144,23 @@ your files.
 **Repair:** register the plugin one time. It needs an administrator:
 
 ```bash
-make install-plugin
+sudo container-compose plugin install
 ```
 
-If the plugin shows a warning about the owner or the mode of its files, install it again with the same
-command. Root must own the plugin files.
+In a source directory, `make install-plugin` does the same. If the plugin shows a warning about the
+owner or the mode of its files, install it again with the same command. Root must own the plugin
+files.
+
+## `container compose` runs an old version
+
+`brew upgrade` and `make install` do not change the plugin. `container-compose version` tells when the
+registered plugin is a different binary.
+
+**Repair:** register the plugin again:
+
+```bash
+sudo container-compose plugin install
+```
 
 ## A DNS setting stays after I removed it
 

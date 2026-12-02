@@ -33,8 +33,9 @@ local development only. It does not replace Docker Compose.
    random name, deleted after `create`; D15). Never put them in argv or in the environment of the
    `container` process. The debug output hides secrets.
 7. **Ports bind to 127.0.0.1**, if the Compose file does not give a host IP.
-8. **Never change macOS networking or DNS. No daemons. No `sudo` for normal use.** Only
-   `make install-plugin` needs an administrator. Root owns the plugin files (SECURITY.md §6).
+8. **Never change macOS networking or DNS. No daemons. No `sudo` for normal use.** Only the plugin
+   registration (`plugin install` and `plugin uninstall`, also through `make install-plugin`) needs an
+   administrator. The tool never starts `sudo` itself. Root owns the plugin files (SECURITY.md §6).
 9. **Use only the public `container` CLI.** Do not use XPC or private APIs. Do not read the state files
    of the runtime.
 10. **Do not say that the tool is compatible with Docker Compose** in documents, help text or messages.
