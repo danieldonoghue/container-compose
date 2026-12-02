@@ -7,7 +7,11 @@ on:
   push:
     branches: [master]
     tags: ['v*']
+    # No run for a change to Markdown files only. A test reads docs/SETTINGS.md, so it starts a run.
+    # GitHub does not apply path filters to tags, so a tag always starts a full run.
+    paths: ['**', '!**.md', 'docs/SETTINGS.md']
   pull_request:
+    paths: ['**', '!**.md', 'docs/SETTINGS.md']
 
 permissions:
   contents: read
