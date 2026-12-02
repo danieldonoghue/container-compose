@@ -68,8 +68,12 @@ Do the steps in this sequence. Each push needs the consent of the maintainer.
    gh release edit vX.Y.Z --notes-file notes.md --draft=false
    ```
 
+8. Update the formula in the tap repository `danieldonoghue/homebrew-tap` (`url`, `sha256` and
+   `TAG_COMMIT`). The README of the tap gives the steps.
+
 If a step fails after the tag push, delete the draft and the tag, repair the cause, and start again
-with a new tag.
+with a new tag. The ruleset "release tags" prevents the deletion of a `v*` tag. Set the ruleset to
+"Disabled" for the deletion, then set it to "Active" again.
 
 ## Sign a release
 
