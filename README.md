@@ -31,6 +31,11 @@ Docker Compose. The runtime is different: each container is a VM, and the runtim
 services, no restart policies and no health checks. If the tool cannot change a setting into a runtime
 option, it tells you. It never ignores a setting silently.
 
+> **Made with AI assistance.** This project was developed with the assistance of
+> [Claude](https://www.anthropic.com/claude) (Anthropic), through Claude Code. The maintainer directs
+> the work and examines each change before it is pushed. The commits that Claude helped to write have a
+> `Co-Authored-By: Claude` line.
+
 ## Requirements
 
 - A Mac with Apple silicon and macOS 26 or later
