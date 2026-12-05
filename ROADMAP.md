@@ -183,11 +183,16 @@ Done:
 - [x] `build.secrets` (`--secret id=,src=`). A value goes to the build only as a file (SECURITY.md T6,
   APPLE_CONTAINER.md §6)
 - [x] A user review and a security review of these settings, and the fixes
+- [x] A code review of all changes since v0.2.1, and a security review of the release workflow, with
+  the fixes: `pull_policy` with an image that another service builds; `sign-release` checks all of the
+  unsigned package (`build-pkg.sh --verify`), pins `TEAM_ID` and stops on two drafts with the same tag;
+  the package modes do not depend on the umask; the notes escape commit text and read the summary only
+  from the tag; CI releases only a tag on `master`, one run at a time
 
 To do, in this sequence:
 
-- [ ] Make the Developer ID Installer certificate, and add `INSTALLER_IDENTITY` to `release.env`
-  (RELEASE.md, "One-time setup")
+- [ ] Make the Developer ID Installer certificate, and add `INSTALLER_IDENTITY` and `TEAM_ID` to
+  `release.env` (RELEASE.md, "One-time setup")
 - [ ] Tag `v0.2.2`. Then `make sign-release`: the first real test of the package signature, the
   notarization of the package and the stapled ticket
 - [ ] Install `container-compose-signed.pkg` on a Mac. Make sure that `container compose version` and
@@ -206,6 +211,14 @@ To do, in this sequence:
 - When Apple releases macOS 27.3 (not released on 2026-12-05; Apple says that it fixes
   apple/container#2051): test the vmnet trigger again with stops one after the other
   (APPLE_CONTAINER.md §4).
+- Go 1.27 (1.27.4 or later), before Go 1.26 gets no more fixes (about February 2027). One change by
+  itself, with all checks.
+- Release hardening from the review of v0.2.2:
+  - Check `.github/workflows` with actionlint in CI (a new tool: a reason in DESIGN.md and a pinned
+    version).
+  - A separate signing keychain that stays locked while `make build` of the tag runs.
+  - A package for Apple silicon only (`productbuild` with `hostArchitectures`), so an Intel Mac cannot
+    install it.
 
 ## Known limits (now)
 
