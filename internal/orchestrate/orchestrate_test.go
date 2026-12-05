@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
@@ -392,5 +393,18 @@ func TestProjectIDLabelIsAddedToOlderContainers(t *testing.T) {
 	}
 	if c, _ := rt.Inspect(ctx, "web-app-1"); c.Labels[LabelProjectID] != "aaaa" {
 		t.Errorf("labels %v", c.Labels)
+	}
+}
+
+// A failed delete of a temporary file gives a warning. A file that is gone already does not.
+func TestRemoveFile(t *testing.T) {
+	o, out := newOrch(fake.New())
+	o.removeFile(func() error { return fs.ErrNotExist }, "env file of a")
+	if out.Len() != 0 {
+		t.Errorf("warning for a missing file: %q", out.String())
+	}
+	o.removeFile(func() error { return fs.ErrPermission }, "env file of a")
+	if !strings.Contains(out.String(), "Warning: env file of a  the temporary file stays") {
+		t.Errorf("no warning for a failed delete: %q", out.String())
 	}
 }

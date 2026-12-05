@@ -467,3 +467,42 @@ func TestOpenRemovesStaleFilesOfAllProjects(t *testing.T) {
 		t.Errorf("env-new was removed: %v", err)
 	}
 }
+
+// The sweep at Open touches only real project directories: not a symlink to another directory, not
+// a directory with another name, and not a file.
+func TestOpenStaleSweepSkips(t *testing.T) {
+	dir := t.TempDir()
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	old := time.Now().Add(-2 * StaleAge)
+	outside := t.TempDir()
+	other := filepath.Join(dir, "projects", "not-a-project")
+	for _, d := range []string{outside, other} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f := filepath.Join(d, "env-old")
+		os.WriteFile(f, []byte("x"), 0o600)
+		os.Chtimes(f, old, old)
+	}
+	link := filepath.Join(dir, "projects", ProjectID("/src/l", "l"))
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "projects", ProjectID("/src/f", "f"))
+	os.WriteFile(file, []byte("x"), 0o600)
+	os.Chtimes(file, old, old)
+	r, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	for _, f := range []string{filepath.Join(outside, "env-old"), filepath.Join(other, "env-old"), file} {
+		if _, err := os.Lstat(f); err != nil {
+			t.Errorf("%s was removed: %v", f, err)
+		}
+	}
+}
