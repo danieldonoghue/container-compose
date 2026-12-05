@@ -164,25 +164,41 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] A Homebrew tap: `danieldonoghue/homebrew-tap`. The formula installs the release binary
 - [x] CI does not run for a change to Markdown files only
 
-## ⬜ v0.2.2: Signed releases and installer packages
+## 🔜 v0.2.2: Signed releases and installer packages
+
+Done:
 
 - [x] Installer packages: `container-compose-unsigned.pkg` from CI and `container-compose-signed.pkg`
   from the maintainer's Mac. They install the binary and register the plugin. No install scripts (D24)
 - [x] `make sign-release` signs and notarizes the binary and the package on the maintainer's Mac, and
-  only adds `container-compose-signed`, `container-compose-signed.pkg` and `SHA256SUMS-signed`
-- [x] CI writes the release notes from `scripts/release-notes.md` and the commit subjects
+  only adds `container-compose-signed`, `container-compose-signed.pkg` and `SHA256SUMS-signed`. It
+  never replaces a file
+- [x] CI writes the release notes from `scripts/release-notes.md`, the `Changelog:` trailers and the
+  commit subjects
 - [x] `make test-scripts` (part of `make check`) tests the release scripts with fake tools
-- [ ] The Developer ID Installer certificate, then the first signed release
-- [ ] The Homebrew formula uses `container-compose-signed`
+- [x] CONTRIBUTING.md: the checks, the commit rules and the `Changelog:` trailer
+
+To do, in this sequence:
+
+- [ ] Make the Developer ID Installer certificate, and add `INSTALLER_IDENTITY` to `release.env`
+  (RELEASE.md, "One-time setup")
+- [ ] Tag `v0.2.2`. Then `make sign-release`: the first real test of the package signature, the
+  notarization of the package and the stapled ticket
+- [ ] Install `container-compose-signed.pkg` on a Mac. Make sure that `container compose version` and
+  `container-compose version` operate, and that root owns the files. The removal steps of the README
+  must remove it
+- [ ] Publish the release
+- [ ] The Homebrew formula uses `container-compose-signed` (`url`, `sha256` from `SHA256SUMS-signed`,
+  `bin.install "container-compose-signed" => "container-compose"`). Update the README of the tap
 
 ## ⬜ Later
 
-- Provenance attestations for the release files.
 - More settings that the tool could do (from the review of docs/SETTINGS.md): `pull_policy`,
   `build.secrets` (`container build --secret`), `links`, `post_start` and `pre_stop` (with `exec`),
   `volumes_from`, `tty` and `stdin_open`, and labels and `ipam` subnets of networks and volumes.
-- On macOS 27.3 (which Apple says fixes apple/container#2051): test the vmnet trigger again with stops
-  one after the other (APPLE_CONTAINER.md §4).
+- When Apple releases macOS 27.3 (not released on 2026-12-05; Apple says that it fixes
+  apple/container#2051): test the vmnet trigger again with stops one after the other
+  (APPLE_CONTAINER.md §4).
 
 ## Known limits (now)
 
@@ -245,7 +261,9 @@ At the end of this milestone, the supported service settings were: `image`, `com
   sensitive. `--allow-outside-mounts` is necessary to mount them.
 - `v0.2.1` and earlier releases have no Developer ID signature. From `v0.2.2`, each release has signed
   files (RELEASE.md).
-- The installer package does not do the directory checks of `plugin install` (SECURITY.md §6).
+- The installer package does not do the directory checks of `plugin install`. The Installer makes root
+  the owner of `/usr/local/bin` and the directories below `/usr/local/libexec`, also if they exist
+  (SECURITY.md §6).
 - To register `container compose`, an administrator must do one step, because root owns the plugin
   directory of the runtime.
 - If the macOS daemon `InternetSharing` stops to answer, `container network create` does not complete,

@@ -118,7 +118,9 @@ local development only. It does not replace Docker Compose.
   the image check (`linux/amd64` through Rosetta); `v0.2.1`: `plugin install` and `plugin uninstall`
   (`internal/plugin`, D23), and the Homebrew tap `danieldonoghue/homebrew-tap` (it installs the
   release binary; update it after each release, RELEASE.md step 8).
-- **Next:** the "Later" items in ROADMAP.md.
+- **Next:** finish `v0.2.2` (ROADMAP.md): the Developer ID Installer certificate, the first signed
+  release with the installer packages, then the Homebrew formula with `container-compose-signed`. After
+  that, the "Later" items.
 - Before each commit: `make check`. Also `make lint` after Go changes. A new fuzz failure goes into
   `testdata/fuzz` of its package. A new dangerous case goes into `testdata/malicious`.
 - Global options go before the command (`TraverseChildren`), so a command can reuse a short option,
