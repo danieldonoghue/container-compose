@@ -231,8 +231,12 @@ are:
   is a second way to register the plugin. The macOS Installer asks for an administrator and copies the
   binary to `/usr/local/bin` and the plugin files to the plugin directory. Root owns them, with the
   same modes as `plugin install`. The package has **no install scripts**, so no code of ours runs as
-  root during installation. `scripts/build-pkg.sh` stops if the payload has a file other than the
-  expected files, or if it has scripts.
+  root during installation. `scripts/build-pkg.sh` sets the umask to 022 and gives each directory its
+  mode, so the modes do not depend on the caller. Then it checks the package that it made: the bill of
+  materials (each path, mode, owner and group), the install location, no scripts, no symbolic link,
+  and the contents of the two binaries and the manifest. It stops if one is not as expected. It
+  removes the extended attributes that it can, and it stops on a quarantine attribute. macOS does not
+  permit the removal of `com.apple.provenance`, so the package can carry it for the expected paths.
 - **Limit of the package:** the Installer does not do the directory checks of `plugin install`. It also
   sets the owner and the mode of each directory in the payload (`/usr/local/bin`, `/usr/local/libexec`
   and below) to root and 0755, also when the directory exists. Apple's `container` package does the
@@ -254,9 +258,26 @@ are:
   Mac. They never go to GitHub, to CI, to a file in the repository or to argv (the notary password is a
   keychain profile). Do not add a signing step to CI.
 - Before it signs, the script builds the tag from a fresh clone and stops if the hash of the release
-  binary, the line in `SHA256SUMS` or the binary in the unsigned package is different. It only adds the
-  signed files and `SHA256SUMS-signed`, and it never replaces a file (no `--clobber`). After the upload,
-  it compares the GitHub digests of the unsigned files with the digests before the upload.
+  binary or the line in `SHA256SUMS` is different. It checks the unsigned package with
+  `build-pkg.sh --verify` of the tag (all checks of §6), so a package with another plugin binary or
+  with install scripts stops the run. The draft must be the only release with the tag, and it must have
+  exactly the three files of CI. The script only adds the signed files and `SHA256SUMS-signed`, and it
+  never replaces a file (no `--clobber`). After the upload, it checks that the release ID is the same,
+  that the release has exactly six files, and that the GitHub digests of the unsigned files did not
+  change.
+- `TEAM_ID` pins the team: each identity must name it, and the script stops if the signature of the
+  binary or of the package has another team. So a certificate of another team in the same keychain
+  cannot sign a release.
+- The release notes come from commit messages, which contributors write. `release-notes.sh` escapes
+  the Markdown and HTML characters, puts each `@name` into a code span (no notification), and warns
+  about web addresses. It reads the summary only from the commit of the tag, and only as a regular
+  file. The maintainer reads the draft before publishing (RELEASE.md).
+- The `release` job runs only for a tag on `master`, one run at a time. It stops if a release with the
+  tag exists, and it checks the downloaded files against `SHA256SUMS`. The build job does not use the Go
+  cache.
+- **Limit:** the signing run executes the `Makefile` and `build-pkg.sh` of the tag on the Mac with the
+  keys, while the keychain is open. A malicious commit on `master` can therefore run there. Review each
+  commit before the tag.
 - RELEASE.md tells each user how to build the binary again and compare it.
 - There are no GitHub artifact attestations. An attestation can come only from CI, so it could cover
   only the unsigned files. Users install the signed files, and the Developer ID signature and the

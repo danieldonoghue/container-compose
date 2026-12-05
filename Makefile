@@ -13,6 +13,9 @@ LDFLAGS     := -s -w -X github.com/danieldonoghue/container-compose/internal/ver
 UNSAFE_CHARS := ' " ` $$ \ ; | & ( ) < > *
 $(foreach c,$(UNSAFE_CHARS),$(if $(findstring $(c),$(VERSION)$(COMMIT)),$(error unsafe character in VERSION or COMMIT)))
 $(if $(filter-out 1,$(words $(VERSION)) $(words $(COMMIT))),$(error VERSION and COMMIT must be one word))
+# TAG goes into a recipe, so it gets the same check before the shell sees it.
+$(foreach c,$(UNSAFE_CHARS),$(if $(findstring $(c),$(TAG)),$(error unsafe character in TAG)))
+$(if $(filter-out 0 1,$(words $(TAG))),$(error TAG must be one word))
 GOFLAGS_REL := -trimpath -buildvcs=true
 # The exact Go of go.mod, also when a newer Go is installed. Then the same commit gives the same binary.
 GO_VERSION  := $(shell awk '/^go /{print $$2}' go.mod)
@@ -88,7 +91,8 @@ checksums: pkg ## Build the binary and the package, and generate SHA256SUMS
 release-notes: ## Write the release notes of TAG to dist/release-notes-TAG.md
 	@test -n "$(TAG)" || { echo "usage: make release-notes TAG=vX.Y.Z"; exit 2; }
 	@mkdir -p $(DIST)
-	scripts/release-notes.sh "$(TAG)" > $(DIST)/release-notes-$(TAG).md
+	scripts/release-notes.sh "$(TAG)" > $(DIST)/release-notes.tmp || { rm -f $(DIST)/release-notes.tmp; exit 1; }
+	mv $(DIST)/release-notes.tmp $(DIST)/release-notes-$(TAG).md
 
 # Standalone install, no sudo.
 install: build ## Build and install to $(PREFIX)/bin

@@ -47,7 +47,7 @@ Do the steps in this sequence. Each push needs the consent of the maintainer.
 
    After `make integration`, make sure that no `ccprobe-` resources stay (`container list --all`).
 3. Update the status in `ROADMAP.md` and `README.md`. Optional: write a short summary in
-   `docs/releases/vX.Y.Z.md` (see "Release notes"). Look at the notes before the tag:
+   `docs/releases/vX.Y.Z.md` (see "Release notes"), and commit it. Look at the notes before the tag:
 
    ```bash
    make release-notes TAG=vX.Y.Z
@@ -82,20 +82,42 @@ Do the steps in this sequence. Each push needs the consent of the maintainer.
    the steps. The formula uses `container-compose-signed`, and the hash comes from
    `SHA256SUMS-signed`.
 
-If a step fails after the tag push, delete the draft and the tag, repair the cause, and start again
-with a new tag. The ruleset "release tags" prevents the deletion of a `v*` tag. Set the ruleset to
-"Disabled" for the deletion, then set it to "Active" again.
+### Recovery
+
+- **The CI run fails, or the code of the tag is wrong:** delete the draft and the tag, repair the
+  cause, and start again with a new tag. The ruleset "release tags" prevents the deletion of a `v*` tag.
+  Set the ruleset to "Disabled" for the deletion, then set it to "Active" again.
+- **`make sign-release` stops before the upload:** nothing changed in the draft. Repair the cause (for
+  example the network or a setting), and run the command again.
+- **The upload stops after one or two files:** the script keeps the signed files and tells their
+  directory. Delete the signed files that are in the draft (`gh release delete-asset vX.Y.Z
+  container-compose-signed`, and the same for the other two names). Then run `make sign-release` again.
+  It signs and notarizes again; the kept files are only for an examination.
+- **The check after the upload stops** ("changed in the release", "changed during the upload", "not the
+  uploaded file" or "not exactly the six expected files"): **do not publish.** Something other than the
+  script changed the release. Find the cause first. Then delete the draft and the tag, and start again.
+- **Apple does not accept a file:** the error gives the `notarytool log` command with the submission
+  ID. The log tells the cause.
+- **Two drafts with the same tag:** the script stops. Delete the extra draft on GitHub, and run it again.
 
 ## Release notes
 
 `scripts/release-notes.sh` writes the notes. CI uses them for the draft. They contain:
 
 - The summary in `docs/releases/vX.Y.Z.md`, if the file exists. Otherwise one line with the version.
-- The `Changelog:` trailers of the commits since the previous tag, in groups (see below).
+- The summary comes from the commit of the tag (or `HEAD` before the tag), not from the working tree.
+  It must be a regular file, not a symbolic link.
+- The `Changelog:` trailers of the commits since the previous `vX.Y.Z` tag, in groups (see below). A
+  pre-release tag such as `v1.0.0-rc1` is not a previous tag.
 - A folded list "All commits" with the subject of each commit, newest first. Commits
   `Release vX.Y.Z…` are not included. If no commit has a trailer, the notes show this list unfolded.
 - The fixed text of the template `scripts/release-notes.md`: installation, files, checks and the tested
   runtime. Update the line "Tested with" when the tested `container` or macOS version changes.
+
+Commit subjects and trailer texts are plain text. The script escapes Markdown and HTML characters, and
+puts each `@name` into a code span, so GitHub notifies nobody. It shows a warning for a web address in
+a subject or a trailer, and for a `Changelog:` line that is not a trailer. Read each warning before you
+publish.
 
 Write all notes in ASD-STE100 Simplified Technical English.
 
@@ -122,6 +144,10 @@ users, not for developers. A commit without a trailer (for example a test or a c
 only in the folded list. A trailer with another category or another separator goes to "Other
 changes", and the script shows a warning. The trailers start after `v0.2.1`.
 
+The trailers must be in the **last paragraph** of the message, with no empty line between them and
+`Co-Authored-By:` or other trailers. Git does not read a `Changelog:` line in another paragraph as a
+trailer, so the line is not in the notes.
+
 The notes use only the final commit message on `master`. With a pull request, the squash setting of
 the repository (Settings > General > Pull Requests, "Default commit message") decides that message:
 
@@ -138,18 +164,21 @@ sure that the message has the correct `Changelog:` lines.
 
 `scripts/sign-release.sh` (`make sign-release TAG=vX.Y.Z`) does these steps on the maintainer's Mac:
 
-1. It stops if the release is published, or if it has a signed file already. It never replaces a file.
+1. It stops if the release is published, if more than one release has the tag, or if the release does
+   not have exactly the three files of CI. It never replaces a file.
 2. It builds the tag from a fresh clone, and downloads the three files of CI. It stops if the hash of
-   the local binary, of the release binary and of the line in `SHA256SUMS` are not the same, or if the
-   binary in `container-compose-unsigned.pkg` is not the local binary.
+   the local binary, of the release binary and of the line in `SHA256SUMS` are not the same. It checks
+   `container-compose-unsigned.pkg` with `scripts/build-pkg.sh --verify` of the tag: the files, their
+   modes and owners, the install location, no scripts, and the two binaries and the manifest.
 3. It signs a copy of the binary with the Developer ID Application certificate (`codesign`, hardened
-   runtime, secure timestamp), and verifies the signature.
+   runtime, secure timestamp), verifies the signature, and makes sure that the team is `TEAM_ID`.
 4. It makes `container-compose-signed.pkg` from the signed binary, with the `scripts/build-pkg.sh` of
-   the tag, and signs it with the Developer ID Installer certificate.
+   the tag, and signs it with the Developer ID Installer certificate of `TEAM_ID`.
 5. It sends a zip of the binary and the package to Apple's notary service (`notarytool`), and waits
    for `Accepted`. It staples the ticket to the package.
 6. It writes `SHA256SUMS-signed`, and uploads the three signed files to the draft. Then it makes sure
-   that the unsigned files did not change. It does not publish.
+   that it is the same release, that the release has exactly six files, and that the unsigned files did
+   not change. It does not publish.
 
 `SIGN_DRY_RUN=1 make sign-release TAG=vX.Y.Z` does only steps 1 and 2. It also operates on a published
 release.
@@ -193,15 +222,19 @@ API key. The command asks for the secret; it does not go into a file:
 xcrun notarytool store-credentials container-compose-notary --apple-id <apple-id> --team-id <team-id>
 ```
 
-Give the three settings in the environment, or in `release.env` in the repository directory. Git
-ignores that file. The script reads only these three lines, as data. The names must be the same as in
-the output of `security find-identity -v`:
+Give the four settings in the environment, or in `release.env` in the repository directory. Git
+ignores that file. The script reads only these four lines, as data. The names must be the full names
+from the output of `security find-identity -v`, and each must end with the team ID in parentheses:
 
 ```bash
 SIGN_IDENTITY=Developer ID Application: <name> (<team-id>)
 INSTALLER_IDENTITY=Developer ID Installer: <name> (<team-id>)
 NOTARY_PROFILE=container-compose-notary
+TEAM_ID=<team-id>
 ```
+
+`TEAM_ID` is the 10-character team ID of your developer account. The script stops if a signature has
+another team.
 
 A bare binary cannot get a stapled notarization ticket. macOS checks the ticket online when the binary
 starts the first time. The package has a stapled ticket, so its check also operates offline.

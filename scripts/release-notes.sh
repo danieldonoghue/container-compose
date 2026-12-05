@@ -21,8 +21,10 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
 else
 	end=HEAD
 fi
-# The previous release tag: the last vX.Y.Z tag before the end commit.
-prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$end^" 2>/dev/null || true)
+# The previous release tag: the highest vX.Y.Z tag before the end commit. A pre-release tag such as
+# v1.0.0-rc1 is not a release. The regular expression also makes prev safe as plain text.
+prev=$({ git tag --merged "$end^" --sort=-v:refname 2>/dev/null || true; } |
+	{ grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | head -n 1)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -33,13 +35,33 @@ else
 	range=$end
 	prev="the first commit"
 fi
+# Commit text is data from contributors. Escape the Markdown and HTML characters, so a subject cannot
+# close the folded list, add a link or an image, or make a heading. An @name goes into a code span, so
+# GitHub does not notify that user.
+md_escape() {
+	sed -e 's/[][\\`*_{}<>!|#~]/\\&/g' -E -e 's/@([A-Za-z0-9][A-Za-z0-9-]*)/`@\1`/g'
+}
+warn_links() {
+	local n
+	n=$(grep -c -i -E 'https?:|www\.' "$1" || true)
+	[[ $n == 0 ]] || echo "release-notes: $n line(s) in $2 contain a web address; read the notes before you publish" >&2
+}
+
 # Newest first. The release commit only repeats the status, so it is not a change.
-git log --no-merges --format='- %s' "$range" | grep -v -E '^- Release v[0-9]' >"$work/commits" || true
+git log --no-merges --format='%s' "$range" | { grep -v -E '^Release v[0-9]' || true; } >"$work/subjects"
+warn_links "$work/subjects" "the commit subjects"
+md_escape <"$work/subjects" | sed 's/^/- /' >"$work/commits"
 [[ -s $work/commits ]] || echo "- No changes." >"$work/commits"
 
 # Each "Changelog: <category> - <text>" trailer of a commit is one entry (RELEASE.md).
 git log --no-merges --format='%(trailers:key=Changelog,valueonly,unfold)' "$range" |
-	awk 'NF' >"$work/trailers" || true
+	{ awk 'NF' || true; } >"$work/raw-trailers"
+warn_links "$work/raw-trailers" "the Changelog trailers"
+# A Changelog line that is not in the last paragraph of its message is not a trailer, so it is lost.
+body=$(git log --no-merges --format='%B' "$range" | grep -c -E '^Changelog:' || true)
+[[ $body -le $(wc -l <"$work/raw-trailers") ]] ||
+	echo "release-notes: $((body - $(wc -l <"$work/raw-trailers"))) Changelog line(s) are not in the last paragraph of a commit message, so they are not in the notes" >&2
+md_escape <"$work/raw-trailers" >"$work/trailers"
 awk -v warn=/dev/stderr '
 	function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 	{
@@ -74,15 +96,21 @@ else
 	cp "$work/commits" "$work/changes"
 fi
 
-summary=$top/docs/releases/$TAG.md
-if [[ -f $summary ]]; then
-	cp "$summary" "$work/summary"
+# The summary comes from the end commit, not from the working tree, and only as a regular file: a
+# symbolic link could otherwise copy another file of the machine into the notes.
+summary=docs/releases/$TAG.md
+mode=$(git ls-tree --format='%(objectmode)' "$end" -- "$summary")
+if [[ $mode == 100644 ]]; then
+	git show "$end:$summary" >"$work/summary"
+elif [[ -n $mode ]]; then
+	die "$summary must be a regular file"
 else
+	[[ ! -e $top/$summary ]] || echo "release-notes: $summary is not in $end; commit it" >&2
 	printf 'container-compose %s.\n' "$TAG" >"$work/summary"
 fi
 
 # A line that is only {{SUMMARY}} or {{CHANGES}} becomes the file. TAG and prev are plain text: the
-# check above and `git describe --match` permit no special characters.
+# two regular expressions above permit no special characters.
 awk -v tag="$TAG" -v prev="$prev" -v summary="$work/summary" -v changes="$work/changes" '
 	function cat(f,   line) { while ((getline line < f) > 0) print line; close(f) }
 	$0 == "{{SUMMARY}}" { cat(summary); next }
