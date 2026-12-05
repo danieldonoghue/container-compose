@@ -356,11 +356,18 @@ x-container-compose:
 		}
 		return got.String(), code
 	}
+	// CoreDNS reloads its hosts file after about 1 s (NAME_RESOLUTION.md); a busy Mac can need more.
 	reach := func(when string) {
 		t.Helper()
-		if out, code := sh("web", "nc db 5000 </dev/null"); code != 0 || !strings.Contains(out, "pong") {
-			t.Errorf("%s: web cannot reach db: %d %q", when, code, out)
+		var out string
+		var code int
+		for range 10 {
+			if out, code = sh("web", "nc db 5000 </dev/null"); code == 0 && strings.Contains(out, "pong") {
+				return
+			}
+			time.Sleep(time.Second)
 		}
+		t.Errorf("%s: web cannot reach db after 10 s: %d %q", when, code, out)
 	}
 	reach("after up")
 	if _, code := sh("db", "getent hosts web"); code != 0 {
