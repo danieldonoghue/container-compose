@@ -1830,7 +1830,7 @@ secrets:
 
 func TestBuildSecretsRejects(t *testing.T) {
 	for name, c := range map[string]struct{ file, want string }{
-		"bad id":    {"services: {a: {build: {context: ., secrets: [{source: s, target: '../x'}]}}}\nsecrets: {s: {file: ./s}}\n", "invalid ID"},
+		"bad id":    {"services: {a: {build: {context: ., secrets: [{source: s, target: '../x'}]}}}\nsecrets: {s: {file: ./s}}\n", "invalid build secret ID"},
 		"two times": {"services: {a: {build: {context: ., secrets: [s, {source: t, target: s}]}}}\nsecrets: {s: {file: ./s}, t: {file: ./s}}\n", "occurs two times"},
 	} {
 		writeProject(t, "p", map[string]string{"compose.yaml": c.file, "Dockerfile": "FROM alpine\n", "s": "x"})

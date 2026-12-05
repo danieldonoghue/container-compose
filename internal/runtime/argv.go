@@ -399,8 +399,6 @@ func ImageSaveArgs(ref, path, platform string) ([]string, error) {
 	return []string{"image", "save", "--platform", p, "--output=" + path, ref}, nil
 }
 
-var reTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-
 func BuildArgs(s BuildSpec) ([]string, error) {
 	if err := validate.ImageRef(s.Tag); err != nil {
 		return nil, err
@@ -430,8 +428,8 @@ func BuildArgs(s BuildSpec) ([]string, error) {
 		args = append(args, "--build-arg="+k+"="+s.Args[k])
 	}
 	if s.Target != "" {
-		if !reTarget.MatchString(s.Target) {
-			return nil, fmt.Errorf("invalid build target %s", strconv.Quote(s.Target))
+		if err := validate.BuildTarget(s.Target); err != nil {
+			return nil, err
 		}
 		args = append(args, "--target="+s.Target)
 	}
@@ -456,8 +454,8 @@ func BuildArgs(s BuildSpec) ([]string, error) {
 		args = append(args, "--ssh", "default")
 	}
 	for _, sec := range s.Secrets {
-		if !reTarget.MatchString(sec.ID) {
-			return nil, fmt.Errorf("invalid build secret ID %s", strconv.Quote(sec.ID))
+		if err := validate.BuildSecretID(sec.ID); err != nil {
+			return nil, err
 		}
 		// A comma separates the fields of the value (APPLE_CONTAINER.md §6). A quote could start a
 		// quoted field if the runtime reads the value as CSV, as Docker does.

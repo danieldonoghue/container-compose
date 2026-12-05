@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -66,8 +65,6 @@ var buildFields = map[string]rule{
 	"Extensions":         harmless(),
 }
 
-var reTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-
 func normaliseBuild(b *types.BuildConfig, mc mountContext, find func(Severity, string, string)) (*Build, error) {
 	for _, f := range setStructFields(*b) {
 		r, ok := buildFields[f.goName]
@@ -115,8 +112,8 @@ func normaliseBuild(b *types.BuildConfig, mc mountContext, find func(Severity, s
 	}
 	out := &Build{Context: ctxDir, Dockerfile: dfPath, NoCache: b.NoCache, Pull: b.Pull, Platform: platform}
 	if b.Target != "" {
-		if !reTarget.MatchString(b.Target) {
-			return nil, Errorf("build target %s: letters, digits, '_', '.' and '-'", strconv.Quote(b.Target))
+		if err := validate.BuildTarget(b.Target); err != nil {
+			return nil, Errorf("%v", err)
 		}
 		out.Target = b.Target
 	}
@@ -158,8 +155,8 @@ func normaliseBuild(b *types.BuildConfig, mc mountContext, find func(Severity, s
 		if id == "" {
 			id = r.Source
 		}
-		if !reTarget.MatchString(id) {
-			return nil, Errorf("build.secrets: invalid ID %s", strconv.Quote(id))
+		if err := validate.BuildSecretID(id); err != nil {
+			return nil, Errorf("build.secrets: %v", err)
 		}
 		if seen[id] {
 			return nil, Errorf("build.secrets: the ID %s occurs two times", strconv.Quote(id))

@@ -106,6 +106,24 @@ func Signal(s string) error {
 	return nil
 }
 
+// MaxBuildName limits a build target and a build secret ID.
+const MaxBuildName = 128
+
+var reBuildName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+// BuildTarget checks the stage name of a multi-stage build (--target).
+func BuildTarget(s string) error {
+	return checkName("build target", s, reBuildName, MaxBuildName,
+		"letters, digits, '_', '.' and '-', starting with a letter or digit")
+}
+
+// BuildSecretID checks the ID of a build secret. It goes into the value of --secret, where ',' and
+// '=' separate the fields, so it permits neither.
+func BuildSecretID(s string) error {
+	return checkName("build secret ID", s, reBuildName, MaxBuildName,
+		"letters, digits, '_', '.' and '-', starting with a letter or digit")
+}
+
 func NetworkName(s string) error {
 	return checkName("network name", s, reNetwork, MaxNetworkName,
 		"lowercase letters, digits, '.', '_' and '-', starting and ending with a letter or digit")

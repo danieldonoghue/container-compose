@@ -224,3 +224,18 @@ func TestContainerID(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildNames(t *testing.T) {
+	for _, f := range []func(string) error{BuildTarget, BuildSecretID} {
+		for _, ok := range []string{"a", "npm_token", "Stage.1-x", strings.Repeat("a", MaxBuildName)} {
+			if err := f(ok); err != nil {
+				t.Errorf("%q: %v", ok, err)
+			}
+		}
+		for _, bad := range []string{"", "-a", ".a", "../x", "a,b", "a=b", "a b", "a\"b", "a\n", strings.Repeat("a", MaxBuildName+1)} {
+			if f(bad) == nil {
+				t.Errorf("accepted %q", bad)
+			}
+		}
+	}
+}
