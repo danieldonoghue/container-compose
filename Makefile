@@ -51,7 +51,9 @@ check: fmt-check vet test test-scripts ## Run formatting, vet, and test checks
 
 # Not part of check: it needs the network (vuln.go.dev), and a new database entry must not block commits.
 vuln: ## Scan for known vulnerabilities in code that we call (needs network)
-	GOTOOLCHAIN=go$(GO_VERSION) GOOS=darwin GOARCH=arm64 go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+	@# The tool is for the host (CI runs on Linux). The scan uses the Go version and the platform of the build.
+	GOBIN="$(CURDIR)/$(DIST)/tools" go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+	GOTOOLCHAIN=go$(GO_VERSION) GOOS=darwin GOARCH=arm64 $(DIST)/tools/govulncheck ./...
 
 # check fails when docs/SETTINGS.md does not agree with the field tables in internal/project.
 docs: ## Generate docs/SETTINGS.md from the field tables
