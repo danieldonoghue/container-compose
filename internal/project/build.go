@@ -26,6 +26,14 @@ type Build struct {
 	SSH        bool              `json:"ssh,omitempty"`  // forward the SSH agent (only "default")
 	// Platform is build.platforms (one entry) or the platform of the service; "" is linux/arm64.
 	Platform string `json:"platform,omitempty"`
+	// Secrets are top-level secrets that the build mounts at /run/secrets/<ID>.
+	Secrets []BuildSecret `json:"secrets,omitempty"`
+}
+
+// BuildSecret: Key is the name of a top-level secret. ID is its target, or the key.
+type BuildSecret struct {
+	ID  string `json:"id"`
+	Key string `json:"key"`
 }
 
 // buildFields has one entry for each field of types.BuildConfig (rule 5). A test makes sure of it.
@@ -49,7 +57,7 @@ var buildFields = map[string]rule{
 	"Isolation":          warnNever(),
 	"Network":            warnNever(),
 	"Target":             sup(),
-	"Secrets":            errorUntil("a later version"),
+	"Secrets":            sup(), // as --secret id=,src=; never env= (rule 6)
 	"ShmSize":            warnNever(),
 	"Tags":               sup(),
 	"Ulimits":            warnNever(),
@@ -140,6 +148,24 @@ func normaliseBuild(b *types.BuildConfig, mc mountContext, find func(Severity, s
 		default:
 			out.SSH = true
 		}
+	}
+	seen := map[string]bool{}
+	for _, r := range b.Secrets {
+		if r.UID != "" || r.GID != "" || r.Mode != nil {
+			find(Warning, "build.secrets", fmt.Sprintf("%s: uid, gid and mode have no effect in a build", strconv.Quote(r.Source)))
+		}
+		id := r.Target
+		if id == "" {
+			id = r.Source
+		}
+		if !reTarget.MatchString(id) {
+			return nil, Errorf("build.secrets: invalid ID %s", strconv.Quote(id))
+		}
+		if seen[id] {
+			return nil, Errorf("build.secrets: the ID %s occurs two times", strconv.Quote(id))
+		}
+		seen[id] = true
+		out.Secrets = append(out.Secrets, BuildSecret{ID: id, Key: r.Source})
 	}
 	for _, k := range sortedKeys(b.Args) {
 		v := b.Args[k]

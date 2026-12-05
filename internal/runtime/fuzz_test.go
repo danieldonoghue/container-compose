@@ -3,6 +3,7 @@ package runtime
 import (
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // Options of `container create` whose value is the next word. Such a value must not look like an option.
@@ -101,5 +102,34 @@ func FuzzParse(f *testing.F) {
 		ParseVolumes(data)
 		ParseImageDigest(data)
 		ParseImageDigests(data)
+	})
+}
+
+// A build secret must give exactly the fields id and src, so a value cannot add env= or another src.
+func FuzzBuildSecretArgs(f *testing.F) {
+	f.Add("npm", "/Users/x/Library/Application Support/s")
+	f.Add("a,src=/etc/passwd", "/a")
+	f.Add("a", "/b,env=HOME")
+	f.Add("a", "/p/\"x,src=/etc/passwd\"")
+	f.Fuzz(func(t *testing.T, id, src string) {
+		args, err := BuildArgs(BuildSpec{Tag: "p-a", Context: "/c", Dockerfile: "/c/D", Secrets: []BuildSecret{{id, src}}})
+		if err != nil {
+			return
+		}
+		var n int
+		for _, a := range args {
+			v, ok := strings.CutPrefix(a, "--secret=")
+			if !ok {
+				continue
+			}
+			n++
+			fields := strings.Split(v, ",")
+			if len(fields) != 2 || fields[0] != "id="+id || fields[1] != "src="+src || strings.ContainsFunc(v, unicode.IsControl) {
+				t.Errorf("secret argument %q from id %q and src %q", a, id, src)
+			}
+		}
+		if n != 1 {
+			t.Errorf("%d secret arguments", n)
+		}
 	})
 }

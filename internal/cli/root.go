@@ -698,10 +698,12 @@ func (e *env) buildCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			o, err := e.orchestrator(cmd.Context(), cmd.ErrOrStderr())
+			// The state directory and the keychain give the files of build secrets (DESIGN.md D25).
+			o, _, closeAll, err := e.upOrchestrator(cmd, p)
 			if err != nil {
 				return err
 			}
+			defer closeAll()
 			return o.Build(cmd.Context(), p, args, noCache, pull)
 		},
 	}

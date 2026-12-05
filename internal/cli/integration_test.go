@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"net/http"
@@ -439,5 +440,57 @@ services:
 	}
 	if out := p.mustRun("up", "-d"); strings.Contains(out, "Removed (") {
 		t.Errorf("the second up made a container again:\n%s", out)
+	}
+}
+
+// A build secret from the environment reaches the build, and no secret file stays in the state
+// directory after the build (DESIGN.md D25).
+func TestITBuildSecret(t *testing.T) {
+	p := newIT(t, `
+name: PROJECT
+services:
+  app:
+    build:
+      context: .
+      secrets: [tok]
+    image: PROJECT-app:it
+    command: ["sleep", "infinity"]
+secrets:
+  tok: {environment: IT_BUILD_TOKEN}
+`)
+	value := "it-secret-" + p.name
+	sum := sha256.Sum256([]byte(value))
+	p.write("Dockerfile", "FROM alpine:3.20\nRUN --mount=type=secret,id=tok test \"$(sha256sum < /run/secrets/tok | cut -c1-64)\" = \""+hex.EncodeToString(sum[:])+"\"\n")
+	t.Setenv("IT_BUILD_TOKEN", value)
+	out := p.mustRun("build")
+	if strings.Contains(out, value) {
+		t.Errorf("the value is in the output:\n%s", out)
+	}
+	err := filepath.WalkDir(p.deps.StateDir, func(path string, d os.DirEntry, err error) error {
+		if err == nil && strings.HasPrefix(d.Name(), "env-") {
+			t.Errorf("secret file %s stays", path)
+		}
+		return err
+	})
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := p.rt.ImageDelete(context.Background(), p.name+"-app:it"); err != nil {
+		t.Errorf("delete the test image: %v", err)
+	}
+}
+
+// pull_policy never stops before a change when the image is not on this Mac.
+func TestITPullPolicyNever(t *testing.T) {
+	p := newIT(t, `
+name: PROJECT
+services:
+  app:
+    image: ccprobe-not-local:1
+    pull_policy: never
+`)
+	out, err := p.run("up", "-d")
+	if err == nil || !strings.Contains(out+err.Error(), "is not on this Mac, and pull_policy is never") {
+		t.Errorf("got %v\n%s", err, out)
 	}
 }

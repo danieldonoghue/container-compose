@@ -179,6 +179,10 @@ Done:
 - [x] CONTRIBUTING.md: the checks, the commit rules and the `Changelog:` trailer
 - [x] `tty` and `stdin_open` (`--tty`, `--interactive`). `stdin_open` without `tty` gives a warning
   (APPLE_CONTAINER.md §8)
+- [x] `pull_policy`: `missing`, `always`, `never` and `build`. The time-based values give a warning
+- [x] `build.secrets` (`--secret id=,src=`). A value goes to the build only as a file (SECURITY.md T6,
+  APPLE_CONTAINER.md §6)
+- [x] A user review and a security review of these settings, and the fixes
 
 To do, in this sequence:
 
@@ -195,9 +199,10 @@ To do, in this sequence:
 
 ## ⬜ Later
 
-- More settings that the tool could do (from the review of docs/SETTINGS.md): `pull_policy`,
-  `build.secrets` (`container build --secret`), `links`, `post_start` and `pre_stop` (with `exec`),
-  `volumes_from`, and labels and `ipam` subnets of networks and volumes.
+- More settings that the tool could do (from the review of docs/SETTINGS.md): `links`, `post_start`
+  and `pre_stop` (with `exec`), `volumes_from`, and labels and `ipam` subnets of networks and volumes.
+- Ask Apple for a keychain source for `container build --secret` (an issue in apple/container first).
+  Then a keychain secret needs no temporary file.
 - When Apple releases macOS 27.3 (not released on 2026-12-05; Apple says that it fixes
   apple/container#2051): test the vmnet trigger again with stops one after the other
   (APPLE_CONTAINER.md §4).
@@ -239,7 +244,7 @@ To do, in this sequence:
 - `down` with only `-p` (no Compose file) removes the containers in reverse name sequence.
 - After a change of `platform` (or `build.platforms`), `up` does not build an existing image again. Use
   `up --build`.
-- Build secrets (`build.secrets`), `additional_contexts` and cache settings are not supported.
+- `additional_contexts` and cache settings are not supported.
   `build.ssh` accepts only `default`, and only with `--allow-ssh-agent`.
   Build argument values are visible in the process list during a build.
 - `logs` has no timestamps, and lines that a program writes to stdout and stderr at the same time can

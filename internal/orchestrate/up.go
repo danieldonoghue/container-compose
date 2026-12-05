@@ -230,6 +230,9 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		specs[st.Service] = c
 	}
 
+	if err := o.pullImages(ctx, pl, specs, opts); err != nil {
+		return err
+	}
 	if err := o.buildImages(ctx, p, pl, specs, opts); err != nil {
 		return err
 	}
@@ -443,11 +446,12 @@ func (o *Orchestrator) buildImages(ctx context.Context, p *project.Project, pl *
 			continue
 		}
 		digest, err := o.RT.ImageDigest(ctx, c.spec.Image)
-		if opts.Build || errors.Is(err, runtime.ErrNotFound) {
+		rebuild := opts.Build || (c.svc.PullPolicy == project.PullBuild && !opts.OnlyExisting)
+		if rebuild || errors.Is(err, runtime.ErrNotFound) {
 			if opts.OnlyExisting {
 				return fmt.Errorf("service %s: image %s does not exist; use up or build", strconv.Quote(st.Service), strconv.Quote(c.spec.Image))
 			}
-			if err := o.build(ctx, c.svc, false, false); err != nil {
+			if err := o.build(ctx, p, c.svc, false, false); err != nil {
 				return fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err)
 			}
 			digest, err = o.RT.ImageDigest(ctx, c.spec.Image)
@@ -458,6 +462,62 @@ func (o *Orchestrator) buildImages(ctx context.Context, p *project.Project, pl *
 		sum := sha256.Sum256([]byte(c.spec.Labels[LabelConfigHash] + "\x00" + digest))
 		c.spec.Labels[LabelConfigHash] = hex.EncodeToString(sum[:])
 		specs[st.Service] = c
+	}
+	return nil
+}
+
+// pullImages applies pull_policy always and never. A service with always gets the digest of the
+// image in its configuration hash, so a new image replaces the container. start and restart never
+// pull: they use the local digest, so the hash agrees with the hash of up.
+func (o *Orchestrator) pullImages(ctx context.Context, pl *plan.Plan, specs map[string]container, opts UpOptions) error {
+	digests := map[string]string{} // "<platform> <image>": each image one time
+	for _, st := range pl.Steps {
+		c := specs[st.Service]
+		switch c.svc.PullPolicy {
+		case project.PullNever:
+			if c.svc.Build != nil || opts.OnlyExisting {
+				continue // never applies only to pulls; a missing image of a build service is built
+			}
+			if _, err := o.RT.ImageDigest(ctx, c.spec.Image); errors.Is(err, runtime.ErrNotFound) {
+				return fmt.Errorf("service %s: image %s is not on this Mac, and pull_policy is never; pull it with container-compose pull, or remove pull_policy", strconv.Quote(st.Service), strconv.Quote(c.spec.Image))
+			} else if err != nil {
+				return err
+			}
+		case project.PullAlways:
+			if opts.OnlyExisting {
+				digest, err := o.RT.ImageDigest(ctx, c.spec.Image)
+				if errors.Is(err, runtime.ErrNotFound) {
+					continue
+				} else if err != nil {
+					return err
+				}
+				sum := sha256.Sum256([]byte(c.spec.Labels[LabelConfigHash] + "\x00" + digest))
+				c.spec.Labels[LabelConfigHash] = hex.EncodeToString(sum[:])
+				specs[st.Service] = c
+				continue
+			}
+			platform := c.spec.Platform
+			if platform != "linux/amd64" {
+				platform = "" // arm64 in all its forms: one pull
+			}
+			key := platform + " " + c.spec.Image
+			digest, ok := digests[key]
+			if !ok {
+				o.say("Image", strconv.Quote(c.spec.Image), "Pulling")
+				if err := o.RT.ImagePull(ctx, c.spec.Image, platform); err != nil {
+					return fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err)
+				}
+				o.say("Image", strconv.Quote(c.spec.Image), "Pulled")
+				var err error
+				if digest, err = o.RT.ImageDigest(ctx, c.spec.Image); err != nil {
+					return err
+				}
+				digests[key] = digest
+			}
+			sum := sha256.Sum256([]byte(c.spec.Labels[LabelConfigHash] + "\x00" + digest))
+			c.spec.Labels[LabelConfigHash] = hex.EncodeToString(sum[:])
+			specs[st.Service] = c
+		}
 	}
 	return nil
 }
@@ -836,7 +896,7 @@ func (o *Orchestrator) create(ctx context.Context, spec runtime.ContainerSpec, e
 		if err != nil {
 			return err
 		}
-		defer remove()
+		defer o.removeFile(remove, "env file of "+spec.Name)
 		spec.EnvFile = path
 	}
 	_, err := o.RT.Create(ctx, spec)

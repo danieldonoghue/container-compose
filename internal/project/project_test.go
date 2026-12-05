@@ -1769,3 +1769,118 @@ func TestNewSettingLimits(t *testing.T) {
 		t.Errorf("arm64 build set the platform: %v %+v", err, p)
 	}
 }
+
+func TestPullPolicy(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a: {image: alpine, pull_policy: always}
+  b: {image: alpine, pull_policy: never}
+  c: {build: ., pull_policy: build}
+  d: {build: ., pull_policy: always}
+  e: {image: alpine, pull_policy: daily}
+  f: {image: alpine, pull_policy: if_not_present}
+  g: {image: alpine}
+`, "Dockerfile": "FROM alpine\n"})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	for name, want := range map[string]string{"a": PullAlways, "b": PullNever, "c": PullBuild, "d": PullBuild, "e": "", "f": "", "g": ""} {
+		if s, _ := p.Service(name); s.PullPolicy != want {
+			t.Errorf("%s: %q, want %q", name, s.PullPolicy, want)
+		}
+	}
+	got := map[string]Severity{}
+	for _, f := range p.Findings {
+		got[f.Service+"/"+f.Field] = f.Severity
+	}
+	if len(got) != 2 || got["d/pull_policy"] != Warning || got["e/pull_policy"] != Warning {
+		t.Errorf("findings %v, want warnings for d and e", got)
+	}
+
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {image: alpine, pull_policy: build}}\n"})
+	if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), "build needs a build section") {
+		t.Errorf("pull_policy build without build: %v", err)
+	}
+}
+
+func TestBuildSecrets(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a:
+    build:
+      context: .
+      secrets: [npm, {source: cert, target: tls, mode: 0400}]
+secrets:
+  npm: {environment: NPM_TOKEN}
+  cert: {file: ./cert.pem}
+`, "Dockerfile": "FROM alpine\n", "cert.pem": "x"})
+	p, err := load(t, Options{Environ: []string{"NPM_TOKEN=t"}})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	a, _ := p.Service("a")
+	if want := []BuildSecret{{ID: "npm", Key: "npm"}, {ID: "tls", Key: "cert"}}; !reflect.DeepEqual(a.Build.Secrets, want) {
+		t.Errorf("got %+v", a.Build.Secrets)
+	}
+	if len(p.Findings) != 1 || p.Findings[0].Field != "build.secrets" || p.Findings[0].Severity != Warning {
+		t.Errorf("findings %+v, want one warning for mode", p.Findings)
+	}
+}
+
+func TestBuildSecretsRejects(t *testing.T) {
+	for name, c := range map[string]struct{ file, want string }{
+		"bad id":    {"services: {a: {build: {context: ., secrets: [{source: s, target: '../x'}]}}}\nsecrets: {s: {file: ./s}}\n", "invalid ID"},
+		"two times": {"services: {a: {build: {context: ., secrets: [s, {source: t, target: s}]}}}\nsecrets: {s: {file: ./s}, t: {file: ./s}}\n", "occurs two times"},
+	} {
+		writeProject(t, "p", map[string]string{"compose.yaml": c.file, "Dockerfile": "FROM alpine\n", "s": "x"})
+		if _, err := load(t, Options{}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A comma in the path of a file secret: the runtime would split the value there.
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {build: {context: ., secrets: [s]}}}\nsecrets: {s: {file: './a,b'}}\n", "Dockerfile": "FROM alpine\n", "a,b": "x"})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Err() == nil || !strings.Contains(p.Err().Error(), "contains ','") {
+		t.Errorf("comma: %v", p.Err())
+	}
+}
+
+// An unset variable of a build secret gives one finding, not a second wrong one.
+func TestBuildSecretUnsetVariable(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a: {build: {context: ., secrets: [npm]}}
+secrets:
+  npm: {environment: NPM_TOKEN}
+`, "Dockerfile": "FROM alpine\n"})
+	p, err := load(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msgs []string
+	for _, f := range p.Findings {
+		msgs = append(msgs, f.Field+": "+f.Message)
+	}
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "NPM_TOKEN") {
+		t.Errorf("findings %q, want only the unset variable", msgs)
+	}
+}
+
+// A file secret that is a symlink to a file outside the project is refused (SECURITY.md T8).
+func TestBuildSecretSymlinkOutside(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "id_rsa")
+	os.WriteFile(outside, []byte("key"), 0o600)
+	writeProject(t, "p", map[string]string{"compose.yaml": "services: {a: {build: {context: ., secrets: [k]}}}\nsecrets: {k: {file: ./link}}\n", "Dockerfile": "FROM alpine\n"})
+	wd, _ := os.Getwd()
+	if err := os.Symlink(outside, filepath.Join(wd, "link")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := load(t, Options{})
+	if err == nil && p.Err() == nil {
+		t.Error("a symlink to a file outside the project was accepted")
+	}
+}

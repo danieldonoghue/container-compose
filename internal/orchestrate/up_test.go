@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/danieldonoghue/container-compose/internal/project"
 	"github.com/danieldonoghue/container-compose/internal/runtime"
 	"github.com/danieldonoghue/container-compose/internal/runtime/fake"
+	"github.com/danieldonoghue/container-compose/internal/state"
 )
 
 func dep(s, cond string) project.Dependency {
@@ -231,7 +233,7 @@ func TestUpRunningOneShot(t *testing.T) {
 // dirEnv writes env files to a test directory and counts the files that stay.
 type dirEnv struct{ dir string }
 
-func (d dirEnv) WriteEnvFile(data []byte) (string, func(), error) {
+func (d dirEnv) WriteEnvFile(data []byte) (string, func() error, error) {
 	f, err := os.CreateTemp(d.dir, "env-")
 	if err != nil {
 		return "", nil, err
@@ -240,7 +242,7 @@ func (d dirEnv) WriteEnvFile(data []byte) (string, func(), error) {
 	if _, err := f.Write(data); err != nil {
 		return "", nil, err
 	}
-	return f.Name(), func() { os.Remove(f.Name()) }, nil
+	return f.Name(), func() error { return os.Remove(f.Name()) }, nil
 }
 
 func TestUpEnvironment(t *testing.T) {
@@ -1229,5 +1231,237 @@ func TestUpExternalOfAnotherProject(t *testing.T) {
 		Services: []project.Service{{Name: "a", Image: "alpine", Networks: []string{"victim_default"}}}}
 	if err := no.Up(ctx, p, UpOptions{}); err == nil || !strings.Contains(err.Error(), "allow-shared-resources") {
 		t.Errorf("network: got %v", err)
+	}
+}
+
+func TestPullPolicyAlways(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetImage("alpine:3.20", "sha256:"+strings.Repeat("1", 64), nil, true)
+	p := &project.Project{Name: "pp", Services: []project.Service{
+		{Name: "a", Image: "alpine:3.20", PullPolicy: project.PullAlways},
+		{Name: "b", Image: "alpine:3.20", PullPolicy: project.PullAlways},
+	}}
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countCalls(rt.Calls(), "image pull alpine:3.20"); n != 1 {
+		t.Errorf("%d pulls, want 1 for two services with the same image", n)
+	}
+	// The same digest: a pull, but no new container.
+	before := len(rt.Calls())
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mutating(rt.Calls()[before:]); !slices.Equal(got, []string{"image pull alpine:3.20"}) {
+		t.Errorf("second up: %q", got)
+	}
+	// A new digest replaces the containers.
+	rt.SetImage("alpine:3.20", "sha256:"+strings.Repeat("2", 64), nil, true)
+	before = len(rt.Calls())
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rt.Calls()[before:]; !slices.Contains(calls, "create pp-a-1") || !slices.Contains(calls, "create pp-b-1") {
+		t.Errorf("up after a new image: %q", calls)
+	}
+	// start uses the existing containers and never pulls. Its hash agrees with the hash of up.
+	before = len(rt.Calls())
+	o2, out := newOrch(rt)
+	if err := o2.Up(ctx, p, UpOptions{OnlyExisting: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countCalls(rt.Calls()[before:], "image pull"); n != 0 {
+		t.Errorf("start pulled %d times", n)
+	}
+	if strings.Contains(out.String(), "Configuration changed") {
+		t.Errorf("start after up:\n%s", out.String())
+	}
+}
+
+func TestPullPolicyNever(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	p := &project.Project{Name: "pn", Services: []project.Service{{Name: "a", Image: "local:1", PullPolicy: project.PullNever}}}
+	o, _ := newOrch(rt)
+	err := o.Up(ctx, p, UpOptions{})
+	if err == nil || !strings.Contains(err.Error(), "is not on this Mac, and pull_policy is never") {
+		t.Fatalf("got %v", err)
+	}
+	if got := mutating(rt.Calls()); len(got) != 0 {
+		t.Errorf("calls after the error: %q", got)
+	}
+	rt.SetImage("local:1", "sha256:"+strings.Repeat("3", 64), nil, false)
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countCalls(rt.Calls(), "image pull"); n != 0 {
+		t.Errorf("%d pulls with never", n)
+	}
+	// never applies only to pulls, as in Docker Compose: a build service builds a missing image.
+	bp := buildProject()
+	bp.Services[0].PullPolicy = project.PullNever
+	if err := o.Up(ctx, bp, UpOptions{}); err != nil || countCalls(rt.Calls(), "build bp-api") != 1 {
+		t.Errorf("never with build: %v, calls %q", err, rt.Calls())
+	}
+	// The pull command skips a service with never.
+	before := len(rt.Calls())
+	if err := o.Pull(ctx, p, nil); err != nil || countCalls(rt.Calls()[before:], "image pull") != 0 {
+		t.Errorf("pull with never: %v, calls %q", err, rt.Calls()[before:])
+	}
+}
+
+func TestPullPolicyBuild(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	bp := buildProject()
+	bp.Services[0].PullPolicy = project.PullBuild
+	o, _ := newOrch(rt)
+	for range 2 {
+		if err := o.Up(ctx, bp, UpOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := countCalls(rt.Calls(), "build bp-api"); n != 2 {
+		t.Errorf("%d builds, want one at each up", n)
+	}
+	if err := o.Up(ctx, bp, UpOptions{OnlyExisting: true}); err != nil || countCalls(rt.Calls(), "build bp-api") != 2 {
+		t.Errorf("start built the image: %v", err)
+	}
+}
+
+// secretRT reads the build secret files while the build runs, as the runtime does.
+type secretRT struct {
+	*fake.Runtime
+	got   map[string]string // ID -> value
+	modes map[string]os.FileMode
+	names map[string]string
+	argv  []string
+	// cancel makes Build return as a stopped build does after Ctrl-C.
+	cancel bool
+}
+
+func (r *secretRT) Build(ctx context.Context, spec runtime.BuildSpec, out io.Writer) error {
+	r.got, r.modes, r.names = map[string]string{}, map[string]os.FileMode{}, map[string]string{}
+	r.argv, _ = runtime.BuildArgs(spec)
+	for _, s := range spec.Secrets {
+		b, err := os.ReadFile(s.Src)
+		if err != nil {
+			return err
+		}
+		fi, _ := os.Stat(s.Src)
+		r.got[s.ID], r.modes[s.ID], r.names[s.ID] = string(b), fi.Mode().Perm(), s.Src
+	}
+	if r.cancel {
+		return context.Canceled
+	}
+	return r.Runtime.Build(ctx, spec, out)
+}
+
+func buildSecretProject(projectFile string) *project.Project {
+	p := buildProject()
+	p.Files = []project.FileSource{
+		{Kind: "secret", Key: "npm", Inline: true, Content: "npm-token-value"},
+		{Kind: "secret", Key: "cert", File: projectFile},
+		{Kind: "secret", Key: "kc", External: "kc-name"},
+	}
+	p.Services[0].Build.Secrets = []project.BuildSecret{{ID: "npm", Key: "npm"}, {ID: "tls", Key: "cert"}, {ID: "kc", Key: "kc"}}
+	return p
+}
+
+func TestBuildSecrets(t *testing.T) {
+	ctx := context.Background()
+	envDir := t.TempDir()
+	certFile := filepath.Join(t.TempDir(), "cert.pem")
+	os.WriteFile(certFile, []byte("file-value"), 0o600)
+	rt := &secretRT{Runtime: fake.New()}
+	o, out := newOrch(rt)
+	o.Env = dirEnv{envDir}
+	o.Keychain = func(_ context.Context, name string) (string, error) { return "keychain-value", nil }
+	if err := o.Build(ctx, buildSecretProject(certFile), nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"npm": "npm-token-value", "tls": "file-value", "kc": "keychain-value"}; !maps.Equal(rt.got, want) {
+		t.Errorf("the build got %v, want %v", rt.got, want)
+	}
+	if rt.modes["npm"] != 0o600 || rt.modes["kc"] != 0o600 {
+		t.Errorf("modes %v, want 0600 for the written files", rt.modes)
+	}
+	joined := strings.Join(rt.argv, " ")
+	for _, v := range []string{"npm-token-value", "keychain-value", "file-value"} {
+		if strings.Contains(joined, v) || strings.Contains(out.String(), v) {
+			t.Errorf("the value %q is in argv or in the output: %q", v, joined)
+		}
+	}
+	if !strings.Contains(joined, "--secret=id=tls,src="+certFile) {
+		t.Errorf("a file secret must go as its own path: %q", joined)
+	}
+	if left, _ := os.ReadDir(envDir); len(left) != 0 {
+		t.Errorf("%d secret files stay after the build", len(left))
+	}
+}
+
+// No written secret file stays after a failed build or a keychain error.
+func TestBuildSecretsRemovedAfterFailure(t *testing.T) {
+	ctx := context.Background()
+	certFile := filepath.Join(t.TempDir(), "cert.pem")
+	os.WriteFile(certFile, []byte("file-value"), 0o600)
+	for name, setup := range map[string]func(*secretRT, *Orchestrator){
+		"build fails": func(rt *secretRT, _ *Orchestrator) { rt.FailOn("build", "bp-api", errors.New("build failed")) },
+		"keychain fails": func(_ *secretRT, o *Orchestrator) {
+			o.Keychain = func(context.Context, string) (string, error) { return "", errors.New("no item") }
+		},
+		"ctrl-c": func(rt *secretRT, _ *Orchestrator) { rt.cancel = true },
+	} {
+		envDir := t.TempDir()
+		rt := &secretRT{Runtime: fake.New()}
+		o, _ := newOrch(rt)
+		o.Env = dirEnv{envDir}
+		o.Keychain = func(context.Context, string) (string, error) { return "keychain-value", nil }
+		setup(rt, o)
+		if err := o.Up(ctx, buildSecretProject(certFile), UpOptions{}); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		if left, _ := os.ReadDir(envDir); len(left) != 0 {
+			t.Errorf("%s: %d secret files stay", name, len(left))
+		}
+	}
+}
+
+// The real state directory: a random env- name, mode 0600, and nothing stays.
+func TestBuildSecretsWithStateDir(t *testing.T) {
+	sr, err := state.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sr.Close()
+	d, err := sr.Project("/src/b", "bp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	certFile := filepath.Join(t.TempDir(), "cert.pem")
+	os.WriteFile(certFile, []byte("file-value"), 0o600)
+	rt := &secretRT{Runtime: fake.New()}
+	o, _ := newOrch(rt)
+	o.Env = d
+	o.Keychain = func(context.Context, string) (string, error) { return "keychain-value", nil }
+	if err := o.Build(context.Background(), buildSecretProject(certFile), nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"npm", "kc"} {
+		if !strings.HasPrefix(filepath.Base(rt.names[id]), "env-") || rt.modes[id] != 0o600 || rt.got[id] == "" {
+			t.Errorf("%s: name %q, mode %v", id, rt.names[id], rt.modes[id])
+		}
+	}
+	entries, err := os.ReadDir(filepath.Dir(rt.names["npm"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "env-") {
+			t.Errorf("%s stays", e.Name())
+		}
 	}
 }

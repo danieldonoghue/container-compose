@@ -347,3 +347,18 @@ func TestPlatformArgs(t *testing.T) {
 		t.Errorf("build %q, save %q, pull %q", b, s, v8)
 	}
 }
+
+func TestBuildSecretArgs(t *testing.T) {
+	spec := BuildSpec{Tag: "p-a", Context: "/src", Dockerfile: "/src/Dockerfile",
+		Secrets: []BuildSecret{{ID: "npm", Src: "/Users/x/Library/Application Support/container-compose/env-1"}}}
+	args, err := BuildArgs(spec)
+	if err != nil || !slices.Contains(args, "--secret=id=npm,src=/Users/x/Library/Application Support/container-compose/env-1") {
+		t.Fatalf("%q %v", args, err)
+	}
+	for _, bad := range []BuildSecret{{"npm", "rel/path"}, {"npm", "/a,b"}, {"npm", "/a\"b"}, {"npm", "/a/../b"}, {"npm", "/a\nb"}, {"-x", "/a"}, {"a,src=/etc/passwd", "/a"}, {"", "/a"}} {
+		spec.Secrets = []BuildSecret{bad}
+		if _, err := BuildArgs(spec); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}

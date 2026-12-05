@@ -115,6 +115,12 @@ type BuildSpec struct {
 	Tags       []string // more tags
 	SSH        bool     // --ssh default
 	Platform   string   // "": linux/arm64
+	// Secrets go as --secret id=<ID>,src=<Src>. Src is a file; the value is never in argv (rule 6).
+	Secrets []BuildSecret
+}
+
+type BuildSecret struct {
+	ID, Src string
 }
 
 type LogOptions struct {

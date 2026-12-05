@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/consts"
@@ -107,7 +108,15 @@ type Service struct {
 	MAC         string            `json:"mac_address,omitempty"`
 	NetworkMACs map[string]string `json:"network_mac_addresses,omitempty"`
 	ExtraHosts  []HostEntry       `json:"extra_hosts,omitempty"`
+	// PullPolicy is PullAlways, PullNever, PullBuild, or "" (pull or build a missing image).
+	PullPolicy string `json:"pull_policy,omitempty"`
 }
+
+const (
+	PullAlways = "always"
+	PullNever  = "never"
+	PullBuild  = "build"
+)
 
 // HostEntry is one validated line of a hosts file (SECURITY.md T3).
 type HostEntry struct {
@@ -513,6 +522,7 @@ func normalise(tp *types.Project, opts Options) (*Project, error) {
 	if len(p.Services) == 0 {
 		return nil, Errorf("no services (check the profiles)")
 	}
+	p.Findings = append(p.Findings, buildSecretFindings(p, tp.Secrets)...)
 	// The same MAC address twice on one network gives no connectivity (APPLE_CONTAINER.md §4). A
 	// service without networks is on <project>_default; a service MAC is for the first network.
 	macs := map[string]string{}
@@ -717,6 +727,9 @@ func normaliseService(s types.ServiceConfig, mc mountContext) (Service, []Findin
 				return Service{}, nil, Errorf("%s: %v", where("build"), err)
 			}
 		}
+	}
+	if err := pullPolicy(s, &out, find); err != nil {
+		return Service{}, nil, Errorf("%s: %v", where("pull_policy"), err)
 	}
 	for _, field := range []struct {
 		name string
@@ -1074,4 +1087,55 @@ func sortedKeys[V any](m map[string]V) []string {
 func quoteMsg(s string) string {
 	q := strconv.Quote(s)
 	return q[1 : len(q)-1]
+}
+
+// pullPolicy needs out.Build. A time-based policy needs the time of the last pull, which the tool
+// does not keep.
+func pullPolicy(s types.ServiceConfig, out *Service, find func(Severity, string, string)) error {
+	policy, _, err := s.GetPullPolicy()
+	if err != nil {
+		return fmt.Errorf("invalid value %s", strconv.Quote(s.PullPolicy))
+	}
+	switch policy {
+	case types.PullPolicyAlways:
+		out.PullPolicy = PullAlways
+		if out.Build != nil {
+			find(Warning, "pull_policy", "always with build: the tool builds the image at each up; it does not pull it")
+			out.PullPolicy = PullBuild
+		}
+	case types.PullPolicyNever:
+		out.PullPolicy = PullNever
+	case types.PullPolicyBuild:
+		if out.Build == nil {
+			return fmt.Errorf("build needs a build section")
+		}
+		out.PullPolicy = PullBuild
+	case types.PullPolicyRefresh:
+		find(Warning, "pull_policy", fmt.Sprintf("%s is not supported; the tool pulls only a missing image. Use pull_policy: always or container-compose pull", strconv.Quote(s.PullPolicy)))
+	}
+	return nil
+}
+
+// buildSecretFindings checks that each build secret is a top-level secret, and that a file source can
+// go into the --secret value, where a comma separates the fields (APPLE_CONTAINER.md §6). A declared
+// secret without a source already has its own finding.
+func buildSecretFindings(p *Project, declared types.Secrets) []Finding {
+	var fs []Finding
+	for _, s := range p.Services {
+		if s.Build == nil {
+			continue
+		}
+		for _, bs := range s.Build.Secrets {
+			i := slices.IndexFunc(p.Files, func(f FileSource) bool { return f.Kind == "secret" && f.Key == bs.Key })
+			switch {
+			case i < 0:
+				if _, ok := declared[bs.Key]; !ok {
+					fs = append(fs, Finding{Severity: Failure, Service: s.Name, Field: "build.secrets", Message: fmt.Sprintf("%s is not a top-level secret; add it under secrets:", strconv.Quote(bs.Key))})
+				}
+			case strings.ContainsAny(p.Files[i].File, ",\"") || strings.ContainsFunc(p.Files[i].File, unicode.IsControl):
+				fs = append(fs, Finding{Severity: Failure, Service: s.Name, Field: "build.secrets", Message: fmt.Sprintf("the file path of %s contains ',', '\"' or a control character, which the runtime cannot take; rename the file", strconv.Quote(bs.Key))})
+			}
+		}
+	}
+	return fs
 }

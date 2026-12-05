@@ -88,8 +88,8 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `privileged` | Not supported: error, `up` stops |
 | `profiles` | Supported (the tool does it) |
 | `provider` | Not supported: error, `up` stops |
-| `pull_policy` | Not supported: warning (a later version) |
-| `pull_refresh_after` | Not supported: warning |
+| `pull_policy` | Supported. `missing` or `if_not_present` (the default): pull or build a missing image. `always`: pull at each `up` (not at `start` or `restart`); a new image replaces the container, and `up` stops if the pull fails, also offline. `never`: never pull; `up` stops if the image is not on this Mac, but a service with `build` builds a missing image; `pull` skips the service. `build`: build at each `up`. `always` with `build` acts as `build`, with a warning. The refresh values (`refresh`, `daily`, `weekly`, `every_<time>`) give a warning and act as `missing` |
+| `pull_refresh_after` | Not supported: warning. The interval for `pull_policy: refresh`. The tool does not support the refresh values (see `pull_policy`) |
 | `read_only` | Supported |
 | `restart` | Supported (the tool does it). Only `no`. Other values give a warning: the runtime has no restart policies |
 | `runtime` | Not supported: error, `up` stops |
@@ -103,7 +103,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `storage_opt` | Not supported: warning |
 | `sysctls` | Not supported: error, `up` stops |
 | `tmpfs` | Supported. No size or mode |
-| `tty` | Supported. With `tty: true`, a shell such as `sh` stays running after `up -d` |
+| `tty` | Supported. With `tty: true`, a shell such as `sh` stays running after `up -d`. Use `container-compose exec <service> sh` to use it; there is no `attach` |
 | `ulimits` | Supported |
 | `umask` | Not supported: warning |
 | `use_api_socket` | Not supported: error, `up` stops |
@@ -139,7 +139,7 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `provenance` | Not supported: warning |
 | `pull` | Supported |
 | `sbom` | Not supported: warning |
-| `secrets` | Not supported: error, `up` stops (a later version) |
+| `secrets` | Supported. Top-level secrets, mounted at `/run/secrets/<id>` during the build. `target` sets the ID. A value from `environment` or the keychain (`external: true`, which Docker Compose does not support for builds) goes into a temporary file (mode 0600) that the tool deletes after the build. `uid`, `gid` and `mode` give a warning |
 | `shm_size` | Not supported: warning |
 | `ssh` | Supported. Only `default` (your SSH agent), and only with `--allow-ssh-agent`: it gives the build access to your keys |
 | `tags` | Supported. More tags for the built image |

@@ -516,7 +516,26 @@ Dockerfile outside the context (`-f`), `--build-arg 'WITH_EQ=a=b=c'` and `--buil
 - A `--build-arg` value can contain `=`: the value was `a=b=c`.
 - `--build-arg KEY` without a value does **not** take the value from the environment: the value was
   empty. Thus each build argument value is in argv. For secrets, `--secret id=<id>,env=<VAR>` or
-  `src=<path>` exists.
+  `src=<path>` exists (see the next section).
+
+### Build secrets (`--secret`) [run, 2026-12-05]
+
+Test: `container build --secret id=tok,src=<file>` with a Dockerfile step
+`RUN --mount=type=secret,id=tok …`. The step compared the SHA-256 hash of `/run/secrets/tok`, so the
+value was only in the file.
+
+- The step reads the value at `/run/secrets/tok`. The next step has no `/run/secrets`.
+- `container image save` of the result, all layers unpacked: no file contains the value. The history
+  of the image contains each `RUN` line. Thus a value that a Dockerfile writes in a `RUN` line is in the
+  image, but a mounted secret is not.
+- Without `--secret`, the step fails: `cat: can't open '/run/secrets/tok'`.
+- `src=` operates with a path that contains a space. A path with a comma also operated, but the format
+  (`id=<key>[,env=<VAR>|,src=<path>]`) does not define it, so the tool refuses a comma.
+- `env=<VAR>` takes the value from the environment of the `container` process. The tool does not use
+  it (rule 6); it writes a value to a file and gives `src=`.
+- **The CLI reads the `src=` file when the build starts**, not at the `RUN` step. Test: a step
+  `sleep 15` before the secret step, and the file deleted after about 6 s. The secret step after the
+  sleep still got the correct value.
 
 ## 7. Health checks [src, run]
 

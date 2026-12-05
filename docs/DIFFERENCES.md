@@ -17,6 +17,9 @@ with each setting.
 | Logs | Interleaved, with timestamps | No timestamps. Lines that a program writes to stdout and stderr at the same time can come in the wrong sequence (the runtime reads the two streams separately) |
 | CPU and memory | Fractions of a CPU, any memory | Whole CPUs, 200 MiB or more. The runtime adds one CPU and some memory for itself |
 | Platform | Many platforms | `linux/arm64`, or `linux/amd64` through Rosetta. A build makes an image for one platform only |
+| `pull_policy: always` with `build` | Pulls the image, and builds it only if the pull fails | Builds the image at each `up`, with a warning |
+| `tty: true` with `docker attach` | `attach` connects to the shell | There is no `attach`. Use `container-compose exec <service> sh` |
+| `pull_policy: daily`, `weekly`, `every_<time>`, `refresh` | Pull again after the time | A warning. The tool pulls only a missing image. Use `always` or `container-compose pull` |
 | `stdin_open` without `tty` | Keeps the standard input open | The runtime closes the standard input after a detached start. A warning tells you. Use `tty: true` to keep a shell such as `sh` running |
 | `dns`, `dns_search`, `dns_opt` | Used with the embedded DNS | Passed to the runtime in hosts mode. With `discovery: dns`, they give an error |
 | Stop sequence | Dependents first | `stop`, `down` and Ctrl-C stop the containers at the same time, because of a runtime bug (TROUBLESHOOTING.md, "`up` stops at `network create`") |
@@ -37,6 +40,7 @@ with each setting.
 | `build.ssh: [default]` (your SSH agent in a build) | Permitted | Refused, unless you use `--allow-ssh-agent`. Only `default` |
 | `privileged`, `network_mode`, `devices`, `pid`, `ipc` and others | Permitted | Error |
 | Environment values | In the API request | In an env file with mode 0600 that the tool deletes after `create`. Never in argv |
+| Build secrets | The value can come from an environment variable of the build process. No `external` secrets in a build | The value goes to the build only as a file: a temporary file with mode 0600 that the tool deletes after the build. Never in argv or in the environment of `container`. `external: true` takes the value from the keychain |
 | External secrets | Swarm only | The macOS login keychain (`container-compose secret set NAME`) |
 
 ## Names and ownership

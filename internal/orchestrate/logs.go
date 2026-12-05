@@ -179,7 +179,7 @@ func (o *Orchestrator) Exec(ctx context.Context, proj, service string, opts Exec
 				return -1, err
 			}
 			// exec reads the file at its start; the file must stay until then.
-			defer remove()
+			defer o.removeFile(remove, "env file of "+c.ID)
 			spec.EnvFile = path
 		}
 		return o.RT.ExecInteractive(ctx, c.ID, spec, opts.Stdin, opts.Stdout, opts.Stderr)
@@ -193,6 +193,10 @@ func (o *Orchestrator) Pull(ctx context.Context, p *project.Project, services []
 	// The key is "<platform> <image>": a service with platform linux/amd64 needs that variant.
 	images := map[string]bool{}
 	for _, s := range p.Services {
+		if (len(services) == 0 || contains(services, s.Name)) && s.PullPolicy == project.PullNever {
+			o.say("Image", strconv.Quote(s.Image), "Skipped (pull_policy never)")
+			continue
+		}
 		if (len(services) == 0 || contains(services, s.Name)) && s.Image != "" && s.Build == nil {
 			platform := s.Process.Platform
 			if platform != "linux/amd64" {
@@ -231,26 +235,69 @@ func (o *Orchestrator) Build(ctx context.Context, p *project.Project, services [
 		if s.Build == nil || (len(services) > 0 && !contains(services, s.Name)) {
 			continue
 		}
-		if err := o.build(ctx, s, noCache, pull); err != nil {
+		if err := o.build(ctx, p, s, noCache, pull); err != nil {
 			return fmt.Errorf("service %s: %w", strconv.Quote(s.Name), err)
 		}
 	}
 	return nil
 }
 
-func (o *Orchestrator) build(ctx context.Context, s project.Service, noCache, pull bool) error {
+func (o *Orchestrator) build(ctx context.Context, p *project.Project, s project.Service, noCache, pull bool) error {
+	var secrets []runtime.BuildSecret
+	for _, bs := range s.Build.Secrets {
+		src, remove, err := o.buildSecretFile(ctx, p, bs.Key)
+		if err != nil {
+			return err
+		}
+		if remove != nil {
+			// Also after a failed or stopped build. The runtime reads the file when the build
+			// starts (APPLE_CONTAINER.md §6).
+			defer o.removeFile(remove, "build secret "+strconv.Quote(bs.ID))
+		}
+		secrets = append(secrets, runtime.BuildSecret{ID: bs.ID, Src: src})
+	}
 	o.say("Image", strconv.Quote(s.Image), "Building")
 	var mu sync.Mutex
 	w := &prefixWriter{out: o.progressWriter(), mu: &mu, prefix: []byte(s.Name + " | ")}
 	spec := runtime.BuildSpec{Tag: s.Image, Context: s.Build.Context, Dockerfile: s.Build.Dockerfile,
 		Args: s.Build.Args, Target: s.Build.Target, NoCache: s.Build.NoCache || noCache, Pull: s.Build.Pull || pull,
-		Labels: s.Build.Labels, Tags: s.Build.Tags, SSH: s.Build.SSH, Platform: s.Build.Platform}
+		Labels: s.Build.Labels, Tags: s.Build.Tags, SSH: s.Build.SSH, Platform: s.Build.Platform, Secrets: secrets}
 	err := errors.Join(o.RT.Build(ctx, spec, w), w.Flush())
 	if err != nil {
 		return err
 	}
 	o.say("Image", strconv.Quote(s.Image), "Built")
 	return nil
+}
+
+// buildSecretFile gives the file of a build secret. A value from the environment or the
+// keychain goes into a file with mode 0600 and a random name; remove deletes it. The state directory
+// removes such a file after an hour if the tool stopped before remove (state.StaleAge).
+func (o *Orchestrator) buildSecretFile(ctx context.Context, p *project.Project, key string) (string, func() error, error) {
+	for _, src := range p.Files {
+		if src.Kind != "secret" || src.Key != key {
+			continue
+		}
+		content := src.Content
+		switch {
+		case src.External != "":
+			if o.Keychain == nil {
+				return "", nil, errors.New("internal error: no keychain")
+			}
+			v, err := o.Keychain(ctx, src.External)
+			if err != nil {
+				return "", nil, fmt.Errorf("secret %s: %w", strconv.Quote(src.External), err)
+			}
+			content = v
+		case !src.Inline:
+			return src.File, nil, nil
+		}
+		if o.Env == nil {
+			return "", nil, errors.New("internal error: no writer for build secrets")
+		}
+		return o.Env.WriteEnvFile([]byte(content))
+	}
+	return "", nil, fmt.Errorf("build secret %s is not a top-level secret", strconv.Quote(key))
 }
 
 func (o *Orchestrator) progressWriter() io.Writer {

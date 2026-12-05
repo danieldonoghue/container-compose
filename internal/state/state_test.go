@@ -435,3 +435,35 @@ func TestPruneResolvFiles(t *testing.T) {
 		t.Error("an unused resolv file stays")
 	}
 }
+
+// Open removes stale files of all projects, not only of the project that opens (SECURITY.md §3).
+func TestOpenRemovesStaleFilesOfAllProjects(t *testing.T) {
+	dir := t.TempDir()
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := r.Project("/src/other", "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * StaleAge)
+	for _, n := range []string{"env-old", "env-new"} {
+		d.root.WriteFile(n, []byte("x"), 0o600)
+	}
+	d.root.Chtimes("env-old", old, old)
+	d.Close()
+	r.Close()
+	r, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	p := filepath.Join(dir, "projects", ProjectID("/src/other", "other"))
+	if _, err := os.Lstat(filepath.Join(p, "env-old")); err == nil {
+		t.Error("env-old of another project stays")
+	}
+	if _, err := os.Lstat(filepath.Join(p, "env-new")); err != nil {
+		t.Errorf("env-new was removed: %v", err)
+	}
+}

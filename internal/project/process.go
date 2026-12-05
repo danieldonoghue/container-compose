@@ -87,7 +87,7 @@ func normaliseProcess(s types.ServiceConfig, find func(Severity, string, string)
 	p.TTY, p.StdinOpen = s.Tty, s.StdinOpen
 	if s.StdinOpen && !s.Tty {
 		// APPLE_CONTAINER.md §8: only --tty keeps the input of a detached container open.
-		find(Warning, "stdin_open", "without tty, the runtime closes the standard input after a detached start")
+		find(Warning, "stdin_open", "without tty, the runtime closes the standard input after a detached start; add tty: true to keep a shell running")
 	}
 	for _, name := range sortedKeys(s.Ulimits) {
 		u := s.Ulimits[name]

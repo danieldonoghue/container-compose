@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"slices"
 	"sort"
@@ -29,7 +30,7 @@ type SecretWriter interface {
 
 // EnvWriter writes the environment values of one container to a file that only the user can read.
 type EnvWriter interface {
-	WriteEnvFile(data []byte) (path string, remove func(), err error)
+	WriteEnvFile(data []byte) (path string, remove func() error, err error)
 }
 
 type Orchestrator struct {
@@ -54,6 +55,14 @@ type Orchestrator struct {
 	StopTimeout time.Duration
 
 	mu sync.Mutex // for Progress: up does work in parallel
+}
+
+// removeFile calls remove and warns if a file with a secret value stays. The stale cleanup of the
+// state directory removes it later (SECURITY.md §3).
+func (o *Orchestrator) removeFile(remove func() error, what string) {
+	if err := remove(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		o.say("Warning:", what, "the temporary file stays: "+err.Error())
+	}
 }
 
 func (o *Orchestrator) say(kind, name, what string) {

@@ -69,7 +69,30 @@ func Open(dir string) (*Root, error) {
 		r.Close()
 		return nil, fmt.Errorf("state directory %s changed while it was opened", strconv.Quote(dir))
 	}
-	return &Root{root: r, path: dir}, nil
+	root := &Root{root: r, path: dir}
+	root.removeStaleAll()
+	return root, nil
+}
+
+// removeStaleAll applies removeStale to each project directory, so a file that a stopped process left
+// does not wait for the next use of its project (SECURITY.md §3).
+func (r *Root) removeStaleAll() {
+	f, err := r.root.Open("projects")
+	if err != nil {
+		return
+	}
+	names, _ := f.Readdirnames(-1)
+	f.Close()
+	for _, n := range names {
+		p := filepath.Join("projects", n)
+		if fi, err := r.root.Lstat(p); err != nil || !reProjectID.MatchString(n) || !fi.IsDir() {
+			continue
+		}
+		if sub, err := r.root.OpenRoot(p); err == nil {
+			(&Dir{root: sub}).removeStale()
+			sub.Close()
+		}
+	}
 }
 
 func checkDir(name string, fi fs.FileInfo) error {
@@ -227,7 +250,7 @@ func writeFile(root *os.Root, name string, data []byte, perm fs.FileMode) error 
 // WriteEnvFile writes environment values for one `container create`, with mode 0600 and a random
 // name. A name from a hash of the content could help to guess a weak secret. The caller calls remove
 // after the create.
-func (d *Dir) WriteEnvFile(data []byte) (path string, remove func(), err error) {
+func (d *Dir) WriteEnvFile(data []byte) (path string, remove func() error, err error) {
 	var rnd [16]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return "", nil, err
@@ -236,7 +259,7 @@ func (d *Dir) WriteEnvFile(data []byte) (path string, remove func(), err error) 
 	if err := d.WriteFile(name, data, 0o600); err != nil {
 		return "", nil, err
 	}
-	return filepath.Join(d.path, name), func() { d.root.Remove(name) }, nil
+	return filepath.Join(d.path, name), func() error { return d.root.Remove(name) }, nil
 }
 
 // WriteHostsFile writes a hosts file with mode 0644 (the container reads it) and a name from the

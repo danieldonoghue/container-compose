@@ -543,3 +543,21 @@ func TestLoadWatchdogCtrlC(t *testing.T) {
 		t.Error("Ctrl-C did not stop the load")
 	}
 }
+
+// config never shows the value of a build secret, also not with --show-secrets: only its name.
+func TestConfigBuildSecret(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(
+		"name: bs\nservices: {a: {build: {context: ., secrets: [npm]}}}\nsecrets: {npm: {environment: NPM_TOKEN}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NPM_TOKEN", "env-value-x")
+	deps := testDeps(t, fake.New(), dir, nil)
+	for _, args := range [][]string{{"config"}, {"config", "--show-secrets"}} {
+		out, _, err := run(t, deps, args...)
+		if err != nil || strings.Contains(out, "env-value-x") || !strings.Contains(out, `"npm"`) {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+}

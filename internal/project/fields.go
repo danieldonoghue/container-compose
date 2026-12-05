@@ -25,13 +25,11 @@ type rule struct {
 	later string
 }
 
-func sup() rule                { return rule{group: Supported} }
-func orch() rule               { return rule{group: Orchestrator} }
-func harmless() rule           { return rule{group: IgnoredHarmless} }
-func errorUntil(m string) rule { return rule{group: Unsupported, err: true, later: m} }
-func warnUntil(m string) rule  { return rule{group: Unsupported, later: m} }
-func errorNever() rule         { return rule{group: Unsupported, err: true} }
-func warnNever() rule          { return rule{group: Unsupported} }
+func sup() rule        { return rule{group: Supported} }
+func orch() rule       { return rule{group: Orchestrator} }
+func harmless() rule   { return rule{group: IgnoredHarmless} }
+func errorNever() rule { return rule{group: Unsupported, err: true} }
+func warnNever() rule  { return rule{group: Unsupported} }
 
 // serviceFields has one entry for each field of types.ServiceConfig, with the fields of the embedded
 // ContainerSpec and WorkloadSpec. A test makes sure that a new compose-go field gets an entry.
@@ -111,7 +109,7 @@ var serviceFields = map[string]rule{
 	"PidsLimit":         warnNever(),
 	"Platform":          sup(),
 	"Privileged":        errorNever(),
-	"PullPolicy":        warnUntil("a later version"),
+	"PullPolicy":        sup(),
 	"PullRefreshAfter":  warnNever(),
 	"ReadOnly":          sup(),
 	"Runtime":           errorNever(),

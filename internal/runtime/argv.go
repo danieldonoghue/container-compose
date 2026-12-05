@@ -455,6 +455,17 @@ func BuildArgs(s BuildSpec) ([]string, error) {
 	if s.SSH {
 		args = append(args, "--ssh", "default")
 	}
+	for _, sec := range s.Secrets {
+		if !reTarget.MatchString(sec.ID) {
+			return nil, fmt.Errorf("invalid build secret ID %s", strconv.Quote(sec.ID))
+		}
+		// A comma separates the fields of the value (APPLE_CONTAINER.md §6). A quote could start a
+		// quoted field if the runtime reads the value as CSV, as Docker does.
+		if !filepath.IsAbs(sec.Src) || filepath.Clean(sec.Src) != sec.Src || strings.ContainsFunc(sec.Src, unicode.IsControl) || strings.ContainsAny(sec.Src, ",\"") {
+			return nil, fmt.Errorf("invalid build secret file %s", strconv.Quote(sec.Src))
+		}
+		args = append(args, "--secret=id="+sec.ID+",src="+sec.Src)
+	}
 	// The context is the only positional argument. It is absolute, so it starts with '/'.
 	return append(args, s.Context), nil
 }

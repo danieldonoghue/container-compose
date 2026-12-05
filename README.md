@@ -22,7 +22,8 @@ container-compose up -d      # standalone
   plugin and completion.
 - **Services:** images and builds, environment variables and env files, ports (on 127.0.0.1 if the
   file gives no host IP), volumes and bind mounts, networks, health checks and dependencies.
-- **Secrets and configs:** external secrets come from the macOS keychain.
+- **Secrets and configs:** external secrets come from the macOS keychain. Build secrets
+  (`build.secrets`) reach the build as files, never in argv.
 - **Service discovery:** generated hosts files, or an optional DNS container for each project
   ([docs/NAME_RESOLUTION.md](docs/NAME_RESOLUTION.md)).
 - **No silent changes:** if the tool cannot do a Compose setting, it tells you
