@@ -43,6 +43,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache: false # a release binary does not use a cache that another run wrote
       # Unsigned files only. The maintainer signs on their own Mac; CI never gets a key (SECURITY.md §7).
       - name: Release build, installer package and checksums
         run: make checksums
@@ -66,6 +67,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: release-${{ github.ref }} # a second run of the same tag waits, and then stops below
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,6 +79,17 @@ jobs:
         with:
           name: container-compose-darwin-arm64
           path: dist
+      - name: Check the tag and the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master ||
+            { echo "::error::the tag is not on master"; exit 1; }
+          (cd dist && sha256sum -c SHA256SUMS)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::a release $TAG exists already; delete it before a new run (RELEASE.md)"; exit 1
+          fi
       - name: Write the release notes
         env:
           TAG: ${{ github.ref_name }}
