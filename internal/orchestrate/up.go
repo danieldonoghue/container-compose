@@ -54,6 +54,8 @@ type container struct {
 	obsolete []string  // containers of this service with an earlier name
 	resolv   string    // dns mode: the resolv file of the first network
 	dns      *dnsState // dns mode: shared by the steps
+	// start and restart: the image of a pull_policy always service is gone, so the hash is unknown.
+	imageGone bool
 }
 
 func (o *Orchestrator) containerSpec(ctx context.Context, p *project.Project, s project.Service) (container, error) {
@@ -230,10 +232,13 @@ func (o *Orchestrator) Up(ctx context.Context, p *project.Project, opts UpOption
 		specs[st.Service] = c
 	}
 
-	if err := o.pullImages(ctx, pl, specs, opts); err != nil {
+	if err := o.pullImages(ctx, p, pl, specs, opts); err != nil {
 		return err
 	}
 	if err := o.buildImages(ctx, p, pl, specs, opts); err != nil {
+		return err
+	}
+	if err := o.alwaysDigests(ctx, pl, specs, opts); err != nil {
 		return err
 	}
 	if err := o.imageChecks(ctx, pl, specs); err != nil {
@@ -466,58 +471,92 @@ func (o *Orchestrator) buildImages(ctx context.Context, p *project.Project, pl *
 	return nil
 }
 
-// pullImages applies pull_policy always and never. A service with always gets the digest of the
-// image in its configuration hash, so a new image replaces the container. start and restart never
-// pull: they use the local digest, so the hash agrees with the hash of up.
-func (o *Orchestrator) pullImages(ctx context.Context, pl *plan.Plan, specs map[string]container, opts UpOptions) error {
-	digests := map[string]string{} // "<platform> <image>": each image one time
+// builtImages gives each image that a service with a build section makes. Such an image is local:
+// pull_policy never and always do not apply to it (no pull, no check before the build).
+func builtImages(services []project.Service) map[string]string {
+	out := map[string]string{}
+	for _, s := range services {
+		if s.Build != nil && s.Image != "" {
+			if _, ok := out[s.Image]; !ok {
+				out[s.Image] = s.Name
+			}
+		}
+	}
+	return out
+}
+
+// pullImages applies pull_policy always and never before the builds. start and restart never pull.
+func (o *Orchestrator) pullImages(ctx context.Context, p *project.Project, pl *plan.Plan, specs map[string]container, opts UpOptions) error {
+	if opts.OnlyExisting {
+		return nil
+	}
+	var steps []project.Service
+	for _, st := range pl.Steps {
+		steps = append(steps, specs[st.Service].svc)
+	}
+	builtHere := builtImages(steps)     // the builds of this run
+	builtAll := builtImages(p.Services) // also services that this run does not start
+	pulled := map[string]bool{}         // "<platform> <image>": each image one time
 	for _, st := range pl.Steps {
 		c := specs[st.Service]
+		if c.svc.Build != nil {
+			continue // always becomes build at load; never: a missing image is built
+		}
 		switch c.svc.PullPolicy {
 		case project.PullNever:
-			if c.svc.Build != nil || opts.OnlyExisting {
-				continue // never applies only to pulls; a missing image of a build service is built
+			if _, ok := builtHere[c.spec.Image]; ok {
+				continue
 			}
 			if _, err := o.RT.ImageDigest(ctx, c.spec.Image); errors.Is(err, runtime.ErrNotFound) {
-				return fmt.Errorf("service %s: image %s is not on this Mac, and pull_policy is never; pull it with container-compose pull, or remove pull_policy", strconv.Quote(st.Service), strconv.Quote(c.spec.Image))
+				return fmt.Errorf("service %s: image %s is not on this Mac, and pull_policy is never; pull it with container image pull %s, or remove pull_policy",
+					strconv.Quote(st.Service), strconv.Quote(c.spec.Image), c.spec.Image)
 			} else if err != nil {
 				return err
 			}
 		case project.PullAlways:
-			if opts.OnlyExisting {
-				digest, err := o.RT.ImageDigest(ctx, c.spec.Image)
-				if errors.Is(err, runtime.ErrNotFound) {
-					continue
-				} else if err != nil {
-					return err
-				}
-				sum := sha256.Sum256([]byte(c.spec.Labels[LabelConfigHash] + "\x00" + digest))
-				c.spec.Labels[LabelConfigHash] = hex.EncodeToString(sum[:])
-				specs[st.Service] = c
-				continue
-			}
 			platform := c.spec.Platform
 			if platform != "linux/amd64" {
 				platform = "" // arm64 in all its forms: one pull
 			}
 			key := platform + " " + c.spec.Image
-			digest, ok := digests[key]
-			if !ok {
-				o.say("Image", strconv.Quote(c.spec.Image), "Pulling")
-				if err := o.RT.ImagePull(ctx, c.spec.Image, platform); err != nil {
-					return fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err)
-				}
-				o.say("Image", strconv.Quote(c.spec.Image), "Pulled")
-				var err error
-				if digest, err = o.RT.ImageDigest(ctx, c.spec.Image); err != nil {
-					return err
-				}
-				digests[key] = digest
+			if pulled[key] {
+				continue
 			}
-			sum := sha256.Sum256([]byte(c.spec.Labels[LabelConfigHash] + "\x00" + digest))
-			c.spec.Labels[LabelConfigHash] = hex.EncodeToString(sum[:])
-			specs[st.Service] = c
+			pulled[key] = true
+			if builder, ok := builtAll[c.spec.Image]; ok {
+				o.say("Image", strconv.Quote(c.spec.Image), "Not pulled (service "+strconv.Quote(builder)+" builds it)")
+				continue
+			}
+			o.say("Image", strconv.Quote(c.spec.Image), "Pulling")
+			if err := o.RT.ImagePull(ctx, c.spec.Image, platform); err != nil {
+				return fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err)
+			}
+			o.say("Image", strconv.Quote(c.spec.Image), "Pulled")
 		}
+	}
+	return nil
+}
+
+// alwaysDigests puts the local image digest into the configuration hash of each service with
+// pull_policy always, after the pulls and the builds. So a new image replaces the container, and the
+// hash of start agrees with the hash of up.
+func (o *Orchestrator) alwaysDigests(ctx context.Context, pl *plan.Plan, specs map[string]container, opts UpOptions) error {
+	for _, st := range pl.Steps {
+		c := specs[st.Service]
+		if c.svc.PullPolicy != project.PullAlways || c.svc.Build != nil {
+			continue
+		}
+		digest, err := o.RT.ImageDigest(ctx, c.spec.Image)
+		if errors.Is(err, runtime.ErrNotFound) && opts.OnlyExisting {
+			c.imageGone = true // the existing container keeps its configuration
+			specs[st.Service] = c
+			continue
+		} else if err != nil {
+			return fmt.Errorf("service %s: %w", strconv.Quote(st.Service), err)
+		}
+		sum := sha256.Sum256([]byte(c.spec.Labels[LabelConfigHash] + "\x00" + digest))
+		c.spec.Labels[LabelConfigHash] = hex.EncodeToString(sum[:])
+		specs[st.Service] = c
 	}
 	return nil
 }
@@ -787,7 +826,9 @@ func (o *Orchestrator) bringUp(ctx context.Context, st plan.Step, want container
 		// A container from a version before the project ID gets the label now.
 		sameConfig := c.Labels[LabelConfigHash] == spec.Labels[LabelConfigHash] && c.Labels[LabelProjectID] == spec.Labels[LabelProjectID]
 		if !sameConfig && opts.OnlyExisting {
-			o.say("Container", spec.Name, "Configuration changed; run up to apply it")
+			if !want.imageGone {
+				o.say("Container", spec.Name, "Configuration changed; run up to apply it")
+			}
 			sameConfig = true
 		}
 		// A dependency got a new address, so the mounted hosts file is stale (DESIGN.md §8).

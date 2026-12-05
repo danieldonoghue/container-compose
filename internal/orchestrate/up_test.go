@@ -1331,6 +1331,104 @@ func TestPullPolicyBuild(t *testing.T) {
 	}
 }
 
+// sharedBuildProject has a worker that uses the image that api builds.
+func sharedBuildProject(policy string) *project.Project {
+	p := buildProject()
+	p.Services = append(p.Services, project.Service{Name: "worker", Image: "bp-api", PullPolicy: policy})
+	return p
+}
+
+// An image that a service of the project builds is local: never does not check it before the build.
+func TestPullPolicyNeverBuiltImage(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, _ := newOrch(rt)
+	p := sharedBuildProject(project.PullNever)
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countCalls(rt.Calls(), "build bp-api"); n != 1 {
+		t.Errorf("%d builds, want 1", n)
+	}
+	// up of the worker alone does not build, so the check applies, with advice that operates.
+	rt.DeleteImage("bp-api")
+	err := o.Up(ctx, p, UpOptions{Services: []string{"worker"}})
+	if err == nil || !strings.Contains(err.Error(), "container image pull bp-api") {
+		t.Errorf("up worker without its image: %v", err)
+	}
+}
+
+// always does not pull an image that a service of the project builds. The digest of the build goes
+// into the hash of the service, so a new build replaces its container.
+func TestPullPolicyAlwaysBuiltImage(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	o, out := newOrch(rt)
+	rt.SetImage("postgres:17", "sha256:"+strings.Repeat("4", 64), nil, true)
+	p := sharedBuildProject(project.PullAlways)
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countCalls(rt.Calls(), "image pull bp-api"); n != 0 {
+		t.Errorf("%d pulls of a built image", n)
+	}
+	if !strings.Contains(out.String(), `Not pulled (service "api" builds it)`) {
+		t.Errorf("output:\n%s", out.String())
+	}
+	before := len(rt.Calls())
+	if err := o.Up(ctx, p, UpOptions{Build: true}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rt.Calls()[before:]; !slices.Contains(calls, "create bp-worker-1") {
+		t.Errorf("up --build did not replace the worker: %q", calls)
+	}
+	// The pull command also skips the image, one time.
+	o2, out2 := newOrch(rt)
+	before = len(rt.Calls())
+	if err := o2.Pull(ctx, p, nil); err != nil || countCalls(rt.Calls()[before:], "image pull bp-api") != 0 {
+		t.Errorf("pull: %v, calls %q", err, rt.Calls()[before:])
+	}
+	if n := strings.Count(out2.String(), "Skipped"); n != 1 {
+		t.Errorf("%d skip messages, want 1:\n%s", n, out2.String())
+	}
+}
+
+// start after the image of an always service is gone: no false "Configuration changed".
+func TestPullPolicyAlwaysStartImageGone(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetImage("alpine:3.20", "sha256:"+strings.Repeat("1", 64), nil, true)
+	p := &project.Project{Name: "pg", Services: []project.Service{{Name: "a", Image: "alpine:3.20", PullPolicy: project.PullAlways}}}
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rt.DeleteImage("alpine:3.20")
+	o2, out := newOrch(rt)
+	if err := o2.Up(ctx, p, UpOptions{OnlyExisting: true}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "Configuration changed") {
+		t.Errorf("start:\n%s", out.String())
+	}
+}
+
+// start does not check the image of a never service: the container exists.
+func TestPullPolicyNeverStart(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	rt.SetImage("local:1", "sha256:"+strings.Repeat("3", 64), nil, false)
+	p := &project.Project{Name: "ps", Services: []project.Service{{Name: "a", Image: "local:1", PullPolicy: project.PullNever}}}
+	o, _ := newOrch(rt)
+	if err := o.Up(ctx, p, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rt.DeleteImage("local:1")
+	if err := o.Up(ctx, p, UpOptions{OnlyExisting: true}); err != nil {
+		t.Errorf("start: %v", err)
+	}
+}
+
 // secretRT reads the build secret files while the build runs, as the runtime does.
 type secretRT struct {
 	*fake.Runtime

@@ -71,8 +71,9 @@ rule in this document weaker, write the reason here.
    They hold only a `nameserver` line.
 5. **Cleanup** deletes only files with our own name pattern. It also uses `os.Root`. A temporary
    `env-` file (an env file or a build secret value), an `image-` tar and a `.tmp-` file that are older
-   than one hour are from a process that stopped before its cleanup. Each start of the tool deletes
-   them, in all project directories.
+   than one hour are from a process that stopped before its cleanup. The commands that open the state
+   directory (`up`, `start`, `restart`, `build`, `down`, and `exec` with `-e`) delete them, in all
+   project directories.
 6. **Defence in depth:** names never get into paths. But `validate` also rejects `/`, `\`, `..`, NUL and
    control characters in all identifiers. A test makes sure that each path that we make is in the state
    root.

@@ -187,28 +187,41 @@ func (o *Orchestrator) Exec(ctx context.Context, proj, service string, opts Exec
 	return -1, fmt.Errorf("service %s of project %s has no container", strconv.Quote(service), strconv.Quote(proj))
 }
 
-// Pull pulls the image of each selected service, each image one time, sorted. A service with a build
-// section has a local image, so pull skips it.
+// Pull pulls the image of each selected service, each image one time, sorted. An image that a
+// service with a build section makes is local, so pull skips it. pull_policy never also skips.
 func (o *Orchestrator) Pull(ctx context.Context, p *project.Project, services []string) error {
-	// The key is "<platform> <image>": a service with platform linux/amd64 needs that variant.
-	images := map[string]bool{}
-	for _, s := range p.Services {
-		if (len(services) == 0 || contains(services, s.Name)) && s.PullPolicy == project.PullNever {
-			o.say("Image", strconv.Quote(s.Image), "Skipped (pull_policy never)")
-			continue
-		}
-		if (len(services) == 0 || contains(services, s.Name)) && s.Image != "" && s.Build == nil {
-			platform := s.Process.Platform
-			if platform != "linux/amd64" {
-				platform = "" // arm64 in all its forms: one pull
-			}
-			images[platform+" "+s.Image] = true
-		}
-	}
 	for _, n := range services {
 		if _, ok := p.Service(n); !ok {
 			return project.Errorf("no such service: %s", strconv.Quote(n))
 		}
+	}
+	built := builtImages(p.Services)
+	// The key is "<platform> <image>": a service with platform linux/amd64 needs that variant.
+	images := map[string]bool{}
+	skipped := map[string]bool{}
+	for _, s := range p.Services {
+		if (len(services) > 0 && !contains(services, s.Name)) || s.Image == "" || s.Build != nil {
+			continue
+		}
+		if builder, ok := built[s.Image]; ok {
+			if !skipped[s.Image] {
+				o.say("Image", strconv.Quote(s.Image), "Skipped (service "+strconv.Quote(builder)+" builds it)")
+			}
+			skipped[s.Image] = true
+			continue
+		}
+		if s.PullPolicy == project.PullNever {
+			if !skipped[s.Image] {
+				o.say("Image", strconv.Quote(s.Image), "Skipped (pull_policy never)")
+			}
+			skipped[s.Image] = true
+			continue
+		}
+		platform := s.Process.Platform
+		if platform != "linux/amd64" {
+			platform = "" // arm64 in all its forms: one pull
+		}
+		images[platform+" "+s.Image] = true
 	}
 	var errs []error
 	for _, key := range slices.Sorted(maps.Keys(images)) {
