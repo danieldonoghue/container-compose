@@ -145,6 +145,7 @@ changed.
 | [SECURITY.md](SECURITY.md) | Threat model and rules |
 | [ROADMAP.md](ROADMAP.md) | Milestones and known limits |
 | [RELEASE.md](RELEASE.md) | How to make a release, and how to rebuild one |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to make a change: checks, commits and the `Changelog:` line |
 
 ## Development
 
@@ -159,6 +160,9 @@ make docs          # generate docs/SETTINGS.md from the field tables
 
 CI runs `check`, `lint` and `vuln` on Linux, and the release build on macOS. The integration tests
 need Apple `container`, so they run only on a Mac.
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you make a change. It tells how to write commits and
+the `Changelog:` line for the release notes.
 
 ## License
 

@@ -14,6 +14,7 @@ local development only. It does not replace Docker Compose.
 | `DESIGN.md` | Before you add a package, a dependency or a command. It gives decisions D1 to D22, the package layout, names, labels and name resolution |
 | `SECURITY.md` | Before you change input processing, files, processes, ports, mounts or installation. It gives the rules and the threats |
 | `ROADMAP.md` | To find the current milestone, the next work and the known limits |
+| `CONTRIBUTING.md` | Before a commit. It gives the commit rules and the `Changelog:` trailer |
 
 ## Rules (mandatory)
 
@@ -50,6 +51,12 @@ local development only. It does not replace Docker Compose.
   the code.
 - **Small commits.** Each commit contains one discrete change. Do not put unrelated changes in one commit.
   One change can include many files. For example, a change of style in all documents is one commit.
+- **Changelog trailers.** CI makes the release notes from them. Each commit with a change that a user
+  can see gets one or more lines `Changelog: <security|new|fix|behaviour> - <text for users>`. Put
+  them in the last paragraph of the message, before `Co-Authored-By:`. Example:
+  `Changelog: fix - A restarted service gets its new address in the hosts files of its dependents.`
+  A change that users cannot see (tests, CI, development documents) gets none. CONTRIBUTING.md and
+  RELEASE.md ("Changelog trailers") have the rules.
 - **Do not push without explicit consent.** Get consent for each push. Consent for one push does not
   apply to the next push or to the rest of the session.
 
