@@ -28,6 +28,8 @@ func FuzzCreateArgs(f *testing.F) {
 			},
 			Networks: []string{volume},
 			Command:  []string{arg, arg},
+			// Flags without a value must not move the image.
+			TTY: len(arg)%2 == 0, Interactive: len(name)%2 == 0,
 		}
 		args, err := CreateArgs(s)
 		if err != nil {

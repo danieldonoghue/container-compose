@@ -171,13 +171,16 @@ type processHash struct {
 	DNSSearch   []string          `json:",omitempty"`
 	DNSOptions  []string          `json:",omitempty"`
 	NetworkMACs map[string]string `json:",omitempty"`
+	TTY         bool              `json:",omitempty"`
+	Interactive bool              `json:",omitempty"`
 }
 
 func newProcessHash(s runtime.ContainerSpec) *processHash {
 	p := processHash{s.UserLabels, s.User, s.CapAdd, s.CapDrop, s.Init, s.ReadOnly, s.Ulimits, s.Platform, s.ShmSizeMiB,
-		s.DNS, s.DNSSearch, s.DNSOptions, s.NetworkMACs}
+		s.DNS, s.DNSSearch, s.DNSOptions, s.NetworkMACs, s.TTY, s.Interactive}
 	if len(p.UserLabels) == 0 && p.User == "" && len(p.CapAdd) == 0 && len(p.CapDrop) == 0 && !p.Init && !p.ReadOnly &&
-		len(p.Ulimits) == 0 && p.Platform == "" && p.ShmSizeMiB == 0 && len(p.DNS)+len(p.DNSSearch)+len(p.DNSOptions)+len(p.NetworkMACs) == 0 {
+		len(p.Ulimits) == 0 && p.Platform == "" && p.ShmSizeMiB == 0 && len(p.DNS)+len(p.DNSSearch)+len(p.DNSOptions)+len(p.NetworkMACs) == 0 &&
+		!p.TTY && !p.Interactive {
 		return nil
 	}
 	return &p

@@ -393,3 +393,44 @@ x-container-compose:
 	}
 	reach("after a restart of the DNS container")
 }
+
+// tty keeps sh running after a detached start; without it, sh ends (APPLE_CONTAINER.md §8). A second
+// up keeps the container.
+func TestITTTY(t *testing.T) {
+	p := newIT(t, `
+name: PROJECT
+services:
+  shell:
+    image: alpine:3.20
+    command: ["sh"]
+    tty: true
+    stdin_open: true
+  plain:
+    image: alpine:3.20
+    command: ["sh"]
+`)
+	p.mustRun("up", "-d")
+	time.Sleep(4 * time.Second)
+	ctx := context.Background()
+	state := func(svc string) runtime.State {
+		cs, err := p.rt.ListContainers(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cs {
+			if c.ID == p.name+"-"+svc+"-1" {
+				return c.State
+			}
+		}
+		return runtime.StateUnknown
+	}
+	if s := state("shell"); s != runtime.StateRunning {
+		t.Errorf("shell with tty: %s, want running", s)
+	}
+	if s := state("plain"); s != runtime.StateStopped {
+		t.Errorf("plain sh without tty: %s, want stopped", s)
+	}
+	if out := p.mustRun("up", "-d"); strings.Contains(out, "Removed (") {
+		t.Errorf("the second up made a container again:\n%s", out)
+	}
+}

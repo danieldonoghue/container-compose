@@ -17,6 +17,7 @@ with each setting.
 | Logs | Interleaved, with timestamps | No timestamps. Lines that a program writes to stdout and stderr at the same time can come in the wrong sequence (the runtime reads the two streams separately) |
 | CPU and memory | Fractions of a CPU, any memory | Whole CPUs, 200 MiB or more. The runtime adds one CPU and some memory for itself |
 | Platform | Many platforms | `linux/arm64`, or `linux/amd64` through Rosetta. A build makes an image for one platform only |
+| `stdin_open` without `tty` | Keeps the standard input open | The runtime closes the standard input after a detached start. A warning tells you. Use `tty: true` to keep a shell such as `sh` running |
 | `dns`, `dns_search`, `dns_opt` | Used with the embedded DNS | Passed to the runtime in hosts mode. With `discovery: dns`, they give an error |
 | Stop sequence | Dependents first | `stop`, `down` and Ctrl-C stop the containers at the same time, because of a runtime bug (TROUBLESHOOTING.md, "`up` stops at `network create`") |
 

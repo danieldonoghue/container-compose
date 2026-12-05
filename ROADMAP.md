@@ -177,6 +177,8 @@ Done:
   commit subjects
 - [x] `make test-scripts` (part of `make check`) tests the release scripts with fake tools
 - [x] CONTRIBUTING.md: the checks, the commit rules and the `Changelog:` trailer
+- [x] `tty` and `stdin_open` (`--tty`, `--interactive`). `stdin_open` without `tty` gives a warning
+  (APPLE_CONTAINER.md §8)
 
 To do, in this sequence:
 
@@ -195,7 +197,7 @@ To do, in this sequence:
 
 - More settings that the tool could do (from the review of docs/SETTINGS.md): `pull_policy`,
   `build.secrets` (`container build --secret`), `links`, `post_start` and `pre_stop` (with `exec`),
-  `volumes_from`, `tty` and `stdin_open`, and labels and `ipam` subnets of networks and volumes.
+  `volumes_from`, and labels and `ipam` subnets of networks and volumes.
 - When Apple releases macOS 27.3 (not released on 2026-12-05; Apple says that it fixes
   apple/container#2051): test the vmnet trigger again with stops one after the other
   (APPLE_CONTAINER.md §4).

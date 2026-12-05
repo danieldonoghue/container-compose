@@ -141,8 +141,8 @@ var serviceFields = map[string]rule{
 	"Expose":      harmless(),   // containers on one network can connect to all ports
 	"HealthCheck": orch(),       // runs through container exec (D10)
 	"Ports":       sup(),
-	"StdinOpen":   warnNever(),
-	"Tty":         warnNever(),
+	"StdinOpen":   sup(),
+	"Tty":         sup(),
 }
 
 type setField struct {

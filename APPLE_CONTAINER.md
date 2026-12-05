@@ -596,6 +596,28 @@ Thus the runtime reads each line raw: everything after the first `=` is the valu
 the `.env` format of Compose. A value cannot contain a line break. `create` reads the file and stores the
 values: a container started correctly after the tool deleted the file.
 
+### `--tty` and `--interactive` with a detached start [run, 2026-12-05]
+
+Test: `container create` with `python:3.12-alpine` and the command `sh`, then `container start`
+(detached, as `up -d` does). Four containers: no option, `--tty`, `--interactive`, and both.
+
+| Options | State after 4 s |
+|---|---|
+| None | `stopped`: `sh` reads the end of the input and ends |
+| `--tty` | `running` |
+| `--interactive` | `stopped`. The runtime does not keep the input open after a detached start |
+| `--tty --interactive` | `running` |
+
+- `inspect` shows `configuration.initProcess.terminal: true` for a container with `--tty`.
+- `logs` operates. With a TTY, a line can end in `\r\n` (the terminal adds `\r`).
+- `exec` without `-t` gets no terminal (`tty` gave `not a tty`), also in a container with `--tty`.
+- `stop` of a `sh` container with `--tty` took 5 s: `sh` as PID 1 ignores SIGTERM (see §2).
+- `start --attach` of a container with `--tty`, with the input `/dev/null` and the output a pipe,
+  operated: the output came through, and the container stopped normally.
+
+Thus the tool gives `tty` as `--tty` and `stdin_open` as `--interactive`. `stdin_open` without `tty`
+gives a warning, because it does not keep a process such as `sh` running.
+
 ## 9. Comparison with the functions that Docker Compose uses
 
 | Docker function | Apple Container 1.7.1 | Effect on container-compose |

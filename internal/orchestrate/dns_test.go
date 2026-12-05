@@ -509,6 +509,27 @@ func TestConfigHashWithoutDNSUnchanged(t *testing.T) {
 	}
 }
 
+// tty and stdin_open change the hash. Without them, the hash stays as before (the value above).
+func TestConfigHashTTY(t *testing.T) {
+	spec := runtime.ContainerSpec{Name: "p-a-1", Image: "alpine", User: "1000"}
+	if got := configHash(spec, nil); got != "64e6b30fee5dd6b9415b88538df4dc98729da8bdbb6001abbf352f6ccaf29722" {
+		t.Errorf("hash without tty %s: containers would be made again after the upgrade", got)
+	}
+	plain := configHash(runtime.ContainerSpec{Name: "p-a-1", Image: "alpine"}, nil)
+	seen := map[string]bool{plain: true}
+	for _, s := range []runtime.ContainerSpec{
+		{Name: "p-a-1", Image: "alpine", TTY: true},
+		{Name: "p-a-1", Image: "alpine", Interactive: true},
+		{Name: "p-a-1", Image: "alpine", TTY: true, Interactive: true},
+	} {
+		h := configHash(s, nil)
+		if seen[h] {
+			t.Errorf("%+v: the hash does not change", s)
+		}
+		seen[h] = true
+	}
+}
+
 // recDNS records the names of the resolv files that up writes.
 type recDNS struct {
 	*state.Dir

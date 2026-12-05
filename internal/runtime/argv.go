@@ -99,6 +99,12 @@ func CreateArgs(s ContainerSpec) ([]string, error) {
 	if s.ReadOnly {
 		args = append(args, "--read-only")
 	}
+	if s.TTY {
+		args = append(args, "--tty")
+	}
+	if s.Interactive {
+		args = append(args, "--interactive")
+	}
 	for _, u := range s.Ulimits {
 		if !reUlimit.MatchString(u.Name) || u.Soft < 0 || u.Hard < u.Soft {
 			return nil, fmt.Errorf("invalid ulimit %s", strconv.Quote(u.Name))

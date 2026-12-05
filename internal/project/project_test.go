@@ -1008,6 +1008,8 @@ services:
     cap_drop: [ALL]
     init: true
     read_only: true
+    tty: true
+    stdin_open: true
     ulimits: {nofile: {soft: 1024, hard: 2048}, nproc: 512}
     platform: linux/amd64
     shm_size: 128m
@@ -1020,10 +1022,37 @@ services:
 	}
 	a, _ := p.Service("a")
 	want := Process{User: "1000:1000", Labels: map[string]string{"com.example.Team": "core", "tier": "web", "from.file": "yes"},
-		CapAdd: []string{"NET_ADMIN"}, CapDrop: []string{"ALL"}, Init: true, ReadOnly: true,
+		CapAdd: []string{"NET_ADMIN"}, CapDrop: []string{"ALL"}, Init: true, ReadOnly: true, TTY: true, StdinOpen: true,
 		Ulimits: []Ulimit{{"nofile", 1024, 2048}, {"nproc", 512, 512}}, Platform: "linux/amd64", ShmSizeMiB: 128}
 	if !reflect.DeepEqual(a.Process, want) {
 		t.Errorf("got  %+v\nwant %+v", a.Process, want)
+	}
+}
+
+// The runtime closes the input of a detached container without a TTY (APPLE_CONTAINER.md §8).
+func TestStdinOpenWithoutTTY(t *testing.T) {
+	writeProject(t, "p", map[string]string{"compose.yaml": `
+services:
+  a: {image: alpine, stdin_open: true}
+  b: {image: alpine, stdin_open: true, tty: true}
+  c: {image: alpine, tty: true}
+`})
+	p, err := load(t, Options{})
+	if err != nil || p.Err() != nil {
+		t.Fatal(err, p.Err())
+	}
+	got := map[string]Severity{}
+	for _, f := range p.Findings {
+		got[f.Service+"/"+f.Field] = f.Severity
+	}
+	if len(got) != 1 || got["a/stdin_open"] != Warning {
+		t.Errorf("findings %v, want only a warning for a/stdin_open", got)
+	}
+	if a, _ := p.Service("a"); !a.Process.StdinOpen || a.Process.TTY {
+		t.Errorf("a: %+v", a.Process)
+	}
+	if c, _ := p.Service("c"); !c.Process.TTY || c.Process.StdinOpen {
+		t.Errorf("c: %+v", c.Process)
 	}
 }
 

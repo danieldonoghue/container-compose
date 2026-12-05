@@ -15,6 +15,8 @@
 "--cap-drop=ALL"
 "--init"
 "--read-only"
+"--tty"
+"--interactive"
 "--ulimit=nofile=1024:2048"
 "--platform=linux/amd64"
 "--shm-size=128M"

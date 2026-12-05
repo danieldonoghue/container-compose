@@ -97,13 +97,13 @@ Each setting of a service is in one group (CLAUDE.md rule 5):
 | `secrets` | Supported. Read-only file mounts. `file:` must be in the project directory; `external: true` uses the keychain |
 | `security_opt` | Not supported: error, `up` stops |
 | `shm_size` | Supported |
-| `stdin_open` | Not supported: warning |
+| `stdin_open` | Supported. Use it with `tty`. Without `tty`, a warning: the runtime closes the standard input after a detached start |
 | `stop_grace_period` | Supported (the tool does it). A label on the container, so `stop` and `down` use it also without the file |
 | `stop_signal` | Supported (the tool does it). A label on the container, so `stop` and `down` use it also without the file |
 | `storage_opt` | Not supported: warning |
 | `sysctls` | Not supported: error, `up` stops |
 | `tmpfs` | Supported. No size or mode |
-| `tty` | Not supported: warning |
+| `tty` | Supported. With `tty: true`, a shell such as `sh` stays running after `up -d` |
 | `ulimits` | Supported |
 | `umask` | Not supported: warning |
 | `use_api_socket` | Not supported: error, `up` stops |

@@ -27,6 +27,8 @@ type Process struct {
 	DNS        []string `json:"dns,omitempty"`
 	DNSSearch  []string `json:"dns_search,omitempty"`
 	DNSOptions []string `json:"dns_opt,omitempty"`
+	TTY        bool     `json:"tty,omitempty"`
+	StdinOpen  bool     `json:"stdin_open,omitempty"`
 }
 
 type Ulimit struct {
@@ -82,6 +84,11 @@ func normaliseProcess(s types.ServiceConfig, find func(Severity, string, string)
 	p.CapAdd, p.CapDrop = sorted(s.CapAdd), sorted(s.CapDrop)
 	p.Init = s.Init != nil && *s.Init
 	p.ReadOnly = s.ReadOnly
+	p.TTY, p.StdinOpen = s.Tty, s.StdinOpen
+	if s.StdinOpen && !s.Tty {
+		// APPLE_CONTAINER.md §8: only --tty keeps the input of a detached container open.
+		find(Warning, "stdin_open", "without tty, the runtime closes the standard input after a detached start")
+	}
 	for _, name := range sortedKeys(s.Ulimits) {
 		u := s.Ulimits[name]
 		if !reUlimit.MatchString(name) || u == nil {

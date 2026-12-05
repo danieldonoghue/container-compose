@@ -74,13 +74,16 @@ type ContainerSpec struct {
 	CapDrop    []string
 	Init       bool
 	ReadOnly   bool
-	Ulimits    []Ulimit
-	Platform   string
-	ShmSizeMiB int
-	CPUs       int // 0: the runtime default
-	MemoryMiB  int // 0: the runtime default; at least 200
-	Networks   []string
-	Ports      []Port
+	TTY        bool
+	// Interactive keeps the standard input open (stdin_open).
+	Interactive bool
+	Ulimits     []Ulimit
+	Platform    string
+	ShmSizeMiB  int
+	CPUs        int // 0: the runtime default
+	MemoryMiB   int // 0: the runtime default; at least 200
+	Networks    []string
+	Ports       []Port
 	// NetworkMACs gives a MAC address for some networks, by network name (--network <name>,mac=).
 	NetworkMACs map[string]string
 	DNS         []string // nameserver addresses
