@@ -164,11 +164,20 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] A Homebrew tap: `danieldonoghue/homebrew-tap`. The formula installs the release binary
 - [x] CI does not run for a change to Markdown files only
 
+## ⬜ v0.2.2: Signed releases and installer packages
+
+- [x] Installer packages: `container-compose-unsigned.pkg` from CI and `container-compose-signed.pkg`
+  from the maintainer's Mac. They install the binary and register the plugin. No install scripts (D24)
+- [x] `make sign-release` signs and notarizes the binary and the package on the maintainer's Mac, and
+  only adds `container-compose-signed`, `container-compose-signed.pkg` and `SHA256SUMS-signed`
+- [x] CI writes the release notes from `scripts/release-notes.md` and the commit subjects
+- [x] `make test-scripts` (part of `make check`) tests the release scripts with fake tools
+- [ ] The Developer ID Installer certificate, then the first signed release
+- [ ] The Homebrew formula uses `container-compose-signed`
+
 ## ⬜ Later
 
-- Developer ID signature and notarization: the maintainer signs each release on their own Mac with
-  `make sign-release` (RELEASE.md). The first signed release is the next one. Then: provenance
-  attestations, and a formula with the signed binary (no build from source).
+- Provenance attestations for the release files.
 - More settings that the tool could do (from the review of docs/SETTINGS.md): `pull_policy`,
   `build.secrets` (`container build --secret`), `links`, `post_start` and `pre_stop` (with `exec`),
   `volumes_from`, `tty` and `stdin_open`, and labels and `ipam` subnets of networks and volumes.
@@ -234,7 +243,9 @@ At the end of this milestone, the supported service settings were: `image`, `com
   directory.
 - If the home directory is a symlink to another volume, the directories above its target are not
   sensitive. `--allow-outside-mounts` is necessary to mount them.
-- The release binary has no Developer ID signature. Build from source.
+- `v0.2.1` and earlier releases have no Developer ID signature. From `v0.2.2`, each release has signed
+  files (RELEASE.md).
+- The installer package does not do the directory checks of `plugin install` (SECURITY.md §6).
 - To register `container compose`, an administrator must do one step, because root owns the plugin
   directory of the runtime.
 - If the macOS daemon `InternetSharing` stops to answer, `container network create` does not complete,

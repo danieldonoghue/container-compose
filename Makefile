@@ -24,7 +24,7 @@ STATICCHECK_VERSION := v0.8.2
 
 PREFIX      ?= $(HOME)/.local
 
-.PHONY: all build test check vet fmt-check integration fuzz clean install uninstall install-plugin uninstall-plugin checksums vuln lint docs help sign-release
+.PHONY: all build test test-scripts check vet fmt-check integration fuzz clean install uninstall install-plugin uninstall-plugin pkg checksums release-notes vuln lint docs help sign-release
 
 all: check build ## Run all checks and build the binary
 
@@ -40,7 +40,11 @@ vet: ## Run go vet
 fmt-check: ## Check Go formatting
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt needed"; exit 1; }
 
-check: fmt-check vet test ## Run formatting, vet, and test checks
+# The release scripts, with fake gh, codesign, xcrun and pkgbuild. No network, no key.
+test-scripts: ## Test the release scripts
+	@scripts/test-release.sh
+
+check: fmt-check vet test test-scripts ## Run formatting, vet, and test checks
 
 # Not part of check: it needs the network (vuln.go.dev), and a new database entry must not block commits.
 vuln: ## Scan for known vulnerabilities in code that we call (needs network)
@@ -69,13 +73,22 @@ fuzz: ## Run each fuzz test for FUZZTIME (default 30s)
 integration: ## Run integration tests against Apple container
 	CONTAINER_COMPOSE_IT=1 go test -tags integration -count=1 ./...
 
-# Maintainer only, on the Mac with the Developer ID key (RELEASE.md). SIGN_DRY_RUN=1 does only the checks.
-sign-release: ## Sign and notarize the binary of the draft release TAG
+# Maintainer only, on the Mac with the Developer ID keys (RELEASE.md). Never in CI (SECURITY.md §7).
+# SIGN_DRY_RUN=1 does only the checks.
+sign-release: ## Sign and notarize the files of the draft release TAG
 	@test -n "$(TAG)" || { echo "usage: make sign-release TAG=vX.Y.Z"; exit 2; }
 	@scripts/sign-release.sh "$(TAG)"
 
-checksums: build ## Build the binary and generate its SHA256 checksum
-	cd $(DIST) && shasum -a 256 $(BINARY) > SHA256SUMS
+pkg: build ## Build the unsigned installer package (macOS only)
+	scripts/build-pkg.sh $(DIST)/$(BINARY) $(DIST)/$(BINARY)-unsigned.pkg $(VERSION)
+
+checksums: pkg ## Build the binary and the package, and generate SHA256SUMS
+	cd $(DIST) && shasum -a 256 $(BINARY) $(BINARY)-unsigned.pkg > SHA256SUMS
+
+release-notes: ## Write the release notes of TAG to dist/release-notes-TAG.md
+	@test -n "$(TAG)" || { echo "usage: make release-notes TAG=vX.Y.Z"; exit 2; }
+	@mkdir -p $(DIST)
+	scripts/release-notes.sh "$(TAG)" > $(DIST)/release-notes-$(TAG).md
 
 # Standalone install, no sudo.
 install: build ## Build and install to $(PREFIX)/bin

@@ -88,6 +88,8 @@ local development only. It does not replace Docker Compose.
 | DNS image (dns mode) | `docker.io/coredns/coredns:1.15.0`, pinned by digest in `internal/orchestrate/dns.go` (D8) |
 | Label prefix | `dev.container-compose.` (keys: lowercase letters, digits, `.` and `-`; values: no `=`) |
 | State directory | `~/Library/Application Support/container-compose/`, mode 0700 |
+| Release files (from v0.2.2) | CI: `container-compose`, `container-compose-unsigned.pkg`, `SHA256SUMS`. Maintainer's Mac (`make sign-release`, never CI): `container-compose-signed`, `container-compose-signed.pkg`, `SHA256SUMS-signed` (D24, RELEASE.md) |
+| Commit email | `27728290+danieldonoghue@users.noreply.github.com` (set in the repository config). Never the private address |
 
 ## Current status
 

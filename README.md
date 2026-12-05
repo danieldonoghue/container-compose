@@ -57,6 +57,14 @@ Homebrew downloads the release binary and checks its SHA-256 hash. Always use th
 `danieldonoghue/tap/container-compose`: the official Homebrew tap has a different tool with the name
 `container-compose`.
 
+### With the installer package
+
+From `v0.2.2`, each release has `container-compose-signed.pkg`. Download it and open it. It installs
+`/usr/local/bin/container-compose` and registers the plugin `container compose` in one step. The
+Installer asks for the password of an administrator. The package has no install scripts.
+
+Use Homebrew or the package, not both. Each installs its own copy of the tool.
+
 ### From source
 
 ```bash
@@ -93,6 +101,7 @@ the tool, because `sudo` can use a different `PATH`. The tool copies itself into
 1. Upgrade the tool:
    - Homebrew: `brew upgrade danieldonoghue/tap/container-compose`
    - From source: `git fetch --tags`, `git checkout` of the new tag, then `make install`
+   - Installer package: open the package of the new release. It also updates the plugin
 2. If you use the plugin, do the `plugin install` command again. `container-compose version` tells
    you when the plugin is an old binary.
 
@@ -110,7 +119,12 @@ changed.
    ```
 
 4. Remove the tool: `brew uninstall danieldonoghue/tap/container-compose`, or `make uninstall` in the
-   source directory.
+   source directory. If you used the installer package, remove the binary and the record of the
+   package:
+
+   ```bash
+   sudo rm /usr/local/bin/container-compose && sudo pkgutil --forget io.github.danieldonoghue.container-compose
+   ```
 5. Optional: remove the state of the tool (hosts files, secret files, the image check cache and the
    files of the DNS mode):
 

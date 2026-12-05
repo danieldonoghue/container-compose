@@ -41,7 +41,7 @@ rule in this document weaker, write the reason here.
 | T11 | **A dangerous plugin directory** | See §6 |
 | T12 | **Denial of service** from a dangerous file (very large files, deep YAML, millions of services, cycles) | Size limit of 4 MiB for each Compose file and `.env` file. Limit of 256 services, networks and volumes, and of 256 files from `include` and `extends`. compose-go makes an entry for each port of a range, and `extends` can repeat a range. Thus the tool counts the ports on the raw YAML of each file before compose-go reads it (a maximum of 131,072), and a watchdog stops each load that uses more than 1 GiB of heap, takes more than 60 s, or gets Ctrl-C. The count adds a shared YAML node at each use. The heap measure includes objects that the garbage collector did not free yet, so the peak memory of the process is about 1.1 to 1.4 GiB, and a stop can occur from about 500 MiB of live data. A normal project uses less than 100 MiB, also with 256 services. Cycle detection. Each short runtime call has a deadline of 5 minutes. `down`, `stop` and the rollback start one `container stop` process for each container at the same time (up to 257 with the DNS container, APPLE_CONTAINER.md §4). If a process cannot start, the stop fails with a message, and the forced delete removes the container. Calls that stream (`logs -f`, attached `up`, `exec`, `build`) and the keychain prompt have no deadline: they run until they end or until the user stops them with Ctrl-C |
 | T13 | **Terminal escape injection** (names or log lines with ANSI sequences) | We validate names. Our messages escape characters that cannot be printed in values from the file or the runtime. We do not change the log output of containers (Docker does the same), because it is the output of the user's own program |
-| T14 | **Supply chain** | Few dependencies, pinned in `go.sum`. `govulncheck` in CI. Reproducible builds (`-trimpath`, fixed `-ldflags`, `CGO_ENABLED=0`). `SHA256SUMS` for each release. Build provenance (attestations) comes when the repository is public. No self-update. No download and execution of scripts |
+| T14 | **Supply chain** | Few dependencies, pinned in `go.sum`. `govulncheck` in CI. Reproducible builds (`-trimpath`, fixed `-ldflags`, `CGO_ENABLED=0`). `SHA256SUMS` and `SHA256SUMS-signed` for each release. Signing only on the maintainer's Mac (§7). Build provenance (attestations) comes when the repository is public. No self-update. No download and execution of scripts |
 | T15 | **The DNS container** (`discovery: dns`, DESIGN.md §8) runs an image from a third party, and a dangerous value could change its configuration | The tool runs it only with `discovery: dns`. The image is CoreDNS 1.15.0, pinned by its digest (D8), so a changed tag cannot give another image. It publishes no port, gets no environment and no secret, and mounts only the `dns/` directory of the project read-only. That directory holds only generated files: the Corefile (subnets are parsed prefixes from the runtime, file names are hashes of network names) and hosts files (validated names and addresses, the same rules as T3). A Compose file cannot set the image, the command or the mounts of the DNS container. Limits: on an external network, a container of another project can ask the DNS container for the names and addresses of this project. If the DNS container starts again outside the tool, the `resolv-<h>` files keep its old address until the next `up`, `start` or `restart`. Another container on that network can get that address and answer the DNS queries; on an external network it can be a container of another project |
 | T16 | **SSH agent in a build.** `build.ssh: [default]` gives the Dockerfile access to the SSH agent of the user. A hostile Dockerfile in a cloned repository could use the keys to authenticate to other hosts while the build runs | The tool passes `--ssh default` only with the option `--allow-ssh-agent`. Without it, `build.ssh` is an error that names the option. The runtime supports only `default`, so a Compose file cannot give a key path |
 
@@ -223,6 +223,17 @@ are:
   above it, up to `/`, at the start. It follows each symlink on the way one step at a time, and examines
   the directories of each link target too. The owner of a parent directory can rename and replace the
   directories in it. If root does not own them, or the group or others can write to them, it shows a warning.
+- **The installer package** (`container-compose-signed.pkg` or `container-compose-unsigned.pkg`, D24)
+  is a second way to register the plugin. The macOS Installer asks for an administrator and copies the
+  binary to `/usr/local/bin` and the plugin files to the plugin directory. Root owns them, with the
+  same modes as `plugin install`. The package has **no install scripts**, so no code of ours runs as
+  root during installation. `scripts/build-pkg.sh` stops if the payload has a file other than the
+  expected files, or if it has scripts.
+- **Limit of the package:** the Installer does not do the directory checks of `plugin install`. It also
+  sets the owner and the mode of each directory in the payload (`/usr/local/bin`, `/usr/local/libexec`
+  and below) to root and 0755, also when the directory exists. Apple's `container` package does the
+  same. On a standard Mac, root owns these directories already. The check of plugin mode (below) shows
+  a warning if a directory above the plugin is not safe.
 - To upgrade, do `plugin install` again. `container-compose version` tells when the registered plugin is
   a different binary. To uninstall, do `sudo container-compose plugin uninstall`. There are no scripts
   after installation.
@@ -233,8 +244,15 @@ are:
 - CI runs `go vet`, `staticcheck`, `govulncheck`, the unit tests and the fuzz seed tests.
 - Releases use
   `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=true -ldflags='-s -w -X …version=…'`.
-  Each release has `SHA256SUMS` next to the binary. CI makes a draft release. The maintainer compares
-  the checksum with a local build before publication (RELEASE.md). RELEASE.md tells each user how to
+  CI makes a draft release with the unsigned binary, the unsigned package and `SHA256SUMS`.
+- **Signing is always a manual step on the maintainer's Mac** (`make sign-release`, RELEASE.md). The
+  private keys of the Developer ID certificates and the notary credentials stay in the keychain of that
+  Mac. They never go to GitHub, to CI, to a file in the repository or to argv (the notary password is a
+  keychain profile). Do not add a signing step to CI.
+- Before it signs, the script builds the tag from a fresh clone and stops if the hash of the release
+  binary, the line in `SHA256SUMS` or the binary in the unsigned package is different. It only adds the
+  signed files and `SHA256SUMS-signed`, and it never replaces a file (no `--clobber`). After the upload,
+  it compares the GitHub digests of the unsigned files with the digests before the upload. RELEASE.md tells each user how to
   build the binary again and compare it. GitHub artifact attestations come when the repository is
   public.
 - The binary never connects to the network itself. Only `container` does, for images. The binary never

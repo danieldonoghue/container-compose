@@ -4,21 +4,33 @@ This document tells how to make a release and how to rebuild a release binary yo
 
 ## Facts
 
-- A release is a Git tag `vX.Y.Z` and a GitHub Release with these files: `container-compose`
-  (darwin/arm64), `SHA256SUMS`, and for a signed release `SHA256SUMS-unsigned`.
+- A release is a Git tag `vX.Y.Z` and a GitHub Release with these files:
+
+  | File | Made by | Signature | Hash in |
+  |---|---|---|---|
+  | `container-compose` | CI | None. The output of `make build` | `SHA256SUMS` |
+  | `container-compose-unsigned.pkg` | CI | None | `SHA256SUMS` |
+  | `container-compose-signed` | The maintainer's Mac | Developer ID Application, notarized | `SHA256SUMS-signed` |
+  | `container-compose-signed.pkg` | The maintainer's Mac | Developer ID Installer, notarized, stapled | `SHA256SUMS-signed` |
+
+- The two packages install `/usr/local/bin/container-compose` and register the plugin in
+  `/usr/local/libexec/container-plugins/compose` (DESIGN.md D24). They have no install scripts.
 - The build is reproducible. The same commit gives the same binary, also in a different directory or
   on a different Mac. `make build` uses `-trimpath`, `CGO_ENABLED=0` and the exact Go version of
-  `go.mod` (`GOTOOLCHAIN`; Go downloads that version if necessary).
-- **Signing.** The maintainer signs and notarizes the binary on their own Mac, after CI made the
-  draft. The private key and the notary credentials never go to GitHub or to CI. A signature changes
-  the binary, so a signed release has two hashes: `SHA256SUMS` (the signed file that you download) and
-  `SHA256SUMS-unsigned` (the file that `make build` gives). `v0.2.0` and earlier releases are not signed.
+  `go.mod` (`GOTOOLCHAIN`; Go downloads that version if necessary). A package has timestamps, so its
+  hash is different for each build. The binary in it is the same.
+- **Signing is always a manual step on the maintainer's Mac.** The private keys and the notary
+  credentials never go to GitHub or to CI (SECURITY.md §7). Signing only adds files. It never changes
+  `container-compose`, `container-compose-unsigned.pkg` or `SHA256SUMS`.
+- The Homebrew formula installs `container-compose-signed`.
+- `v0.2.1` and earlier releases have only `container-compose` and `SHA256SUMS`, without a signature.
 
 ## Make a release
 
-CI makes the release files. When you push a tag `vX.Y.Z`, CI runs all checks, builds the binary on
-macOS, and makes a **draft** release with `container-compose` and `SHA256SUMS`. Only the `release` job
-can write to the repository, and only for a tag. You publish the draft.
+When you push a tag `vX.Y.Z`, CI runs all checks, builds the binary and the unsigned package on
+macOS, writes the release notes, and makes a **draft** release with the three unsigned files. Only the
+`release` job can write to the repository, and only for a tag. You sign the draft on your Mac, then you
+publish it.
 
 Do the steps in this sequence. Each push needs the consent of the maintainer.
 
@@ -34,7 +46,14 @@ Do the steps in this sequence. Each push needs the consent of the maintainer.
    ```
 
    After `make integration`, make sure that no `ccprobe-` resources stay (`container list --all`).
-3. Update the status in `ROADMAP.md` and `README.md`. Commit and push.
+3. Update the status in `ROADMAP.md` and `README.md`. Optional: write a short summary in
+   `docs/releases/vX.Y.Z.md` (see "Release notes"). Look at the notes before the tag:
+
+   ```bash
+   make release-notes TAG=vX.Y.Z
+   ```
+
+   Commit and push.
 4. Make an annotated tag, and push it. This starts the release run:
 
    ```bash
@@ -45,72 +64,147 @@ Do the steps in this sequence. Each push needs the consent of the maintainer.
    git push origin vX.Y.Z
    ```
 
-5. Optional, but recommended: make sure that the CI binary is the binary of the tag. Build it yourself
-   on a clean tree, and compare the hash with the `SHA256SUMS` in the summary of the `build` job of the
-   run (or in the draft). They must be the same. If they are different, do not publish, and find the
-   cause.
-
-   ```bash
-   make clean build && shasum -a 256 dist/container-compose
-   ```
-
-6. On the Mac with the Developer ID key, sign and notarize the binary of the draft (see "Sign a
-   release" below). The command does step 5 again first, and stops if a hash is different:
+5. When the run is complete, sign the draft on the Mac with the Developer ID keys (see "Sign a
+   release"). The command first builds the tag itself and compares the hashes. It stops if a hash is
+   different:
 
    ```bash
    make sign-release TAG=vX.Y.Z
    ```
 
-7. Open the draft release. Write the notes in ASD-STE100 Simplified Technical English: the changes,
-   the tested runtime version and the known limits. Then publish it:
+6. Read the notes of the draft on GitHub. Change them there if necessary. Then publish it:
 
    ```bash
-   gh release edit vX.Y.Z --notes-file notes.md --draft=false
+   gh release edit vX.Y.Z --draft=false
    ```
 
-8. Update the formula in the tap repository `danieldonoghue/homebrew-tap` (`url`, `sha256` and
-   `TAG_COMMIT`). The README of the tap gives the steps.
+7. Update the formula in the tap repository `danieldonoghue/homebrew-tap`. The README of the tap gives
+   the steps. The formula uses `container-compose-signed`, and the hash comes from
+   `SHA256SUMS-signed`.
 
 If a step fails after the tag push, delete the draft and the tag, repair the cause, and start again
 with a new tag. The ruleset "release tags" prevents the deletion of a `v*` tag. Set the ruleset to
 "Disabled" for the deletion, then set it to "Active" again.
 
+## Release notes
+
+`scripts/release-notes.sh` writes the notes. CI uses them for the draft. They contain:
+
+- The summary in `docs/releases/vX.Y.Z.md`, if the file exists. Otherwise one line with the version.
+- The `Changelog:` trailers of the commits since the previous tag, in groups (see below).
+- A folded list "All commits" with the subject of each commit, newest first. Commits
+  `Release vX.Y.Z…` are not included. If no commit has a trailer, the notes show this list unfolded.
+- The fixed text of the template `scripts/release-notes.md`: installation, files, checks and the tested
+  runtime. Update the line "Tested with" when the tested `container` or macOS version changes.
+
+Write all notes in ASD-STE100 Simplified Technical English.
+
+### Changelog trailers
+
+Each commit with a change that a user can see gets one or more `Changelog:` trailers. A trailer is a
+line in the last paragraph of the commit message, next to `Co-Authored-By:`:
+
+```
+hosts: refresh the file of a dependent after a restart
+
+Changelog: fix - A restarted service gets its new address in the hosts files of its dependents.
+```
+
+| Category | Section in the notes |
+|---|---|
+| `security` | Security fixes |
+| `new` | New |
+| `fix` | Fixes |
+| `behaviour` | Changes in behaviour |
+
+Put ` - ` (a space, a hyphen and a space) between the category and the text. Write the text for
+users, not for developers. A commit without a trailer (for example a test or a change to RELEASE.md) is
+only in the folded list. A trailer with another category or another separator goes to "Other
+changes", and the script shows a warning. The trailers start after `v0.2.1`.
+
+The notes use only the final commit message on `master`. With a pull request, the squash setting of
+the repository (Settings > General > Pull Requests, "Default commit message") decides that message:
+
+| Setting | The trailers come from |
+|---|---|
+| "Default message" (the current setting) | The messages of the commits in the pull request |
+| "Pull request title and description" | The description of the pull request. Trailers in the commits are lost |
+| "Pull request title" | Nowhere. All trailers are lost |
+
+In the merge dialog, you can change the message before you confirm. Before each squash merge, make
+sure that the message has the correct `Changelog:` lines.
+
 ## Sign a release
 
 `scripts/sign-release.sh` (`make sign-release TAG=vX.Y.Z`) does these steps on the maintainer's Mac:
 
-1. It builds the tag from a fresh clone, downloads the draft binary and `SHA256SUMS`, and stops if
-   the three hashes are not the same.
-2. It signs the binary with the Developer ID (`codesign`, hardened runtime, secure timestamp), and
-   verifies the signature.
-3. It sends a zip of the binary to Apple's notary service (`notarytool`), and waits for `Accepted`.
-4. It uploads the signed binary, a new `SHA256SUMS` and `SHA256SUMS-unsigned` to the draft. It does
-   not publish.
+1. It stops if the release is published, or if it has a signed file already. It never replaces a file.
+2. It builds the tag from a fresh clone, and downloads the three files of CI. It stops if the hash of
+   the local binary, of the release binary and of the line in `SHA256SUMS` are not the same, or if the
+   binary in `container-compose-unsigned.pkg` is not the local binary.
+3. It signs a copy of the binary with the Developer ID Application certificate (`codesign`, hardened
+   runtime, secure timestamp), and verifies the signature.
+4. It makes `container-compose-signed.pkg` from the signed binary, with the `scripts/build-pkg.sh` of
+   the tag, and signs it with the Developer ID Installer certificate.
+5. It sends a zip of the binary and the package to Apple's notary service (`notarytool`), and waits
+   for `Accepted`. It staples the ticket to the package.
+6. It writes `SHA256SUMS-signed`, and uploads the three signed files to the draft. Then it makes sure
+   that the unsigned files did not change. It does not publish.
 
-`SIGN_DRY_RUN=1 make sign-release TAG=vX.Y.Z` does only step 1. It also operates on a published
+`SIGN_DRY_RUN=1 make sign-release TAG=vX.Y.Z` does only steps 1 and 2. It also operates on a published
 release.
 
 ### One-time setup on the signing Mac
 
-1. Make sure that the keychain has the certificate **Developer ID Application** with its private key
-   (Keychain Access, My Certificates). Only the Account Holder of the developer account can make one.
-2. Store the notary credentials in the keychain. Use an app-specific password or an App Store Connect
-   API key. The command asks for the secret; it does not go into a file:
+You need two certificates from the Apple developer account. Only the Account Holder can make them.
+Each certificate has a private key in your login keychain. The key never leaves the Mac.
+
+| Certificate | Signs |
+|---|---|
+| Developer ID Application | The binary |
+| Developer ID Installer | The package |
+
+To make a certificate without Xcode:
+
+1. Open **Keychain Access**. Select **Keychain Access > Certificate Assistant > Request a Certificate
+   From a Certificate Authority**.
+2. Type your email address and your name. Keep "CA Email Address" empty. Select **Saved to disk**, and
+   click **Continue**. Keychain Access makes the private key in the login keychain, and saves a
+   `.certSigningRequest` file.
+3. Go to `https://developer.apple.com/account/resources/certificates/add`. Select the certificate type
+   (**Developer ID Installer** or **Developer ID Application**), and click **Continue**.
+4. Select the profile type **G2 Sub-CA**. Upload the `.certSigningRequest` file, and click
+   **Continue**.
+5. Download the `.cer` file, and double-click it. Keychain Access adds it to the login keychain.
+6. Make sure that the identity is complete. This command must show the certificate:
 
    ```bash
-   xcrun notarytool store-credentials container-compose-notary --apple-id <apple-id> --team-id <team-id>
+   security find-identity -v
    ```
 
-3. Give the two settings in the environment, or in `release.env` in the repository directory. Git
-   ignores that file. The script reads only these two lines, as data:
+   If it does not, the private key is not in the keychain. In Keychain Access, open **My
+   Certificates**. The certificate must have a key below it. If it has no key, make a new request on
+   this Mac (step 1).
 
-   ```bash
-   SIGN_IDENTITY=Developer ID Application: <name> (<team-id>)
-   NOTARY_PROFILE=container-compose-notary
-   ```
+Then store the notary credentials in the keychain. Use an app-specific password or an App Store Connect
+API key. The command asks for the secret; it does not go into a file:
 
-A bare binary cannot get a stapled notarization ticket. macOS checks the ticket online when the
-binary starts the first time.
+```bash
+xcrun notarytool store-credentials container-compose-notary --apple-id <apple-id> --team-id <team-id>
+```
+
+Give the three settings in the environment, or in `release.env` in the repository directory. Git
+ignores that file. The script reads only these three lines, as data. The names must be the same as in
+the output of `security find-identity -v`:
+
+```bash
+SIGN_IDENTITY=Developer ID Application: <name> (<team-id>)
+INSTALLER_IDENTITY=Developer ID Installer: <name> (<team-id>)
+NOTARY_PROFILE=container-compose-notary
+```
+
+A bare binary cannot get a stapled notarization ticket. macOS checks the ticket online when the binary
+starts the first time. The package has a stapled ticket, so its check also operates offline.
 
 ## Rebuild a release yourself
 
@@ -128,18 +222,30 @@ cd container-compose && git checkout vX.Y.Z
 make build && shasum -a 256 dist/container-compose
 ```
 
-The hash must be the same as the line in `SHA256SUMS-unsigned` (a signed release) or `SHA256SUMS`
-(an earlier release).
+The hash must be the same as the line `container-compose` in `SHA256SUMS`.
 
-To check the signature of a downloaded binary of a signed release:
+To check the signature of a downloaded signed binary:
 
 ```bash
-codesign --verify --strict --verbose=2 container-compose
+codesign --verify --strict --verbose=2 container-compose-signed
 ```
 
 ```bash
-codesign --display --verbose=2 container-compose
+codesign --display --verbose=2 container-compose-signed
 ```
 
 The `Authority` lines must start with `Developer ID Application`, and `TeamIdentifier` must be the
 team of the maintainer.
+
+To check the signed package:
+
+```bash
+pkgutil --check-signature container-compose-signed.pkg
+```
+
+```bash
+spctl --assess --type install --verbose=2 container-compose-signed.pkg
+```
+
+The first line of the certificate chain must start with `Developer ID Installer`. `spctl` must say
+`accepted` and `source=Notarized Developer ID`.
