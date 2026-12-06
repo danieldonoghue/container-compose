@@ -8,7 +8,7 @@ container compose up -d      # as a plugin of the Apple CLI
 container-compose up -d      # standalone
 ```
 
-**Status:** usable for local development. The latest release is `v0.2.1`, tested with Apple
+**Status:** usable for local development. The latest release is `v0.2.2`, tested with Apple
 `container` 1.7.1. See [ROADMAP.md](ROADMAP.md).
 
 > [!NOTE]
@@ -73,7 +73,7 @@ git clone https://github.com/danieldonoghue/container-compose.git
 ```
 
 ```bash
-cd container-compose && git checkout v0.2.1
+cd container-compose && git checkout v0.2.2
 ```
 
 ```bash

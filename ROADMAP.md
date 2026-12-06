@@ -164,9 +164,8 @@ At the end of this milestone, the supported service settings were: `image`, `com
 - [x] A Homebrew tap: `danieldonoghue/homebrew-tap`. The formula installs the release binary
 - [x] CI does not run for a change to Markdown files only
 
-## 🔜 v0.2.2: Signed releases and installer packages
+## ✅ v0.2.2: Signed releases and installer packages
 
-Done:
 
 - [x] Installer packages: `container-compose-unsigned.pkg` from CI and `container-compose-signed.pkg`
   from the maintainer's Mac. They install the binary and register the plugin. No install scripts (D24)
@@ -188,19 +187,13 @@ Done:
   unsigned package (`build-pkg.sh --verify`), pins `TEAM_ID` and stops on two drafts with the same tag;
   the package modes do not depend on the umask; the notes escape commit text and read the summary only
   from the tag; CI releases only a tag on `master`, one run at a time
-
-To do, in this sequence:
-
-- [ ] Make the Developer ID Installer certificate, and add `INSTALLER_IDENTITY` and `TEAM_ID` to
-  `release.env` (RELEASE.md, "One-time setup")
-- [ ] Tag `v0.2.2`. Then `make sign-release`: the first real test of the package signature, the
-  notarization of the package and the stapled ticket
-- [ ] Install `container-compose-signed.pkg` on a Mac. Make sure that `container compose version` and
-  `container-compose version` operate, and that root owns the files. The removal steps of the README
-  must remove it
-- [ ] Publish the release
-- [ ] The Homebrew formula uses `container-compose-signed` (`url`, `sha256` from `SHA256SUMS-signed`,
-  `bin.install "container-compose-signed" => "container-compose"`). Update the README of the tap
+- [x] The first signed release: `make sign-release` signed and notarized the binary and the package,
+  and stapled the ticket. Gatekeeper accepts the package (`Notarized Developer ID`)
+- [x] `container-compose-signed.pkg` tested on a Mac: root owns the files with modes 0755 and 0644,
+  `container compose version` and `container-compose version` operate, and the removal steps of the
+  README remove it
+- [x] The Homebrew formula installs `container-compose-signed` (hash from `SHA256SUMS-signed`). The tap
+  CI and a local install, test and `plugin install` operate
 
 ## ⬜ Later
 
