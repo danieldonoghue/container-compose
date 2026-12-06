@@ -66,6 +66,9 @@ Changelog: fix - A restarted service gets its new address in the hosts files of 
 - Write the text for users. Tell what changed for them, not how the code changed.
 - One commit can have more than one `Changelog:` line.
 - A change that users cannot see (for example a test, CI or a development document) gets no line.
+- Compare with the last release, not with the last commit. A change to a feature that is not released
+  yet gets no `fix` line: for users, the feature is new. If the change makes the `new` or `behaviour`
+  line of that feature wrong, the maintainer corrects that line in the draft notes.
 
 With a pull request, put the `Changelog:` lines in your commits. The release notes use only the final
 commit message on `master`. GitHub makes that message from the merge settings of the repository, and

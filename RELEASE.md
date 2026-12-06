@@ -144,6 +144,10 @@ users, not for developers. A commit without a trailer (for example a test or a c
 only in the folded list. A trailer with another category or another separator goes to "Other
 changes", and the script shows a warning. The trailers start after `v0.2.1`.
 
+The notes compare with the previous release, not with the previous commit. A change to a feature that
+is new in the same release gets no `fix` line. Before you publish, read the draft notes, and remove
+or correct each line that does not make sense for users of the previous release (step 6).
+
 The trailers must be in the **last paragraph** of the message, with no empty line between them and
 `Co-Authored-By:` or other trailers. Git does not read a `Changelog:` line in another paragraph as a
 trailer, so the line is not in the notes.

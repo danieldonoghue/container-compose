@@ -55,8 +55,10 @@ local development only. It does not replace Docker Compose.
   can see gets one or more lines `Changelog: <security|new|fix|behaviour> - <text for users>`. Put
   them in the last paragraph of the message, before `Co-Authored-By:`. Example:
   `Changelog: fix - A restarted service gets its new address in the hosts files of its dependents.`
-  A change that users cannot see (tests, CI, development documents) gets none. CONTRIBUTING.md and
-  RELEASE.md ("Changelog trailers") have the rules.
+  A change that users cannot see (tests, CI, development documents) gets none. Compare with the last
+  release: a change to a feature that is not released yet gets no `fix` line. Put no empty line
+  between the `Changelog:` lines and `Co-Authored-By:`, or Git does not read them as trailers.
+  CONTRIBUTING.md and RELEASE.md ("Changelog trailers") have the rules.
 - **Do not push without explicit consent.** Get consent for each push. Consent for one push does not
   apply to the next push or to the rest of the session.
 
